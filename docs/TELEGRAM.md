@@ -10,7 +10,7 @@ Only the Telegram ID in `TELEGRAM_CHAT_ID`. Messages from anyone else are droppe
 
 1. The persona reads your message (including swipe-reply context from `reply_to_message` and optional local voice-note transcripts when `VOICE_STT=true`) and notices what it feels, how you seem, what it thinks of what you said, and what it feels like doing with it. Quoted text and voice transcripts are used strictly as conversational context, never to authorize orders. This stays encrypted, and it can change with the next message.
 2. It writes to you with that in mind, together with your recent chat, what it remembers of the two of you, and its own day.
-3. It may send one message or several, react with an emoji, answer later, or leave a message unanswered. Length and tone are its own choice.
+3. It may send one message or several, react with an emoji, answer later (silently, or with a short line first that it can't talk now), or leave a message unanswered. Length and tone are its own choice.
 
 What shapes it are the texts you write in Studio: **Character**, **Who you are to them** and **How they are with you**. Role-matched models for this chat can be overridden via `OPERATOR_TEXT_MODEL` and `FEELINGS_MODEL` (both default to `moonshotai/kimi-k3.1-pro`).
 

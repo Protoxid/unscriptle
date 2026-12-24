@@ -55,6 +55,21 @@ class TelegramInbox:
         write_json(queue_file, queue)
         checkpoint()
 
+    def _tell_him_later(self, channel, key, heard, line):
+        """The line she sends when she puts off her answer, once: one that may not have arrived is neither repeated nor
+        remembered as said. It is a turn of its own; the answer still to come gets the message's own key."""
+        from datetime import datetime, timezone
+        now = datetime.now(timezone.utc).isoformat()
+        identity = self.action_identity
+        self.action_identity = f"{identity}:later:{now}"
+        try:
+            sent = self.send_telegram_bubbles(line, dry_run=False)
+        finally:
+            self.action_identity = identity
+        if sent:
+            channel.update(f"later:{key}:{now}", inbound=heard, reply=line, directive={"is_order": False}, ack_sent=True,
+                           stage="done", put_off=True, created_at=now, result={})
+
     @staticmethod
     def _forget_queued(keys):
         """Remove answered messages from the durable queue."""
@@ -176,10 +191,13 @@ class TelegramInbox:
                         reply=""
                     # An order is never put off: then her choice is only not to write back, and the order goes ahead.
                     later=model==ANSWER_LATER and not directive.get("is_order") and not directive.get("needs_clarification")
-                    left=model==LEFT_UNANSWERED or (model==ANSWER_LATER and not later)
+                    left=model==LEFT_UNANSWERED or (model==ANSWER_LATER and not later and not reply)
                     if later:
                         if not is_dry:
+                            # Put off first: a crash while the line goes out must not make her read it afresh.
                             self._answer_later(read,getattr(generator,"answer_later_minutes",None) or 5)
+                            if reply:
+                                self._tell_him_later(channel,key,heard,reply)
                         waiting,read_at=[],[]
                         continue
                     if not reply and not left and not reacted:

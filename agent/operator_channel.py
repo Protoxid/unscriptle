@@ -103,6 +103,7 @@ class OperatorChannel:
                  "result":r.get("result", {}), "partial":len(r.get("inbound", ""))>1200 or len(r.get("reply", ""))>1200,
                  **({"spontaneous": True} if r.get("spontaneous") else {}),
                  **({"left_unanswered": True} if r.get("left_unanswered") else {}),
+                 **({"you_put_off_answering": True} if r.get("put_off") else {}),
                  **({"you_reacted_with": r["reacted"]} if r.get("reacted") else {})}
                 for r in rows[-limit:]]
     def pending_request(self):

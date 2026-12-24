@@ -295,6 +295,57 @@ class TestAnsweringLater(TestWaitingMessages):
         send.assert_called_once()
         self.assertEqual(read_json(self.queue, {}), {})
 
+    def put_off(self, line="can't talk, on the bus", **more):
+        from agent.private_writing import ANSWER_LATER
+        return self.run_inbox({1: "hey"}, reply=line, model=ANSWER_LATER, minutes=40, **more)
+
+    def test_a_short_line_goes_out_at_once_and_his_message_still_waits_for_her_time(self):
+        _, send, _ = self.put_off()
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["can't talk, on the bus"])
+        self.assertIn("answer_after", read_json(self.queue, {})["1"])
+        self.assertNotIn("1", self.channel.load()["turns"])  # the real answer is still to come
+        self.assertEqual(self.waiting(), [])
+
+    def test_she_remembers_the_line_she_sent(self):
+        self.put_off()
+        self.assertEqual([(h["inbound"], h["reply"], h.get("you_put_off_answering")) for h in self.channel.history()],
+                         [("hey", "can't talk, on the bus", True)])
+
+    def test_a_line_that_did_not_arrive_is_not_repeated_or_remembered_as_said(self):
+        _, send, _ = self.put_off(sent=False)
+        send.assert_called_once()
+        self.assertEqual(self.channel.history(), [])
+        draft, send, _ = self.run_inbox({1: "hey"}, queued={1: read_json(self.queue, {})["1"]})
+        draft.assert_not_called()
+        send.assert_not_called()
+
+    def test_his_message_is_put_off_before_the_line_goes_out(self):
+        """A crash while sending must not make her read it afresh and send a second line."""
+        seen = []
+        self.put_off(on_send=lambda *a, **k: seen.append("answer_after" in read_json(self.queue, {})["1"]) or True)
+        self.assertEqual(seen, [True])
+
+    def test_the_same_line_on_another_day_is_a_delivery_of_its_own(self):
+        seen = []
+        for _ in range(2):
+            self.put_off(on_send=lambda *a, **k: seen.append(self.notifier.action_identity) or True)
+        self.assertEqual(len(set(seen)), 2)
+        self.assertNotIn("operator:1", seen)  # nor is it taken for the answer itself
+
+    def test_her_real_answer_still_comes_after_the_line(self):
+        self.put_off()
+        _, send, _ = self.run_inbox({1: "hey"}, reply="ok home now", queued={1: {"answer_after": _in(-1), "first_read_at": _in(-41), "heard": "hey"}})
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["ok home now"])
+        self.assertEqual([h["reply"] for h in self.channel.history()], ["can't talk, on the bus", "ok home now"])
+        self.assertEqual(read_json(self.queue, {}), {})
+
+    def test_a_line_to_an_order_is_simply_her_reply_to_it(self):
+        from agent.private_writing import ANSWER_LATER
+        _, send, execute = self.run_inbox({1: "do one"}, reply="in a bit", model=ANSWER_LATER, minutes=40)
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["in a bit"])
+        execute.assert_called_once()
+        self.assertFalse(self.channel.load()["turns"]["1"].get("left_unanswered"))
+
     def test_an_order_is_never_put_off(self):
         from agent.private_writing import ANSWER_LATER
         _, _, execute = self.run_inbox({1: "do one"}, reply="", model=ANSWER_LATER, minutes=40)
@@ -342,6 +393,38 @@ class TestHerChoiceNotToAnswer(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.draft(text)[0], ("", ANSWER_LATER))
                 self.assertEqual(generator.answer_later_minutes, minutes)
+
+    def test_she_may_put_a_line_to_him_after_the_minutes(self):
+        from agent.private_writing import ANSWER_LATER, LATER
+        for text, minutes, line in ((f"{LATER} 40 can't talk, on the bus", 40, "can't talk, on the bus"),
+                                    (f"{LATER} 2 hours: in a meeting", 120, "in a meeting"),
+                                    (f"{LATER} 90\nmom's here", 90, "mom's here"),
+                                    (f"{LATER}: 30 - driving", 30, "driving"),
+                                    (f"{LATER}: phone's dying", 60, "phone's dying")):
+            with self.subTest(text=text):
+                self.assertEqual(self.draft(text)[0], (line, ANSWER_LATER))
+                self.assertEqual(generator.answer_later_minutes, minutes)
+
+    def test_the_line_is_offered_and_not_asked_for(self):
+        from agent.private_writing import LATER
+        system = self.draft("fine")[1]
+        self.assertIn("If you want him to know", system)
+        self.assertIn(f"only {LATER}", system)
+
+    def test_a_line_that_may_not_be_sent_leaves_her_silent_until_later(self):
+        from agent.private_writing import ANSWER_LATER, LATER
+        with patch("agent.private_writing.validator.validate_outgoing_text", return_value=(False, "", "no")):
+            self.assertEqual(self.draft(f"{LATER} 40 something")[0], ("", ANSWER_LATER))
+        self.assertEqual(generator.answer_later_minutes, 40)
+
+    def test_when_she_reads_it_again_she_knows_what_she_told_him(self):
+        row = {"when": "50 minutes ago", "inbound": "hey", "reply": "on the bus", "result": {}, "you_put_off_answering": True}
+        with patch.object(OperatorChannel, "history", return_value=[row]), \
+             patch.object(generator, "_build_private_system_prompt", return_value="SYS"), \
+             patch("agent.continuity.ContinuityStore.context", return_value=[]), \
+             patch.object(generator, "_call_operator_llm", return_value=("hi", "m")) as call:
+            generator.generate_operator_reply("hey", build_environment_context(), dict(CHAT), read_before=_in(-50))
+        self.assertIn("on the bus", json.loads(call.call_args.args[1])["you_read_it_before"])
 
     def test_she_knows_when_she_first_read_it(self):
         with patch.object(OperatorChannel, "history", return_value=[]), \

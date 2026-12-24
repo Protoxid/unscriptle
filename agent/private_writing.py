@@ -157,6 +157,9 @@ _REACT_FORM = re.compile(rf"[^\w]*{REACT}[\s:]+({_EMOJI_PART}(?:\u200d{_EMOJI_PA
 
 _LATER_FORM = re.compile(rf"\W*(?:{LATER}|(?i:later))\b[\s:,.\-]*(?:(?i:in)\s+)?(?:(\d{{1,6}}(?:[.,]\d+)?)\s*"
                          r"(?i:(h|hrs?|hours?)|(m|mins?|minutes?))?)?\W*")
+# The same with a line of hers to him behind it. Without a number only after a colon or on a line of its own.
+_LATER_LINE = re.compile(rf"\W*{LATER}\b(?:[\s:,.\-]*(?:(?i:in)\s+)?(\d{{1,6}}(?:[.,]\d+)?)(?:\s*(?i:(h|hrs?|hours?)|(?:m|mins?|minutes?))\b)?(?!\w)"
+                         r"|[ \t]*[:\n])[\s:,.|\-\u2013\u2014]*(\S.*)", re.DOTALL)
 
 
 def _day_to_tell(facts) -> dict:
@@ -188,10 +191,20 @@ def _later_minutes(text: str):
     found = _LATER_FORM.fullmatch(text.strip())
     if not found or (found.group(1) is None and LATER not in text):
         return None
-    if found.group(1) is None:
+    return _minutes(found.group(1), found.group(2))
+
+
+def _minutes(number, hours) -> int:
+    if number is None:
         return 60  # she gave no time: she looks again in about an hour
-    amount = float(found.group(1).replace(",", "."))
-    return int(min(1440, max(5, amount * 60 if found.group(2) else amount)))
+    amount = float(number.replace(",", "."))
+    return int(min(1440, max(5, amount * 60 if hours else amount)))
+
+
+def _later_with_a_line(text: str):
+    """(minutes, her line) when she answers later and tells him so now; None for anything else."""
+    found = _LATER_LINE.fullmatch(text.strip())
+    return (_minutes(found.group(1), found.group(2)), found.group(3).strip()) if found else None
 
 
 def _chat_now(history) -> tuple:
@@ -665,7 +678,9 @@ class PrivateWriting:
         if history and history[-1].get("when"):
             prompt["last_message_was"] = history[-1]["when"]
         if read_before and ago(read_before):
-            prompt["you_read_it_before"] = f"{ago(read_before)}, and chose to answer later"
+            told = history[-1].get("reply") if history and history[-1].get("you_put_off_answering") else ""
+            prompt["you_read_it_before"] = f"{ago(read_before)}, and chose to answer later" + (
+                worded(f"; all you wrote him then was: ⟦{told}⟧") if told else "")
         system = self._build_private_system_prompt(context)
         if not directive.get("is_order"):
             remembered = recall_private(operator_text, shown=system + json.dumps(prompt, ensure_ascii=False))
@@ -718,7 +733,8 @@ class PrivateWriting:
             + (PHOTO_IS_A_PLAN if "photo_was_meant_to_show" in json.dumps([chat, earlier], ensure_ascii=False) else "")
             + worded(f"Like anyone, you can also leave his message unanswered: then output only ⟦{NO_REPLY}⟧. ")
             + ("" if is_operational else worded(f"Or answer later, when you want to: then output only ⟦{LATER}⟧ and the minutes until "
-               "you read it again, between 5 and 1440; whatever he writes meanwhile you read then too. "
+               "you read it again, between 5 and 1440; whatever he writes meanwhile you read then too. If you want him to know "
+               "that you can't or won't answer properly now, put what you would text him about it after the minutes, and only that is sent now. "
                f"Or only put an emoji on his message when that says enough: then output only ⟦{REACT}⟧ and that one emoji. "))
             + worded(f"Always reply in the language of his latest message; if that is unclear, write in ⟦{config.operator_language}⟧.")
             + HIS_LETTERS + " Output only your message."
@@ -738,12 +754,18 @@ class PrivateWriting:
             if minutes is not None:
                 self.answer_later_minutes = minutes
                 return "",ANSWER_LATER
+            put_off = _later_with_a_line(text)
+            if put_off:
+                self.answer_later_minutes, text = put_off
+                model = ANSWER_LATER
             only_emoji = _REACT_FORM.fullmatch(text.strip())
             if only_emoji:
                 emoji = only_emoji.group(1).replace("\ufe0f", "")
                 return (emoji,model) if is_operational else (emoji,REACTED)
             ok,clean,_=validator.validate_outgoing_text(text,content_type="operator",check_repetition=False)
             if not (ok and clean):
+                if put_off:
+                    return "",ANSWER_LATER  # the line may not go out, but her choice of when to answer stands
                 break
             if attempt == 1:
                 return clean,model
