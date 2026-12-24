@@ -1,0 +1,48 @@
+# How it works
+
+## One wakeup
+
+`agent/daemon.py` keeps running. It answers Telegram at once, and wakes the persona at the time it chose itself. A wakeup (`agent/wakeup.py`) goes like this:
+
+1. **Look.** Time and weather at home, its life, fictional people (including who knows whom), recurring places, plans, hopes, delayed follow-ups (`ripples`), feelings, memories that fit, and what is new on Bluesky (`candidates.py`). Without a Bluesky account (`config.uses_bluesky`) that part, and every action there, is left out.
+2. **Chance.** Dice decide whether something happens that it did not choose, and how lucky and how big it is. A separate model works out what fits for fictional people, places, delayed consequences, and chance (`her_people.py`).
+3. **Decide.** One model call decides what has been going on, how it feels now and what it does: post, reply, text you, or nothing, and when to look again (`mind.py`).
+4. **Do.** Another model writes the text. Structural cadence checks (`habits.py`) surface repeated question-ending or agreement-opening ruts without forcing scripts. A review checks facts, privacy and safety, and may ask for one rewrite (`discussion.py`, `validator.py`, `privacy_guard.py`).
+5. **Send once.** Every delivery is written down before it is sent and confirmed afterwards. An unclear one is held for you, never repeated (`delivery.py`).
+6. **Remember.** Moments, feelings and what was said go into the encrypted memory (`continuity.py`, `mind_state.py`, `life.py`, `vault.py`). At night the day becomes a diary entry and an encrypted daily snapshot is saved under `data/snapshots/` (`consolidator.py`). Memory recall (`memory_index.py`) uses a disposable SQLite FTS5 index covering life, mind, people, places, resolved ripples, chapters, conversations, and diary entries, with strict SQL scope isolation; setting `SEMANTIC_MEMORY=true` adds optional local multilingual vector search via `fastembed` merged with Reciprocal Rank Fusion.
+
+## Why it is built this way
+
+- **It has its own view before it answers.** Language models agree and validate far more than people do, and telling them to do it less does not help ([ELEPHANT](https://arxiv.org/html/2505.13995v2)). So the persona first settles what it thinks and feels.
+- **It thinks before it texts you first.** A model that is given a scene and asked for a message describes the scene. So one call follows the thought and settles what the message is for (`think_of_him` in `private_writing.py`), and a second one, which gets that purpose, writes it. No purpose, no message.
+- **It keeps loose ends.** What is unfinished keeps coming back to people until there is a plan for it ([Masicampo & Baumeister](https://pubmed.ncbi.nlm.nih.gov/21688924/)).
+- **Feelings last and mix.** People feel something about 90% of the time, often good and bad together ([Trampe et al.](https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0145450)).
+- **Nothing clings.** Many companion apps answer a goodbye with guilt or a hook ([De Freitas et al.](https://www.arxiv.org/pdf/2508.19258)). This one has no code for that.
+
+## The persona's files
+
+Each persona has a folder of its own, `characters/NAME`, with `persona/`, `data/` and `.env`. `agent/places.py` settles which one a command is for, before anything is read: the one named with `--persona NAME`, else one lying loose in the program's folder, else the only one there is. With several and no name it stops. The program reads no other persona's `.env`, and each backs up to its own branch.
+
+`persona/persona.json` holds the facts, `persona/prompts.json` your texts, `persona/pictures/` the reference pictures. Studio writes all three as readable files, closed to other accounts, so you can also edit them by hand. Files that an older version encrypted (`sealed.py`) still work; `python scripts/maintain.py unlock-files` makes them readable. Until they exist, `persona.example/` is shown and nothing can go live.
+
+Everything else about the persona is decided and changed by the persona itself, and lives in the memory.
+
+## Languages
+
+`agent/languages.json` lists the languages Studio offers and how to recognise each. The persona reads and writes the ones you pick; posts in others are passed over. Some privacy and name checks know English and Korean wording best. In other languages the comparison with your private records still works, but look at the first posts yourself.
+
+## Settings
+
+Studio shows the usual ones, including role-matched model overrides (`ORCHESTRATOR_MODEL`, `OPERATOR_TEXT_MODEL`, `FEELINGS_MODEL`, `PEOPLE_MODEL`, `CLASSIFIER_MODEL`, `VISION_MODEL`, `FALLBACK_TEXT_MODEL`, `POST_TEXT_MODEL`, `PRIMARY_TEXT_MODEL`) and local extras (`VOICE_STT`, `SEMANTIC_MEMORY`, `COMFYUI_URL`, `COMFYUI_WORKFLOW`). All settings, with their defaults, are in `agent/config.py`; each can be set in the persona's `.env`.
+
+Before going live, `python agent_runner.py --preflight` checks keys, configured OpenRouter models, and accounts read-only at zero spend. `scripts/eval_live.py` runs isolated offline suites (`privacy`, `cadence`, `world`, `multi_turn`) and opt-in budget-capped live model checks against the synthetic cases in `scripts/eval_fixtures.json`.
+
+## When something is stuck
+
+| What you see | What to do |
+| --- | --- |
+| `[Daemon] Not started: …` | The text after it names the reason |
+| "delivery is unconfirmed" in `/health` | `python scripts/maintain.py pending`, check by hand whether it arrived, then `resolve-delivery` with `--receipt` or `--abandon` |
+| An interrupted order | `python scripts/maintain.py interrupted-orders`, then `resolve-operator NUMBER --evidence "checked"` |
+| "does not say that it is an AI" | Give the new Bluesky account a display name once; the label and the words are added by themselves |
+| The memory cannot be opened | The `DATA_ENCRYPTION_KEY` in `.env` is not the one it was made with. Never delete `data/vault.enc` to get past this |

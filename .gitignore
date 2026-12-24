@@ -1,0 +1,19 @@
+# The persona, its keys and its memory belong to whoever runs it.
+/characters/
+/persona/
+.env
+.env.*
+!deploy/.env.example
+/data/
+*.enc
+persona*.zip
+
+__pycache__/
+*.pyc
+*.lock
+*.new
+venv/
+.venv/
+.vscode/
+.idea/
+.DS_Store

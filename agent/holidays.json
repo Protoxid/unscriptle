@@ -1,0 +1,51 @@
+{
+ "KR": {
+  "every_year": {
+   "01-01": "New Year's Day (신정)",
+   "03-01": "Independence Movement Day (삼일절)",
+   "05-05": "Children's Day (어린이날)",
+   "06-06": "Memorial Day (현충일)",
+   "08-15": "National Liberation Day (광복절)",
+   "10-03": "National Foundation Day (개천절)",
+   "10-09": "Hangul Day (한글날)",
+   "12-25": "Christmas Day (크리스마스)"
+  },
+  "dated": {
+   "2026-02-16": "Seollal Eve (설날 연휴)",
+   "2026-02-17": "Seollal / Lunar New Year (설날)",
+   "2026-02-18": "Seollal Holiday (설날 연휴)",
+   "2026-05-24": "Buddha's Birthday (부처님 오신 날)",
+   "2026-09-24": "Chuseok Eve (추석 연휴)",
+   "2026-09-25": "Chuseok (추석)",
+   "2026-09-26": "Chuseok Holiday (추석 연휴)",
+   "2027-02-06": "Seollal Eve (설날 연휴)",
+   "2027-02-07": "Seollal / Lunar New Year (설날)",
+   "2027-02-08": "Seollal Holiday (설날 연휴)",
+   "2027-05-13": "Buddha's Birthday (부처님 오신 날)",
+   "2027-09-14": "Chuseok Eve (추석 연휴)",
+   "2027-09-15": "Chuseok (추석)",
+   "2027-09-16": "Chuseok Holiday (추석 연휴)",
+   "2028-01-26": "Seollal Eve (설날 연휴)",
+   "2028-01-27": "Seollal / Lunar New Year (설날)",
+   "2028-01-28": "Seollal Holiday (설날 연휴)",
+   "2028-05-02": "Buddha's Birthday (부처님 오신 날)",
+   "2028-10-02": "Chuseok Eve (추석 연휴)",
+   "2028-10-03": "Chuseok (추석)",
+   "2028-10-04": "Chuseok Holiday (추석 연휴)",
+   "2029-02-12": "Seollal Eve (설날 연휴)",
+   "2029-02-13": "Seollal / Lunar New Year (설날)",
+   "2029-02-14": "Seollal Holiday (설날 연휴)",
+   "2029-05-20": "Buddha's Birthday (부처님 오신 날)",
+   "2029-09-21": "Chuseok Eve (추석 연휴)",
+   "2029-09-22": "Chuseok (추석)",
+   "2029-09-23": "Chuseok Holiday (추석 연휴)",
+   "2030-02-02": "Seollal Eve (설날 연휴)",
+   "2030-02-03": "Seollal / Lunar New Year (설날)",
+   "2030-02-04": "Seollal Holiday (설날 연휴)",
+   "2030-05-09": "Buddha's Birthday (부처님 오신 날)",
+   "2030-09-11": "Chuseok Eve (추석 연휴)",
+   "2030-09-12": "Chuseok (추석)",
+   "2030-09-13": "Chuseok Holiday (추석 연휴)"
+  }
+ }
+}

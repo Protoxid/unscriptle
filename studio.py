@@ -1,0 +1,41 @@
+"""Start Unscriptle Studio, the local page for making a persona. It is only reachable from this computer.
+
+  python studio.py                 opens the page in your browser
+  python studio.py --no-browser    only prints the address
+  python studio.py --persona NAME  opens that one at once
+"""
+import argparse
+import os
+import webbrowser
+
+os.environ.setdefault("PERSONA_MODE", "offline")  # Studio never goes live and never loads the keys into its own process
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
+    parser.add_argument("--persona", default="", metavar="NAME")
+    args = parser.parse_args()
+    from agent import places
+    from studio import server
+    from studio.characters import Characters
+    from studio.store import Store
+    try:
+        http = server.make(Characters(Store.here(), places.folder_name(args.persona)), args.port)
+    except OSError:
+        print(f"Port {args.port} is taken. Studio may be open already, or try: python studio.py --port {args.port + 1}")
+        return 1
+    address = f"http://localhost:{http.server_address[1]}/?open={http.token}"
+    print(f"Unscriptle Studio is open at {address}  (Ctrl+C closes it)", flush=True)
+    if not args.no_browser:
+        webbrowser.open(address)
+    try:
+        http.serve_forever()
+    except KeyboardInterrupt:
+        print("Closed.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

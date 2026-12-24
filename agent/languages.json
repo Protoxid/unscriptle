@@ -1,0 +1,30 @@
+{
+ "languages": {
+  "en": {"name": "English", "script": "latin", "common": ["the", "and", "with", "this", "that", "you", "are", "was", "not", "have", "from", "they", "what", "it's"]},
+  "ko": {"name": "Korean", "script": "hangul"},
+  "ja": {"name": "Japanese", "script": "kana", "also": ["han"]},
+  "zh": {"name": "Chinese", "script": "han"},
+  "ru": {"name": "Russian", "script": "cyrillic"},
+  "uk": {"name": "Ukrainian", "script": "cyrillic"},
+  "ar": {"name": "Arabic", "script": "arabic"},
+  "el": {"name": "Greek", "script": "greek"},
+  "he": {"name": "Hebrew", "script": "hebrew"},
+  "hi": {"name": "Hindi", "script": "devanagari"},
+  "th": {"name": "Thai", "script": "thai"},
+  "es": {"name": "Spanish", "script": "latin", "common": ["el", "la", "los", "las", "del", "para", "por", "con", "una", "unos", "unas", "como", "este", "esta", "estas", "estos", "que", "bajo", "sobre", "entre"]},
+  "pt": {"name": "Portuguese", "script": "latin", "common": ["mais", "que", "para", "por", "como", "este", "esta", "uma", "não", "com", "você", "isso"]},
+  "fr": {"name": "French", "script": "latin", "common": ["dans", "avec", "pour", "une", "des", "sur", "les", "est", "pas", "que", "c'est"]},
+  "de": {"name": "German", "script": "latin", "common": ["nicht", "und", "der", "die", "das", "dem", "den", "ein", "eine", "ist", "ich"]},
+  "it": {"name": "Italian", "script": "latin", "common": ["che", "non", "sono", "della", "nel", "gli", "è", "più", "anche", "perché", "questo", "questa"]},
+  "nl": {"name": "Dutch", "script": "latin", "common": ["het", "een", "niet", "ik", "van", "voor", "zijn", "maar", "ook", "dat"]},
+  "pl": {"name": "Polish", "script": "latin", "common": ["nie", "się", "jest", "że", "na", "jak", "ale", "czy", "już"]},
+  "sv": {"name": "Swedish", "script": "latin", "common": ["och", "att", "det", "inte", "som", "jag", "är", "en", "på"]},
+  "tr": {"name": "Turkish", "script": "latin", "common": ["bir", "ve", "bu", "için", "çok", "değil", "ama", "ile", "ben"]},
+  "id": {"name": "Indonesian", "script": "latin", "common": ["yang", "dan", "tidak", "ini", "itu", "dengan", "aku", "saya", "untuk"]},
+  "vi": {"name": "Vietnamese", "script": "latin", "common": ["không", "và", "là", "của", "một", "có", "được", "người"]}
+ },
+ "scripts": {
+  "hangul": "가-힣", "kana": "぀-ゟ゠-ヿ", "han": "一-鿿", "cyrillic": "Ѐ-ӿ", "arabic": "؀-ۿ",
+  "greek": "Ͱ-Ͽ", "hebrew": "֐-׿", "devanagari": "ऀ-ॿ", "thai": "฀-๿"
+ }
+}

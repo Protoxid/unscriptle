@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-token" content="{{TOKEN}}">
+<title>Unscriptle Studio</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the form</a>
+<div class="shell">
+  <aside>
+    <p class="brand">Unscriptle <span>Studio</span></p>
+    <div class="persona">
+      <p class="name" id="who"></p>
+      <p class="count" id="count"></p>
+      <progress id="progress" value="0" max="1" aria-labelledby="count"></progress>
+    </div>
+    <nav aria-label="Steps"><ol id="steps"></ol></nav>
+    <button type="button" class="link all" id="all">All characters</button>
+    <p class="local">Runs only on this computer</p>
+  </aside>
+  <main id="main" tabindex="-1"></main>
+</div>
+<p id="note" role="status" aria-live="polite"></p>
+</body>
+</html>

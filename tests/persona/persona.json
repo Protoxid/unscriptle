@@ -1,0 +1,11 @@
+{
+  "full_name": "Ha Mira",
+  "given_name": "Mira",
+  "native_name": "하미라",
+  "pronouns": "she/her",
+  "handle": "mira-example.bsky.social",
+  "birthday": "1999-03-09",
+  "languages": ["en", "ko"],
+  "home_timezone": "Asia/Seoul",
+  "operator": {"pronouns": "he/him", "language": "English", "timezone": "Europe/Berlin"}
+}

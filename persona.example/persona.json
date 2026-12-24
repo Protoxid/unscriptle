@@ -1,0 +1,11 @@
+{
+  "full_name": "Alex Example",
+  "given_name": "Alex",
+  "native_name": "",
+  "pronouns": "they/them",
+  "handle": "",
+  "birthday": "1998-01-31",
+  "languages": ["en"],
+  "home_timezone": "UTC",
+  "operator": {"pronouns": "they/them", "language": "English", "timezone": ""}
+}

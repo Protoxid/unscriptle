@@ -1,0 +1,37 @@
+# Keeps a persona on. Setup: deploy/README_VPS.md
+[Unit]
+Description=Persona, always on
+After=network-online.target
+Wants=network-online.target
+# Keep trying: an outage at GitHub or the provider can last longer than a few restarts.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=persona
+WorkingDirectory=/opt/persona/app
+# Credentials are read from the persona's own .env (/opt/persona/app/characters/NAME) by the program itself; none belong in this file.
+Environment=ENV=production
+Environment=PYTHONUNBUFFERED=1
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=/opt/persona/venv/bin/python agent_runner.py --daemon
+
+Restart=on-failure
+RestartSec=60
+# 78: something a restart cannot fix, such as another copy having run. Needs a person.
+RestartPreventExitStatus=78
+
+# A stop lets the current run finish (a photo can take minutes) and saves; only the main process is told.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=900
+
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/persona
+
+[Install]
+WantedBy=multi-user.target

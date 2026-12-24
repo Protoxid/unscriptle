@@ -1,0 +1,5 @@
+# The versions the tests ran with. Raise one only together with a full test run.
+Pillow==13.0.0
+requests==2.34.2
+cryptography==51.0.1
+tzdata==2026.6
