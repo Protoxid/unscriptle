@@ -4,6 +4,8 @@ An empty, openly artificial character that lives on its own. Nobody scripts it: 
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/protoxide)
 
+> **This is a beta, and you use it at your own risk.** It writes, posts and spends money on its own, within the limits you set. You are responsible for your character, your accounts and your costs. It comes without any warranty, and the author is not liable for what it does, as far as the law allows. See [LICENSE.md](LICENSE.md).
+
 ## Start
 
 You need Git, Python 3.11 or newer, an [OpenRouter](https://openrouter.ai) key and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and a Bluesky account are optional.
