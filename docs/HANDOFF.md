@@ -1,12 +1,12 @@
 # Handoff
 
-State on 23 December 2026. Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
+State on 24 December 2026. Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
 
 ## In short
 
 Unscriptle is the empty base for an AI persona that lives on its own: it talks with its owner on Telegram, posts on Bluesky, and has a life, feelings and memories it builds itself. **Studio**, a local web page, makes the persona in seven steps. No persona, keys or chats are in this repository.
 
-It is finished enough to try. **It has not yet run with real accounts**, so the first live run is the most important next step.
+It has been tested live with a real account. The automatic tests use stand-ins and send nothing.
 
 | | |
 | --- | --- |
@@ -63,11 +63,10 @@ The prompts say "she" for the persona and "he" for the owner. `worded()` in `age
 
 ## Not tried yet
 
-1. **A live run.** Sign-in, posting, Telegram and photos are tested against stand-ins only.
-2. **The server guide from start to finish** on a fresh server, including `lock-files` there.
-3. **macOS.** It should work like Linux; nobody has run it.
-4. **Costs.** The limits are $5 a day and $60 a month. What a normal day costs is not measured.
-5. **Languages other than English and Korean.** Some privacy and name checks know those two best.
+1. **The server guide from start to finish** on a fresh server, including `lock-files` there.
+2. **macOS.** It should work like Linux; nobody has run it.
+3. **Costs.** The limits are $5 a day and $60 a month. What a normal day costs is not measured.
+4. **Languages other than English and Korean.** Some privacy and name checks know those two best.
 
 ## Known weak spots
 
