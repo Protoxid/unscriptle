@@ -6,6 +6,7 @@
 
 1. **Look.** Time and weather at home, its life, fictional people (including who knows whom), recurring places, plans, hopes, delayed follow-ups (`ripples`), feelings, memories that fit, and what is new on Bluesky (`candidates.py`). Without a Bluesky account (`config.uses_bluesky`) that part, and every action there, is left out.
 2. **Chance.** Dice decide whether something happens that it did not choose, and how lucky and how big it is. A separate model works out what fits for fictional people, places, delayed consequences, and chance (`her_people.py`).
+   Now and then a feeling also comes by itself, about once a day (`unprompted.py`, `UNPROMPTED_FEELINGS_PER_DAY`, 0 turns it off). Dice decide when and how strongly; `FEELINGS_MODEL` picks which one from who the persona is and how things stand with its owner. It is kept as private and has no reason given.
 3. **Decide.** One model call decides what has been going on, how it feels now and what it does: post, reply, text you, or nothing, and when to look again (`mind.py`).
 4. **Do.** Another model writes the text. Structural cadence checks (`habits.py`) surface repeated question-ending or agreement-opening ruts without forcing scripts. A review checks facts, privacy and safety, and may ask for one rewrite (`discussion.py`, `validator.py`, `privacy_guard.py`).
 5. **Send once.** Every delivery is written down before it is sent and confirmed afterwards. An unclear one is held for you, never repeated (`delivery.py`).

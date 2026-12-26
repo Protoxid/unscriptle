@@ -18,7 +18,7 @@ CANON = ("canon_name", "canon_birthday")
 LLM = ("llm_429", "llm_5xx", "llm_timeout", "llm_retry")
 IMAGES = ("image_refusal", "image_fallback", "image_review_rejected")
 # Problems the code works around, by what they touch.
-AREAS = ("memory", "life", "weather", "place", "pictures", "chat", "diary", "log", "review")
+AREAS = ("memory", "life", "feelings", "weather", "place", "pictures", "chat", "diary", "log", "review")
 HIDDEN = tuple(f"hidden_{area}" for area in AREAS)
 NAMES = frozenset(HELD + LIFE + CANON + LLM + IMAGES + HIDDEN)
 LATENCY_AREAS = frozenset({"llm", "telegram_reply"})

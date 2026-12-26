@@ -1,7 +1,8 @@
 """
 agent/state_manager.py — her current feelings and a few dates, saved between runs.
 
-Feelings are hers: she decides them after real events (agent/emotions.py), and they fade with time.
+Feelings are hers: she decides them after real events (agent/emotions.py), and they fade with time. Now and then one
+comes over her by itself (agent/unprompted.py).
 There is no battery, fatigue or drive that fills or drains by itself.
 """
 
@@ -26,6 +27,8 @@ class AgentState:
     last_consolidation_date: str = ""
     # Mixed feelings from real events; see agent/emotions.py.
     emotions: Dict[str, Any] = field(default_factory=dict)
+    # When it was last looked at whether a feeling came by itself, and the last ones that did; see agent/unprompted.py.
+    unprompted: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -50,6 +53,7 @@ class StateManager:
                     last_updated=str(data.get("last_updated", "")),
                     last_consolidation_date=str(data.get("last_consolidation_date", "")),
                     emotions=data.get("emotions") if isinstance(data.get("emotions"), dict) else {},
+                    unprompted=data.get("unprompted") if isinstance(data.get("unprompted"), dict) else {},
                 )
             except Exception as e:
                 print(f"[StateManager] Failed to parse state file, using defaults: {e}")

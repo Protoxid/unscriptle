@@ -132,6 +132,8 @@ class AgentConfig:
     people_every_hours: float = field(default_factory=lambda: _get_float("PEOPLE_EVERY_HOURS", 1.0))
     # How many things happen to her by chance in a day, on average; 0 turns chance off.
     chance_events_per_day: float = field(default_factory=lambda: _get_float("CHANCE_EVENTS_PER_DAY", 2.0))
+    # How often a feeling comes over her that nothing brought on, in a day, on average; 0 turns this off.
+    unprompted_feelings_per_day: float = field(default_factory=lambda: _get_float("UNPROMPTED_FEELINGS_PER_DAY", 1.0))
     # OpenRouter model for emotional appraisal and subtext before replying.
     feelings_model: str = field(default_factory=lambda: _get_str("FEELINGS_MODEL", "moonshotai/kimi-k3.1-pro"))
     # OpenRouter model for narrow JSON classifiers (directive parsing, photo-promise check).

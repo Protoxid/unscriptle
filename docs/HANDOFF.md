@@ -56,7 +56,7 @@ The prompts say "she" for the persona and "he" for the owner. `worded()` in `age
 ## Decisions to keep
 
 - **Openly an AI, always an adult, no sexual pictures.** Enforced in code and listed in the README under "What is fixed".
-- **Nothing is scripted.** No preset hobbies, routines, moods, text lengths or sample lines. The persona decides.
+- **Nothing is scripted.** No preset hobbies, routines, moods, text lengths or sample lines. The persona decides. Now and then a feeling comes by itself, picked by a model from who the persona is (`agent/unprompted.py`).
 - **It never clings.** No guilt at a goodbye, nothing meant to keep someone chatting.
 - **When unsure, it stops.** An unclear delivery is held, not repeated; a memory that cannot be opened is never replaced.
 - **Keys and the memory file are encrypted; the persona's own files are readable,** so they can be edited. All of it is closed to other accounts on the computer.

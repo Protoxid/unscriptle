@@ -131,6 +131,8 @@ def _mind_background(context, is_dry) -> None:
         consolidator.compact_memories(context, now.date().isoformat())
     if not is_dry:
         notifier.appraise_silence(context)
+        from .unprompted import come_over_her
+        come_over_her(context, state_manager, generator)
 
 
 def _shown(cap) -> str:
