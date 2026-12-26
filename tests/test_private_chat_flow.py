@@ -29,7 +29,7 @@ class TestHerOwnOlderTexts(unittest.TestCase):
         long = "that was a good one. " + "and then it went on for a while " * 6
         shown = _without_her_habits([{"inbound": "a", "reply": long}, {"inbound": "b", "reply": long}])
         self.assertTrue(160 < len(long) < 280)
-        self.assertEqual([r["reply"] for r in shown], ["That was a good one.", "T" + long.strip()[1:].replace(". and", ". And")])
+        self.assertEqual([r["reply"] for r in shown], ["that was a good one", long.strip()])
 
 
     def rows(self, *ago):

@@ -302,10 +302,10 @@ class TestPrivateSide(unittest.TestCase):
                    {"when": "5 minutes ago", "inbound": "ok", "reply": long + "latest", "result": {}, "partial": False}]
         _, call = self._chat(["draft", "draft"], history=history)
         shown = json.loads(call.call_args_list[0].args[1])["recent_private_conversation"]
-        self.assertEqual(shown[0]["reply"], "First bit here.")  # no mark: she once copied it into a real message
+        self.assertEqual(shown[0]["reply"], "first bit here")  # no mark: she once copied it into a real message
         self.assertEqual(shown[0]["inbound"], history[0]["inbound"])
         self.assertEqual(shown[0]["result"], {"success": True})
-        self.assertEqual(shown[1]["reply"], ("F" + long[1:]).replace(". t", ". T") + "latest")
+        self.assertEqual(shown[1]["reply"], long + "latest")
         self.assertEqual(history[0]["reply"], long)
 
     def test_an_emoji_she_keeps_using_is_shown_to_her_once(self):
@@ -314,7 +314,7 @@ class TestPrivateSide(unittest.TestCase):
                    {"inbound": "c", "reply": "stop 😭😭 i can't ❤️", "result": {}}, {"inbound": "d", "reply": "plain", "result": {}}]
         _, call = self._chat(["draft"], history=history)
         shown = json.loads(call.call_args_list[0].args[1])["recent_private_conversation"]
-        self.assertEqual([r["reply"] for r in shown], ["Noooo really", "❤️", "Stop 😭 I can't ❤️", "Plain"])
+        self.assertEqual([r["reply"] for r in shown], ["noooo really", "❤️", "stop 😭 i can't ❤️", "plain"])
         self.assertEqual(shown[1]["inbound"], "he 😭")
         self.assertEqual(history[0]["reply"], "noooo 😭 really")
 
@@ -322,12 +322,12 @@ class TestPrivateSide(unittest.TestCase):
         history = [{"inbound": "a", "reply": "one 🥺\n||\ntwo  three 👩‍🚀", "result": {}}, {"inbound": "b", "reply": "ok 🥺👩‍🚀", "result": {}}]
         _, call = self._chat(["draft"], history=history)
         shown = json.loads(call.call_args_list[0].args[1])["recent_private_conversation"]
-        self.assertEqual(shown[0]["reply"], "One\n||\nTwo  three")
+        self.assertEqual(shown[0]["reply"], "one\n||\ntwo  three")
 
     def test_short_older_replies_are_kept_whole(self):
         history = [{"inbound": "a", "reply": "no. never. ok maybe", "result": {}}, {"inbound": "b", "reply": "hm", "result": {}}]
         _, call = self._chat(["draft", "draft"], history=history)
-        self.assertEqual(json.loads(call.call_args_list[0].args[1])["recent_private_conversation"][0]["reply"], "No. Never. Ok maybe")
+        self.assertEqual(json.loads(call.call_args_list[0].args[1])["recent_private_conversation"][0]["reply"], "no. never. ok maybe")
 
     def test_ordinary_reply_is_sent_as_she_wrote_it(self):
         # A second "does this sound written?" pass used to rewrite it, and it stripped the feeling out.

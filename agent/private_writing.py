@@ -93,22 +93,14 @@ def _foreign_words(text: str, history, message="") -> list:
 HIS_LETTERS = worded(" He can only read the letters he writes in himself: put names and words from other alphabets into his.")
 
 
-_SENTENCE_START = re.compile(r"(?:^|(?<=[.?!…])\s+|\n\s*)[^\W\d_]")
-_ENGLISH_I = re.compile(r"(?<![\w'’])i(?=['’](?:m|ve|ll|d)\b)|(?<![\w'’.])i(?= (?:am|was|have|had|will|would|can|could|do|did|don|didn|just|think|know)\b)")
-
-
-def _with_capitals(text: str) -> str:
-    """A text without a single capital, written the ordinary way."""
-    if text != text.lower() or text == text.upper():
-        return text
-    return _SENTENCE_START.sub(lambda m: m.group()[:-1] + m.group()[-1].upper(), _ENGLISH_I.sub("I", text))
+_CLOSING_PERIOD = re.compile(r"(?m)(?<=[^\s.])\.[ \t]*$")  # not the dots of a text that trails off
 
 
 def _without_her_habits(history) -> list:
     """Past turns for her prompt, so that one way of texting does not feed itself: the model copies what it reads there.
 
-    Her older long replies are cut to their opening, an emoji she used in several replies stays only in the latest, and a text
-    all in small letters is shown with ordinary capitals: once she wrote that way, she never wrote another.
+    Her older long replies are cut to their opening, an emoji she used in several replies stays only in the latest, and
+    the period that closes a line is left out: every text of hers got one. Capitals are shown as she typed them.
     What she may send is untouched, and so are his messages, the results and the stored conversation.
     """
     shown, seen = [], set()
@@ -124,7 +116,7 @@ def _without_her_habits(history) -> list:
         reply = row.get("reply") or ""
         if index < len(history) - 1 and len(reply) > 160:
             reply = re.split(r"(?<=[.?!…])\s|\n", reply.strip(), maxsplit=1)[0][:160]
-        cleaned = {**row, "reply": _with_capitals(_EMOJI.sub(once, reply).strip() or reply)}
+        cleaned = {**row, "reply": _CLOSING_PERIOD.sub("", _EMOJI.sub(once, reply).strip() or reply)}
         if row.get("result"):
             cleaned["result"] = _as_ordered(row["result"])
         if str(cleaned.get("inbound") or "").strip() == SPONTANEOUS_INBOUND_MARKER:
@@ -234,6 +226,14 @@ def _her_habits(history, message=""):
     hers = [r.get("reply") for r in history if r.get("reply")]
     his = [r.get("inbound") for r in history if not r.get("spontaneous") and r.get("inbound") != SPONTANEOUS_INBOUND_MARKER] + [message]
     return worn_phrases(hers, his) + cadence_habits(hers), lengths(hers, his)
+
+
+def _how_she_closes(history, message="") -> str:
+    """Said to her as a fact when only her own texts all close with a period; what she does with it is hers."""
+    from .habits import only_hers_close_with_a_period
+    hers = [r.get("reply") for r in history if r.get("reply")]
+    his = [r.get("inbound") for r in history if not r.get("spontaneous") and r.get("inbound") != SPONTANEOUS_INBOUND_MARKER] + [message]
+    return worded(" Your last texts all closed with a period, his did not.") if only_hers_close_with_a_period(hers, his) else ""
 
 
 def _reply_fingerprint(text: str) -> str:
@@ -699,6 +699,7 @@ class PrivateWriting:
         # Last in the prompt on purpose: a long history otherwise sets the style.
         prompt["now"] = (worded("Answer his latest message with what you would really type to him right now.")
                          + (worded(f" Your last texts ran to about ⟦{longer[0]}⟧ words, his to ⟦{longer[1]}⟧.") if longer else "")
+                         + _how_she_closes(history, operator_text)
                          + (worded(f" What you noticed about your own last texts to him: ⟦{own['my_last_texts']}⟧") if own.get("my_last_texts") else ""))
         if is_operational:
             op_instructions = (
@@ -1019,7 +1020,7 @@ class PrivateWriting:
             json.dumps({
                 "chat_turn_prompt": worded("This is a moment of your own (he has not just written). "
                                            + (f"What you want with writing to him now: ⟦{want}⟧ " if want else "")
-                                           + "Write him if you feel like it, or output SKIP."),
+                                           + "Write him if you feel like it, or output SKIP.") + _how_she_closes(history),
                 **({"you_keep_saying": worn} if worn else {}),
                 **({"just_did_on_bluesky": just_did} if just_did else {}),
                 **_day_to_tell(facts),

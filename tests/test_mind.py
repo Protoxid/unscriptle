@@ -1393,8 +1393,8 @@ class TestAfterReview(MindCase):
              patch("agent.continuity.ContinuityStore.context", return_value=[]):
             generator.draft_outreach(self.ctx, {"location": "home", "activity": "resting", "inner_thought": ""}, "", dict(BOND))
         shown = json.loads(call.call_args.args[1])["recent_private_conversation"]
-        self.assertEqual(shown[0]["reply"], "First line here.")
-        self.assertEqual(shown[1]["reply"], "Just got home")
+        self.assertEqual(shown[0]["reply"], "first line here")
+        self.assertEqual(shown[1]["reply"], "just got home")
 
     def test_telegram_gets_stream_and_recent_bluesky_replies_and_records_directives(self):
         from agent.notifier import OperatorNotifier

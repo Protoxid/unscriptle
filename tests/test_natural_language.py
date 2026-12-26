@@ -68,20 +68,49 @@ class TestNoFixedStyle(unittest.TestCase):
         self.assertNotIn("nothing composed", PRIVATE_TEXTING_VOICE)
         self.assertIn("yours to choose", PRIVATE_TEXTING_VOICE)
 
+    def test_she_knows_she_is_in_a_messaging_app(self):
+        self.assertIn("in a messaging app", PRIVATE_TEXTING_VOICE)
+
     def test_the_choice_is_left_open_without_putting_one_into_her_head(self):
         """"capitals or not" was read as a hint: every single text to him came in small letters, from the first one on."""
         for hint in ("capitals", "punctuated", "lowercase"):
             self.assertNotIn(hint, PRIVATE_TEXTING_VOICE.lower())
 
-    def test_small_letters_in_her_old_texts_do_not_feed_themselves(self):
+    def test_her_old_texts_come_back_without_added_capitals_or_closing_periods(self):
+        """Shown with capitals she had not typed, every text of hers got them from then on; a period closed each one."""
         from agent.private_writing import _without_her_habits
-        shown = lambda text: _without_her_habits([{"inbound": "hey, i'm back", "reply": text}])[0]
-        self.assertEqual(shown("yeah, i'm home. what about you? i am tired")["reply"], "Yeah, I'm home. What about you? I am tired")
-        self.assertEqual(shown("sì, sono a casa.\nè tardi")["reply"], "Sì, sono a casa.\nÈ tardi")
-        self.assertEqual(shown("look at https://example.com/a. ok")["reply"], "Look at https://example.com/a. Ok")
-        for own in ("I'm home. iPhone is dead", "오늘은 집에 있어", "NO way"):  # already with capitals, or letters that have none
+        shown = lambda text: _without_her_habits([{"inbound": "hey. i'm back.", "reply": text}])[0]
+        self.assertEqual(shown("yeah, i'm home. what about you? i am tired.")["reply"], "yeah, i'm home. what about you? i am tired")
+        self.assertEqual(shown("I'm home.\n||\nIt rained. ")["reply"], "I'm home\n||\nIt rained")
+        for own in ("no idea...", "wait..", "Really?", "오늘은 집에 있어", "."):  # trailing off is a tone, not a habit
             self.assertEqual(shown(own)["reply"], own)
-        self.assertEqual(shown("ok")["inbound"], "hey, i'm back")  # his words stay his
+        self.assertEqual(shown("ok.")["inbound"], "hey. i'm back.")  # his words stay his
+
+    def test_she_sees_when_only_her_texts_all_close_with_a_period(self):
+        from agent.habits import only_hers_close_with_a_period as only_hers
+        neat = ["I'm home.", "It rained.\nA lot.", "Okay.", "Going to bed."]
+        self.assertTrue(only_hers(neat, ["hey", "how was it?", "nice", "ok"]))
+        self.assertFalse(only_hers(neat, ["Hey.", "How was it.", "Nice.", "ok"]))  # he does the same
+        self.assertFalse(only_hers(neat[:2] + ["okay", "night"], ["hey", "ok", "nice"]))
+        self.assertFalse(only_hers(["no idea...", "well...", "hm...", "ok..."], ["hey", "ok", "nice"]))
+        self.assertFalse(only_hers(neat[:3], ["hey"]))  # too few to say anything
+        self.assertFalse(only_hers(neat, []))
+
+    def test_that_reaches_both_her_answers_and_the_texts_she_starts(self):
+        def asked(reply):
+            rows = [{"when": "2 minutes ago", "inbound": "hey", "reply": f"{reply} {i}{end}", "result": {}} for i, end in enumerate(reply_end * 5)]
+            with patch("agent.operator_channel.OperatorChannel.history", return_value=rows), \
+                 patch.object(generator, "_build_private_system_prompt", return_value="SYS"), \
+                 patch("agent.continuity.ContinuityStore.context", return_value=[]), \
+                 patch.object(generator, "_call_operator_llm", return_value=("mm ok", "m")) as call:
+                generator.generate_operator_reply("how was it", self.ctx, {"intent": "CHAT"})
+                generator.draft_outreach(self.ctx, {"location": "home", "activity": "reading"}, "", {})
+            answer, own = (json.loads(c.args[1]) for c in (call.call_args_list[0], call.call_args_list[-1]))
+            return answer["now"], own["chat_turn_prompt"]
+
+        for reply_end, told in ((".", True), ("!", False)):
+            for prompt in asked("I'm home"):
+                self.assertEqual("closed with a period" in prompt, told, prompt)
 
     def test_reply_dm_and_quote_prompts_ask_for_talk_not_analysis(self):
         profile = UserProfile(handle="a.example", did="did:plc:a")

@@ -60,6 +60,15 @@ def lengths(hers, his, last=5):
     return (mine, theirs) if mine > LONG_TEXT and mine >= MUCH_LONGER * theirs else None
 
 
+def only_hers_close_with_a_period(hers, his, last=6) -> bool:
+    """Whether her latest texts all close with a period while his mostly do not. Dots that trail off are something else."""
+    def closes(text):
+        return text.endswith(".") and not text.endswith("..")
+
+    mine, theirs = ([t for t in (_NOTE.sub(" ", str(t or "")).strip() for t in texts) if t][-last:] for texts in (hers, his))
+    return len(mine) >= 4 and bool(theirs) and all(map(closes, mine)) and 2 * sum(map(closes, theirs)) < len(theirs)
+
+
 def weather_already_told(texts) -> bool:
     """Whether one of ``texts`` already gave a temperature."""
     return any(_TEMPERATURE.search(str(t or "")) for t in texts)
