@@ -323,6 +323,8 @@ class OperatorChannel:
                     counts["kept_unfinished"] += 1
                 elif not row.get("forgotten"):
                     row.update(inbound="", reply="", directive={}, forgotten=True)
+                    if isinstance(row.get("result"), dict):
+                        row["result"] = {k: v for k, v in row["result"].items() if k in ("success", "action_type")}
                     row.pop("reacted", None)
                     counts["forgotten_messages"] += 1
             for note in data.get("notes", {}).values():

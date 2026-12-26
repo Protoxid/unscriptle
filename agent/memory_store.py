@@ -198,19 +198,19 @@ class MemoryStore:
         return UserProfile(handle=clean_handle, did=target_did)
 
     def save_user_profile(self, profile: UserProfile) -> None:
+        from .storage import file_lock, read_json
         clean_handle = profile.handle.lstrip("@").lower().strip()
-        try:
-            data = json.loads(self.users_file.read_text(encoding="utf-8")) if self.users_file.exists() else {}
-        except Exception as error:
-            hidden("memory", error)
-            data = {}
-        # If this profile has a DID, remove any legacy key for the same DID with a different handle
-        if profile.did:
-            old_keys = [k for k, v in data.items() if (v.get("did") == profile.did or k == profile.did) and k != clean_handle]
-            for ok in old_keys:
-                del data[ok]
-        data[clean_handle] = asdict(profile)
-        write_json(self.users_file, data)
+        with file_lock(self.users_file):
+            data = read_json(self.users_file, {})
+            if not isinstance(data, dict):
+                raise ValueError("user_memory.json is not a JSON object")
+            # If this profile has a DID, remove any legacy key for the same DID with a different handle
+            if profile.did:
+                old_keys = [k for k, v in data.items() if (v.get("did") == profile.did or k == profile.did) and k != clean_handle]
+                for ok in old_keys:
+                    del data[ok]
+            data[clean_handle] = asdict(profile)
+            write_json(self.users_file, data)
 
     def record_user_interaction(
         self,
@@ -298,43 +298,42 @@ class MemoryStore:
         return uris
 
     def get_recent_context(self) -> Dict[str, Any]:
-        try:
-            ctx = json.loads(self.recent_context_file.read_text(encoding="utf-8"))
-        except Exception as error:
-            hidden("memory", error)
-            ctx = {"posts": [], "replies": [], "dms": []}
-
-        changed = False
-        if "posts" not in ctx:
-            ctx["posts"] = []
-            changed = True
-        if "replies" not in ctx:
-            ctx["replies"] = []
-            changed = True
-        if "dms" not in ctx:
-            ctx["dms"] = []
-            changed = True
-        if "replied_notification_uris" not in ctx or "replied_post_uris" not in ctx:
-            historical = self._seed_historical_replied_uris()
-            # Also include any URIs found in current replies array
-            for r in ctx.get("replies", []):
-                for k in ("notification_uri", "target_uri", "uri"):
-                    v = r.get(k)
-                    if v:
-                        historical.add(v)
-            if "replied_notification_uris" not in ctx:
-                ctx["replied_notification_uris"] = list(historical)
+        from .storage import file_lock, read_json
+        with file_lock(self.recent_context_file):
+            ctx = read_json(self.recent_context_file, {"posts": [], "replies": [], "dms": []})
+            if not isinstance(ctx, dict):
+                raise ValueError("recent_context.json is not a JSON object")
+            changed = False
+            if "posts" not in ctx:
+                ctx["posts"] = []
                 changed = True
-            if "replied_post_uris" not in ctx:
-                ctx["replied_post_uris"] = list(historical)
+            if "replies" not in ctx:
+                ctx["replies"] = []
                 changed = True
+            if "dms" not in ctx:
+                ctx["dms"] = []
+                changed = True
+            if "replied_notification_uris" not in ctx or "replied_post_uris" not in ctx:
+                historical = self._seed_historical_replied_uris()
+                # Also include any URIs found in current replies array
+                for r in ctx.get("replies", []):
+                    for k in ("notification_uri", "target_uri", "uri"):
+                        v = r.get(k)
+                        if v:
+                            historical.add(v)
+                if "replied_notification_uris" not in ctx:
+                    ctx["replied_notification_uris"] = list(historical)
+                    changed = True
+                if "replied_post_uris" not in ctx:
+                    ctx["replied_post_uris"] = list(historical)
+                    changed = True
 
-        if changed:
-            try:
-                write_json(self.recent_context_file, ctx)
-            except Exception as exc:
-                print(f"[Memory] Recent context not saved: {type(exc).__name__}")
-        return ctx
+            if changed:
+                try:
+                    write_json(self.recent_context_file, ctx)
+                except Exception as exc:
+                    print(f"[Memory] Recent context not saved: {type(exc).__name__}")
+            return ctx
 
     def has_replied_to_notification(self, notif_uri: str) -> bool:
         if not notif_uri:
@@ -669,7 +668,7 @@ class MemoryStore:
                     if budget_info.get("daily_spend_usd"):
                         spend_usd = max(spend_usd, float(budget_info["daily_spend_usd"]))
 
-                    if action in ("PUBLISH_TEXT_POST", "PUBLISH_IMAGE_POST"):
+                    if action in ("PUBLISH_TEXT_POST", "PUBLISH_IMAGE_POST", "QUOTE_POST"):
                         raw_text = details.get("text", "")
                         from .validator import validator
                         _, clean_text, _ = validator.validate_outgoing_text(raw_text, content_type="post", check_repetition=False)
@@ -679,7 +678,7 @@ class MemoryStore:
                             "uri": details.get("uri", ""),
                             "model": details.get("model", ""),
                         })
-                    elif action in ("REPLY_COMMENT", "BROWSE_AND_REPLY"):
+                    elif action in ("REPLY_COMMENT", "BROWSE_AND_REPLY", "ANSWER_MENTION"):
                         replies.append({
                             "reply_text": details.get("reply_text", ""),
                             "target_uri": details.get("reply_uri", ""),
@@ -706,7 +705,10 @@ class MemoryStore:
             p_ts = p.get("created_at")
             if p_ts:
                 try:
-                    p_dt = dt.datetime.fromisoformat(p_ts).astimezone(home_timezone())
+                    parsed_p = parse_utc(p_ts)
+                    if parsed_p is None:
+                        continue
+                    p_dt = parsed_p.astimezone(home_timezone())
                     if p_dt.date() == date_obj:
                         raw_p_text = p.get("text", "")
                         post_id = p.get("post_id", "")
@@ -726,7 +728,10 @@ class MemoryStore:
             r_ts = r.get("created_at")
             if r_ts:
                 try:
-                    r_dt = dt.datetime.fromisoformat(r_ts).astimezone(home_timezone())
+                    parsed_r = parse_utc(r_ts)
+                    if parsed_r is None:
+                        continue
+                    r_dt = parsed_r.astimezone(home_timezone())
                     if r_dt.date() == date_obj:
                         raw_r_text = r.get("reply_text", "")
                         r_uri = r.get("uri", "")

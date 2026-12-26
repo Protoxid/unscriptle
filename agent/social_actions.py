@@ -31,11 +31,11 @@ def _own_idea(outcome) -> Dict[str, str]:
     return {"idea": idea} if idea else {}
 
 
-def _held_back(context, text, is_dry, *, direct=False) -> bool:
+def _held_back(context, text, is_dry, *, direct=False, counterpart="") -> bool:
     """The fixed private-detail check, before a draft is logged (these logs are public) or a photo is paid for."""
     from .privacy_guard import screen
     ordered = str(getattr(bsky_client, "action_identity", "") or "").startswith("operator:")
-    found = screen(text, direct=direct, ordered=ordered, dry_run=is_dry)
+    found = screen(text, direct=direct, ordered=ordered, dry_run=is_dry, counterpart=counterpart)
     if found:
         _log_abort(context, is_dry, "Held back: the draft contained something only private records know.", {"status": "held_back", "found": found})
     return bool(found)
@@ -105,7 +105,8 @@ def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, ima
     if not scene_desc:
         return None, "", "image_scene_unavailable"
     from .privacy_guard import screen
-    found = screen(scene_desc, ordered=ordered, dry_run=is_dry)
+    screened_text = "\n".join(str(x) for x in (scene_desc, scene.get("place"), scene.get("expression"), scene.get("light")) if x)
+    found = screen(screened_text, ordered=ordered, dry_run=is_dry)
     if found:
         if meta is not None:
             meta["found"] = found
@@ -125,8 +126,7 @@ def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, ima
             meta["error"] = "the spending cap was reached while reserving the image cost"
         return None, "", "image_budget_unavailable"
     engine.reservation_id = img_res_id
-    if not is_dry:
-        budget.mark_submitted(img_res_id)
+    engine.budget_mgr = budget
     try:
         chosen_aspect = aspect or scene.get("aspect") or "3:4"
         img_bytes, _, err = engine.generate_image(
@@ -151,6 +151,9 @@ def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, ima
             budget.release(img_res_id)
         else:
             budget.reconcile(img_res_id, config.image_price_usd, action_type="image_generation", details=purpose)
+        if hasattr(engine, "last_face_in_photo") and not engine.last_face_in_photo and isinstance(getattr(gen, "last_scene", None), dict):
+            gen.last_scene["face_in_photo"] = False
+            gen.last_scene["expression"] = None
         if meta is not None:
             meta["generated"] = True
             meta["visual_entry"] = getattr(engine, "last_visual_entry", None)
@@ -161,6 +164,7 @@ def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, ima
         return (img_bytes, alt_text, "approved") if approved else (None, "", "image_review_rejected")
     finally:
         engine.reservation_id = None
+        engine.budget_mgr = None
 
 
 # Sentinel returned by an action executor when it has already logged the tick and the run must end with exit code 0.
@@ -253,7 +257,7 @@ def _execute_image_post(outcome, context, is_dry):
             return _EARLY_EXIT
         if img_bytes:
             last_scene = frame_meta.get("scene") or getattr(generator, "last_scene", {}) or {}
-            if index == 0:
+            if not photos:
                 first_is_selfie = bool(last_scene.get("is_selfie"))
             if scene_note(last_scene):
                 earlier_scenes.append(scene_note(last_scene))
@@ -304,11 +308,12 @@ def _execute_reply_comment(outcome, context, is_dry, auth_ok):
     executed = False
     result_details: Dict[str, Any] = {}
     notif = outcome.target_data.get("notification", {})
+    author_did = notif.get("author", {}).get("did", "")
     target_author = notif.get("author", {}).get("handle", "user")
     target_uri = notif.get("uri", "")
     target_cid = notif.get("cid", "")
     user_text = outcome.target_data.get("text", "")
-    profile = outcome.target_data.get("profile") or memory_store.get_user_profile(target_author)
+    profile = outcome.target_data.get("profile") or memory_store.get_user_profile(target_author, did=author_did)
 
     print(f"\n[Processing Inbound Mention/Comment from @{target_author}...]")
     print(f"  User said: \"{user_text}\"")
@@ -390,7 +395,7 @@ def _execute_reply_comment(outcome, context, is_dry, auth_ok):
                 notification_uri=notif.get("uri", "")
             )
             from .continuity import learn_interaction
-            learn_interaction(res["uri"], user_text, reply_text, profile.did or target_author)
+            learn_interaction(res["uri"], user_text, reply_text, author_did or profile.did or target_author)
             _record_life(context, reply_text, res["uri"], "reply")
         executed = True
         result_details = {"reply_uri": res.get("uri"), "reply_text": reply_text}
@@ -415,22 +420,26 @@ def _execute_dm(outcome, context, is_dry):
     if last_msg_id and memory_store.has_replied_to_dm(last_msg_id):
         print(f"  [SAFETY ABORT] Direct message {last_msg_id} already marked handled in memory. Preventing duplicate reply.")
         result_details = {"status": "aborted_duplicate_dm", "last_message_id": last_msg_id}
-        _log_abort(context, is_dry, f"Safety abort: already replied to @{handle}'s message ({last_msg_id}).", result_details)
+        _log_abort(context, is_dry, "Safety abort: already replied to direct message.", result_details)
         return _EARLY_EXIT
 
     raw_msgs = bsky_client.get_convo_messages(convo_id, limit=10) if convo_id else []
+    if not raw_msgs:
+        print("  [SAFETY ABORT] Direct message thread could not be loaded. Failing closed.")
+        result_details = {"status": "aborted_dm_history_unavailable", "convo_id": convo_id}
+        _log_abort(context, is_dry, "Safety abort: direct message history unavailable.", result_details)
+        return _EARLY_EXIT
 
     # 2. Pre-execution Safety: Verify last message was not sent by the persona
-    if raw_msgs:
-        newest = raw_msgs[-1] if isinstance(raw_msgs, list) else {}
-        newest_sender_did = newest.get("sender", {}).get("did", "")
-        if bsky_client.did and newest_sender_did == bsky_client.did:
-            print(f"  [SAFETY ABORT] Most recent message in convo {convo_id} was already sent by {NAME}. Preventing double response.")
-            if last_msg_id and not is_dry:
-                memory_store.mark_dm_handled(last_msg_id)
-            result_details = {"status": "aborted_already_sent_by_self", "convo_id": convo_id}
-            _log_abort(context, is_dry, f"Safety abort: already sent last message in conversation with @{handle}.", result_details)
-            return _EARLY_EXIT
+    newest = raw_msgs[-1] if isinstance(raw_msgs, list) else {}
+    newest_sender_did = newest.get("sender", {}).get("did", "")
+    if bsky_client.did and newest_sender_did == bsky_client.did:
+        print(f"  [SAFETY ABORT] Most recent message in convo {convo_id} was already sent by {NAME}. Preventing double response.")
+        if last_msg_id and not is_dry:
+            memory_store.mark_dm_handled(last_msg_id)
+        result_details = {"status": "aborted_already_sent_by_self", "convo_id": convo_id}
+        _log_abort(context, is_dry, "Safety abort: already sent last message in direct message thread.", result_details)
+        return _EARLY_EXIT
 
     dm_history = []
     for m in raw_msgs:
@@ -451,15 +460,22 @@ def _execute_dm(outcome, context, is_dry):
                 not outage and memory_store.record_notification_attempt("dm:" + last_msg_id) >= 2)):
             memory_store.mark_dm_handled(last_msg_id)
         result_details = {"status": "aborted_generation_failed", "convo_id": convo_id}
-        _log_abort(context, is_dry, f"Restraint abort: could not formulate authentic DM response to @{handle}.", result_details)
+        _log_abort(context, is_dry, "Restraint abort: could not formulate authentic DM response.", result_details)
         return _EARLY_EXIT
 
-    if _held_back(context, reply_text, is_dry, direct=True):
+    counterpart = profile.did or handle
+    if _held_back(context, reply_text, is_dry, direct=True, counterpart=counterpart):
         if last_msg_id and not is_dry and memory_store.record_notification_attempt("dm:" + last_msg_id) >= 2:
             memory_store.mark_dm_handled(last_msg_id)
         return _EARLY_EXIT
 
-    res = bsky_client.send_dm(convo_id, reply_text)
+    bsky_client._dm_incoming_id = last_msg_id
+    bsky_client._dm_counterpart = counterpart
+    try:
+        res = bsky_client.send_dm(convo_id, reply_text)
+    finally:
+        bsky_client._dm_incoming_id = ""
+        bsky_client._dm_counterpart = ""
     is_delivered = False
     if res and (res.get("id") or res.get("simulated")):
         is_delivered = True
@@ -526,10 +542,11 @@ def _execute_browse_reply(outcome, context, is_dry):
     result_details: Dict[str, Any] = {}
     post = outcome.target_data.get("post", {})
     target_author = post.get("author", {}).get("handle", "user")
+    author_did = post.get("author", {}).get("did", "")
     target_uri = post.get("uri", "")
     target_cid = post.get("cid", "")
     user_text = post.get("record", {}).get("text", "")
-    profile = memory_store.get_user_profile(target_author)
+    profile = memory_store.get_user_profile(target_author, did=author_did)
 
     print(f"\n[Thoughtfully Replying to Feed Post by @{target_author}...]")
     print(f"  Post said: \"{user_text}\"")
@@ -584,7 +601,7 @@ def _execute_browse_reply(outcome, context, is_dry):
                 notification_uri=target_uri
             )
             from .continuity import learn_interaction
-            learn_interaction(res["uri"], user_text, reply_text, profile.did or target_author)
+            learn_interaction(res["uri"], user_text, reply_text, author_did or profile.did or target_author)
             _record_life(context, reply_text, res["uri"], "reply")
         executed = True
         result_details = {"reply_uri": res.get("uri"), "reply_text": reply_text}

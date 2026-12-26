@@ -297,7 +297,8 @@ def meanwhile(context, store, generator, now: dt.datetime | None = None) -> None
                 entry["person_id"] = r["person_id"]
             new_ripples.append(entry)
         raw_resolved = answer.get("resolved_ripples") if isinstance(answer.get("resolved_ripples"), list) else []
-        resolved_ids = list(due_ids | {rid for rid in raw_resolved if isinstance(rid, str) and rid in due_ids})
+        accepted_any = bool(happened or news)
+        resolved_ids = [rid for rid in raw_resolved if isinstance(rid, str) and rid in due_ids] if accepted_any else []
     except Exception as error:
         hidden("life", error)
         return

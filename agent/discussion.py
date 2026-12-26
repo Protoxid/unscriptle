@@ -326,7 +326,7 @@ def _say(generator, system, prompt, *, content_type, private, is_untrusted, sour
     if is_untrusted and BOUNDARY not in system:
         system += "\n" + BOUNDARY
     packet={"conversation":prompt,"character_context":system,"sources":sources}
-    if life and not private:
+    if life and (not private or operator_order):
         packet["life"] = public_data(life)
     inspected_images=[u for u in (image_data_urls or []) if isinstance(u,str) and u.startswith("data:image/")]
     if include_image:

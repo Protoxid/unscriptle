@@ -103,7 +103,7 @@ class TestDmReliability(unittest.TestCase):
              patch("agent.runner.notifier.process_operator_inbox", return_value=0), \
              patch.object(bsky_client, "authenticate", return_value=True), \
              patch("agent.own_page.open_about_ai", return_value=True), \
-             patch.object(bsky_client, "get_convo_messages", return_value=[]), \
+             patch.object(bsky_client, "get_convo_messages", return_value=[{"id": target_msg_id, "sender": {"did": "did:plc:other"}, "text": "hey"}]), \
              patch.object(generator, "generate_dm_reply", return_value=("hello.", "mock")), \
              patch.object(bsky_client, "send_dm", return_value={}):  # Delivery fails!
 
@@ -121,7 +121,7 @@ class TestDmReliability(unittest.TestCase):
              patch("agent.runner.notifier.process_operator_inbox", return_value=0), \
              patch.object(bsky_client, "authenticate", return_value=True), \
              patch("agent.own_page.open_about_ai", return_value=True), \
-             patch.object(bsky_client, "get_convo_messages", return_value=[]), \
+             patch.object(bsky_client, "get_convo_messages", return_value=[{"id": target_msg_id, "sender": {"did": "did:plc:other"}, "text": "hey"}]), \
              patch.object(generator, "generate_dm_reply", return_value=("hello.", "mock")), \
              patch.object(bsky_client, "send_dm", return_value={"id": "sent_123"}), \
              patch.object(bsky_client, "mark_convo_read"):

@@ -31,7 +31,7 @@ def _photo_file_id(msg: Dict[str, Any]) -> Optional[str]:
         fitting = [p for p in sizes if max(p.get("width", 0), p.get("height", 0)) <= 1600] or sizes[:1]
         return max(fitting, key=lambda p: p.get("width", 0) * p.get("height", 0))["file_id"]
     doc = msg.get("document") or {}
-    if str(doc.get("mime_type", "")).startswith("image/") and doc.get("file_size", 0) <= _MAX_PHOTO_BYTES:
+    if str(doc.get("mime_type", "")).startswith("image/") and int(doc.get("file_size") or 0) <= _MAX_PHOTO_BYTES:
         return doc.get("file_id")
     return None
 
@@ -116,7 +116,7 @@ def _reply_context(msg: Dict[str, Any]) -> str:
     if len(snippet) > 240:
         snippet = snippet[:237].rstrip() + "..."
     is_bot = bool((ref.get("from") or {}).get("is_bot"))
-    label = "your earlier message" if is_bot else worded("his earlier message")
+    label = "your earlier message" if is_bot else "his earlier message"
     return worded(f"[Replying to {label}: ⟦{snippet}⟧]")
 
 
@@ -197,14 +197,14 @@ class TelegramTransport:
         outbox_entry = {
             "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
             "local_time": now_home,
-            "recipient": self.operator_handle,
+            "recipient": "operator",
             "text": text,
             "dry_run": is_dry,
             "status": "pending",
         }
 
         if is_dry:
-            print(f"\n[DRY-RUN Telegram -> my human {self.operator_handle}]")
+            print("\n[DRY-RUN Telegram -> operator]")
             print("  [private message redacted]")
             outbox_entry["status"] = "simulated_dry_run"
             self._log_to_outbox(outbox_entry)
@@ -213,9 +213,9 @@ class TelegramTransport:
         token = config.telegram_bot_token or self.bot_token
         chat_id = config.telegram_chat_id or self.chat_id
 
-        if not token:
-            print(f"\n[Telegram Notice] TELEGRAM_BOT_TOKEN not configured yet in environment.")
-            print("[Telegram] Private message retained; token unavailable.")
+        if not token or not chat_id:
+            print("\n[Telegram Notice] TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured yet in environment.")
+            print("[Telegram] Private message retained; credentials unavailable.")
             outbox_entry["status"] = "token_missing_saved_to_outbox"
             self._log_to_outbox(outbox_entry)
             return False
@@ -272,6 +272,8 @@ class TelegramTransport:
             if asked is None or wait is None or asked > MAX_RETRY_WAIT or shutdown.requested():
                 break
             shutdown.interruptible(lambda: time.sleep(asked or wait))
+            if shutdown.requested():
+                break
         return receipt
 
     def _react(self, message_id, emoji: str, dry_run: Optional[bool] = None) -> bool:
@@ -282,7 +284,7 @@ class TelegramTransport:
             print("[DRY-RUN Telegram] reaction [redacted]")
             return True
         chat_id = config.telegram_chat_id or self.chat_id
-        if not (config.telegram_bot_token or self.bot_token):
+        if not (config.telegram_bot_token or self.bot_token) or not chat_id:
             return False
         if message_id is None:
             self.last_refused = True
@@ -389,21 +391,47 @@ class TelegramTransport:
         token = config.telegram_bot_token or self.bot_token
         chat_id = config.telegram_chat_id or self.chat_id
         base = getattr(self, "action_identity", "")
-        sent_any = False
+        all_sent = True
         try:
             for idx, bubble in enumerate(bubbles, start=1):
-                if not is_dry and token and chat_id and not shutdown.requested():
-                    self._send_typing_action(token, chat_id)
-                    sleep(self._bubble_delay_seconds(bubble))
                 if base and len(bubbles) > 1:  # a single message keeps its own delivery identity, as before
                     self.action_identity = f"{base}:b{idx}"
+                if not is_dry and token and chat_id and not shutdown.requested():
+                    from .delivery import Outbox, action_key
+                    bkey = action_key("telegram.sendMessage", f"{self.action_identity or ''}:{bubble}")
+                    if not (base and Outbox().read_status(bkey) == "delivered"):
+                        self._send_typing_action(token, chat_id)
+                        sleep(self._bubble_delay_seconds(bubble))
                 ok = self.send_telegram_message(bubble, dry_run=dry_run)
                 if not ok:
+                    all_sent = False
                     break
-                sent_any = True
         finally:
             self.action_identity = base
-        return sent_any
+        return all_sent
+
+    @staticmethod
+    def _prepare_jpeg_for_telegram(image_bytes: bytes, max_bytes: int = _MAX_PHOTO_BYTES) -> Optional[bytes]:
+        import io
+        from PIL import Image
+        try:
+            with Image.open(io.BytesIO(image_bytes)) as opened:
+                im = opened.convert("RGB")
+        except Exception:
+            return None
+        def _enc(img, quality: int) -> bytes:
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True)
+            return buf.getvalue()
+        quality = 92
+        data = _enc(im, quality)
+        while len(data) > max_bytes and quality > 55:
+            quality -= 5
+            data = _enc(im, quality)
+        while len(data) > max_bytes and min(im.size) > 480:
+            im = im.resize((max(480, int(im.width * 0.85)), max(480, int(im.height * 0.85))), Image.Resampling.LANCZOS)
+            data = _enc(im, quality)
+        return data if len(data) <= max_bytes else None
 
     def send_telegram_photo(
         self,
@@ -427,7 +455,7 @@ class TelegramTransport:
         outbox_entry = {
             "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
             "local_time": now_home,
-            "recipient": self.operator_handle,
+            "recipient": "operator",
             "action": "sendPhoto",
             "image_sha256": digest,
             "bytes": len(image_bytes),
@@ -436,7 +464,7 @@ class TelegramTransport:
         }
 
         if is_dry:
-            print(f"\n[DRY-RUN Telegram Photo -> my human {self.operator_handle}]")
+            print("\n[DRY-RUN Telegram Photo -> operator]")
             print(f"  [private image redacted: {len(image_bytes)} bytes]")
             outbox_entry["status"] = "simulated_dry_run"
             self._log_to_outbox(outbox_entry)
@@ -444,18 +472,23 @@ class TelegramTransport:
 
         token = config.telegram_bot_token or self.bot_token
         chat_id = config.telegram_chat_id or self.chat_id
-        if not token:
-            print("\n[Telegram Notice] TELEGRAM_BOT_TOKEN not configured yet in environment.")
-            print("[Telegram] Private photo retained; token unavailable.")
+        if not token or not chat_id:
+            print("\n[Telegram Notice] TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID not configured yet in environment.")
+            print("[Telegram] Private photo retained; credentials unavailable.")
             outbox_entry["status"] = "token_missing_saved_to_outbox"
             self._log_to_outbox(outbox_entry)
+            return False
+
+        upload_bytes = self._prepare_jpeg_for_telegram(image_bytes)
+        if not upload_bytes:
+            print("[Telegram] Photo could not be prepared as JPEG under size limit.")
             return False
 
         telegram_url = f"https://api.telegram.org/bot{token}/sendPhoto"
         from .delivery import NOT_SENT, Outbox, action_key
         identity = getattr(self, "action_identity", "") or (home_now().date().isoformat() + ":" + digest)
         key = action_key("telegram.sendPhoto", f"{identity}:{digest}")
-        frozen_body = {"chat_id": chat_id, "image_sha256": digest, "bytes": len(image_bytes)}
+        frozen_body = {"chat_id": chat_id, "image_sha256": digest, "bytes": len(upload_bytes)}
 
         def transport(endpoint, body):
             try:
@@ -465,7 +498,7 @@ class TelegramTransport:
                 resp = requests.post(
                     telegram_url,
                     data=form,
-                    files={"photo": ("photo.jpg", bytes(image_bytes), "image/jpeg")},
+                    files={"photo": ("photo.jpg", upload_bytes, "image/jpeg")},
                     timeout=25,
                 )
                 result = resp.json() if resp.status_code == 200 else {}

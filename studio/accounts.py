@@ -45,13 +45,15 @@ def _telegram(env) -> dict:
 def check(store, typed=None) -> dict:
     """{account: {ok, says}} for the accounts of a persona; ok is None for one it does not use. A key typed but not saved yet goes before the saved one."""
     env, settings = {**store.env(), **store.typed_keys(typed or {})}, AgentConfig()
-    handle = store.state()["persona"]["handle"]
+    handle = (env.get("BSKY_HANDLE") or store.state()["persona"]["handle"] or "").strip()
+    bsky_base = (env.get("BSKY_XRPC_BASE") or settings.bsky_xrpc_base).rstrip("/")
+    openrouter_base = (env.get("OPENROUTER_BASE_URL") or settings.openrouter_base_url).rstrip("/")
     questions = {
         "bluesky": (handle and env.get("BSKY_APP_PASSWORD"),
-                    lambda: ask(f"{settings.bsky_xrpc_base}/com.atproto.server.createSession", {"identifier": handle, "password": env["BSKY_APP_PASSWORD"]}),
+                    lambda: ask(f"{bsky_base}/com.atproto.server.createSession", {"identifier": handle, "password": env["BSKY_APP_PASSWORD"]}),
                     lambda _: f"Signed in as {handle}.", "Bluesky did not accept this handle and app password."),
         "openrouter": (env.get("OPENROUTER_API_KEY"),
-                       lambda: ask(f"{env.get('OPENROUTER_BASE_URL') or settings.openrouter_base_url}/key", headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"}),
+                       lambda: ask(f"{openrouter_base}/key", headers={"Authorization": f"Bearer {env['OPENROUTER_API_KEY']}"}),
                        lambda _: "The key works.", "OpenRouter did not accept this key."),
         "telegram": (env.get("TELEGRAM_BOT_TOKEN"), lambda: _telegram(env),
                      lambda answer: f"The bot is @{answer['result']['username']}.", "Telegram did not accept this token."),

@@ -241,7 +241,11 @@ def _describe_feed_images(cards: dict, refs: dict) -> None:
             if uri:
                 try:
                     hydrated = bsky_client.get_thread_context(uri, depth=0) or {}
-                    urls = bsky_client.extract_image_urls(hydrated.get("post") or {})
+                    urls = (
+                        (hydrated.get("current") or {}).get("media_urls")
+                        or bsky_client.extract_image_urls((hydrated.get("thread") or {}).get("post") or {})
+                        or bsky_client.extract_image_urls(hydrated.get("post") or {})
+                    )
                 except Exception as error:
                     hidden("pictures", error)
                     urls = []

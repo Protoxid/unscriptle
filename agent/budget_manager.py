@@ -313,7 +313,7 @@ class BudgetManager:
         by_purpose = data.setdefault("month_by_purpose", {})
         by_purpose[purpose] = round(by_purpose.get(purpose, 0.0) + actual_cost_usd, 6)
 
-        if action_type == "image_generation" and actual_cost_usd > 0:
+        if action_type == "image_generation" and (actual_cost_usd > 0 or "completion" in (details or "").lower()):
             count_today = prior_res.get("counts_toward_image_limit", True) if isinstance(prior_res, dict) else True
             prior_ts = prior_res.get("timestamp") if isinstance(prior_res, dict) else None
             if prior_ts:

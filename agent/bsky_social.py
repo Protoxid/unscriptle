@@ -280,11 +280,13 @@ class BskySocial:
 
         thread = thread_ctx.get("thread", {}) if isinstance(thread_ctx, dict) else {}
         if not thread or thread.get("$type") != "app.bsky.feed.defs#threadViewPost":
-            # If thread structure is not accessible (e.g. simulated dry-run or deleted post),
-            # allow default progression (memory layer acts as defense).
-            return True, "Thread unverified or unavailable"
+            if self.dry_run:
+                return True, "Thread unverified or unavailable"
+            return False, "Thread unverified or unavailable"
 
         target_post = thread.get("post", {})
+        if (target_post.get("viewer") or {}).get("replyDisabled"):
+            return False, "Replies are disabled on this post"
         target_author = target_post.get("author", {})
         target_handle = (target_author.get("handle") or "").lower()
         target_did = target_author.get("did") or ""
@@ -349,32 +351,40 @@ class BskySocial:
         res = self.chat_xrpc("chat.bsky.convo.getMessages", params={"convoId": convo_id, "limit": limit})
         return sorted(res.get("messages", []), key=lambda m: (m.get("sentAt", ""), m.get("id", "")))
 
-    def send_dm(self, convo_id: str, text: str) -> Dict[str, Any]:
+    def send_dm(self, convo_id: str, text: str, incoming_id: str = "", counterpart: str = "") -> Dict[str, Any]:
         from .runtime import may_publish
         if self.dry_run or not may_publish():
             print("[PREVIEW] Private reply prepared; not sent.")
             return {"simulated": True, "convoId": convo_id}
-        if self._hold_back([text], direct=True):
+        incoming_id = incoming_id or str(getattr(self, "_dm_incoming_id", "") or "")
+        counterpart = counterpart or str(getattr(self, "_dm_counterpart", "") or "")
+        if self._hold_back([text], direct=True, counterpart=counterpart):
             return {}
         from .delivery import Outbox, action_key
+        from .context_engine import parse_utc
         endpoint = "chat.bsky.convo.sendMessage"
         key = action_key(endpoint, convo_id + ":" + (getattr(self, "action_identity", "") or text))
         def lookup(saved):
+            prepared_dt = parse_utc(saved.get("_prepared_at"))
+            cutoff = prepared_dt - dt.timedelta(seconds=60) if prepared_dt is not None else None
             for msg in self.get_convo_messages(convo_id, limit=50):
-                if (msg.get("sender", {}).get("did") == self.did and msg.get("text") == saved["message"]["text"]
-                    and msg.get("sentAt", "") >= saved.get("_prepared_at", "")):
+                if msg.get("sender", {}).get("did") != self.did or msg.get("text") != saved["message"]["text"]:
+                    continue
+                sent_dt = parse_utc(msg.get("sentAt"))
+                if cutoff is None or (sent_dt is not None and sent_dt >= cutoff):
                     return {"id": msg["id"]}
             return None
         payload = {"convoId": convo_id, "message": {"text": text}, "_prepared_at": dt.datetime.now(dt.timezone.utc).isoformat()}
         def transport(ep, body):
             return self.chat_xrpc(ep, payload={k:v for k,v in body.items() if not k.startswith("_")}, method="POST")
         identity = getattr(self, "action_identity", "")
-        payload["_incoming_id"] = identity.split(":", 1)[1] if identity.startswith("ANSWER_DM:") else ""
+        payload["_incoming_id"] = incoming_id or (identity.split(":", 1)[1] if identity.startswith("ANSWER_DM:") else "")
         receipt = Outbox().send(key, endpoint, payload, transport, lookup)
         if receipt.get("id"):
             from .memory_store import memory_store
             memory_store.record_recent_dm(receipt["id"])
-            memory_store.mark_dm_handled(payload["_incoming_id"])
+            if payload["_incoming_id"]:
+                memory_store.mark_dm_handled(payload["_incoming_id"])
         return receipt
 
     def mark_convo_read(self, convo_id: str, message_id: str) -> None:
@@ -432,11 +442,16 @@ class BskySocial:
 
         embeds = []
         for data, alt in zip(images_in, alts):
-            blob = self.upload_image_blob(bytes(data))
+            raw = bytes(data)
+            blob = self.upload_image_blob(raw)
             if not blob:
                 print("[BlueskyClient] Blob upload failed; aborting image post without text fallback.")
                 return {}
-            embeds.append({"alt": alt, "image": blob})
+            embed_entry: Dict[str, Any] = {"alt": alt, "image": blob}
+            _, w, h = self._prepare_jpeg_for_bluesky(raw)
+            if w > 0 and h > 0:
+                embed_entry["aspectRatio"] = {"width": w, "height": h}
+            embeds.append(embed_entry)
 
         if not self.ensure_session():
             return {}
@@ -674,6 +689,8 @@ class BskySocial:
         record["labels"] = labelled(val.get("labels"))
         record["displayName"] = display_name if display_name is not None else val.get("displayName", "")
         record["description"] = description if description is not None else val.get("description", "")
+        if not self.dry_run and self._hold_back([record.get("displayName"), record.get("description")]):
+            return {}
         if "createdAt" in val:
             record["createdAt"] = val["createdAt"]
         else:

@@ -455,6 +455,8 @@ class TestProductionHardening(unittest.TestCase):
         }
 
         def fake_urlopen(req, timeout=15):
+            if req.full_url.endswith("/key"):
+                return _mock_response({"data": {"label": "ok"}})
             if req.full_url.endswith("/models"):
                 return _mock_response(models_body)
             if req.full_url.endswith("/getMe"):

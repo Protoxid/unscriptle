@@ -230,7 +230,11 @@ def get_or_upload_reference(path: pathlib.Path, api_key: str) -> Optional[str]:
     if not path.exists():
         return None
 
-    raw_bytes = sealed.read(path)
+    try:
+        raw_bytes = sealed.read(path)
+    except (sealed.SealError, OSError) as error:
+        hidden("pictures", error)
+        return None
     digest = hashlib.sha256(raw_bytes).hexdigest()[:16]
     sidecar = path.with_suffix(path.suffix + ".url")
 
@@ -283,7 +287,7 @@ def get_or_upload_reference(path: pathlib.Path, api_key: str) -> Optional[str]:
                 sidecar.write_text(f"{digest} {remote_url}\n", encoding="utf-8")
                 return remote_url
     except Exception as e:
-        print(f"[ImageEngine] Warning: Kie reference upload failed: {e}")
+        print(f"[ImageEngine] Warning: Kie reference upload failed: {type(e).__name__}")
 
     return None
 
@@ -359,8 +363,12 @@ class ImageEngine:
         self.last_fail_msg = ""
         self.last_location = None
         self.last_visual_entry = None
+        self.last_face_in_photo = face_in_photo
         if not scene_description.strip():
             return None, "", "No grounded scene supplied"
+        if any(private_scene_blocked(str(x)) for x in (scene_description, place, expression, light) if x):
+            self.last_outcome = "rejected"
+            return None, "", "Blocked by fixed safety limit"
 
         if is_selfie is None:
             desc_lower = scene_description.lower()
@@ -370,7 +378,7 @@ class ImageEngine:
                 "close-up of book", "ceramic mug on", "steaming bowl", "pastry on"
             ))
             has_selfie_clues = any(s in desc_lower for s in (
-                "selfie", "wearing", worded("her hair"), worded("her face"), "herself", 
+                "selfie", "wearing", worded("her hair"), worded("her face"), worded("herself"), "himself", "themself",
                 "portrait", "looking into camera", "in bed", "half-asleep", "holding phone"
             ))
             is_selfie = not (has_explicit_pov and not has_selfie_clues)
@@ -378,6 +386,7 @@ class ImageEngine:
         if is_selfie and face_in_photo and is_body_closeup_without_face(scene_description):
             face_in_photo = False
             expression = None
+        self.last_face_in_photo = face_in_photo
 
         aspect = normalize_aspect(aspect)
         shot, hair = self._pick_look(scene_description, expression, persist_history=(not is_dry and record_history)) if (is_selfie and face_in_photo) else (None, None)
@@ -424,7 +433,8 @@ class ImageEngine:
                 self.last_model = comfy_label
                 if reservation:
                     from .budget_manager import budget_manager
-                    budget_manager.reconcile(
+                    mgr = getattr(self, "budget_mgr", None) or budget_manager
+                    mgr.reconcile(
                         reservation,
                         0.0,
                         model=comfy_label,
@@ -497,9 +507,11 @@ class ImageEngine:
             from . import diagnostics
             diagnostics.count("image_refusal")
             reservation = getattr(self, "reservation_id", None)
+            fallback_counted = False
             if not comfy_tried and config.comfyui_url and config.comfyui_workflow:
                 from .comfy_engine import generate_via_comfyui
                 diagnostics.count("image_fallback")
+                fallback_counted = True
                 print(f"[Kie ImageEngine] {model} refused the request; trying local ComfyUI before Seedream.")
                 comfy_bytes, comfy_prompt, comfy_id, comfy_label = generate_via_comfyui(
                     scene_description,
@@ -517,7 +529,8 @@ class ImageEngine:
                     img_bytes, prompt_used, err = comfy_bytes, comfy_prompt, None
                     if reservation:
                         from .budget_manager import budget_manager
-                        budget_manager.reconcile(
+                        mgr = getattr(self, "budget_mgr", None) or budget_manager
+                        mgr.reconcile(
                             reservation,
                             0.0,
                             model=comfy_label,
@@ -527,12 +540,14 @@ class ImageEngine:
                         )
             fallback_model = "" if img_bytes else _fallback_model_for(model, use_i2i=use_i2i)
             if fallback_model:
-                diagnostics.count("image_fallback")
+                if not fallback_counted:
+                    diagnostics.count("image_fallback")
                 print(f"[Kie ImageEngine] {model} refused the request; falling back to {fallback_model}.")
                 self.last_task_id = ""
                 if reservation:
                     from .budget_manager import budget_manager
-                    budget_manager.mark_submitted(reservation, "")
+                    mgr = getattr(self, "budget_mgr", None) or budget_manager
+                    mgr.mark_submitted(reservation, "")
                 fallback_input = _build_task_input(fallback_model, prompt, aspect, ref_urls if use_i2i else [])
                 fallback_payload = {"model": fallback_model, "input": fallback_input}
                 self.last_model = fallback_model
@@ -628,7 +643,8 @@ class ImageEngine:
         from .budget_manager import budget_manager
         reservation = getattr(self, "reservation_id", None)
         if reservation:
-            budget_manager.mark_submitted(reservation, task_id)
+            mgr = getattr(self, "budget_mgr", None) or budget_manager
+            mgr.mark_submitted(reservation, task_id)
         # 4. Poll task completion
         print(f"[Kie ImageEngine] Task {task_id} queued on Kie ({model}). Polling...")
         poll_url = f"{KIE_API_BASE}/api/v1/jobs/recordInfo?taskId={task_id}"

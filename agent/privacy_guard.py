@@ -29,13 +29,14 @@ ORDER_TURNS = 6  # what an order to post something may draw on
 _STOP = _COMMON | _SMALL_WORDS
 _WORD = re.compile(r"[가-힣]+|[^\W_가-힣]+")  # "Miso가" is a name and its particle
 _SENTENCE = re.compile(r"[.!?;:\n]+")
-_NAME = re.compile(r"[A-Z][a-z]{2,}\Z")
-_NAMED = re.compile(r"\b(?:[Nn]amed|[Cc]alled|[Nn]ame is|[Nn]ame's)\s+([A-Z][a-z]{2,})")
+_NAME = None  # checked via _is_name_word() for full Unicode support
+_NAMED = re.compile(r"\b(?:[Nn]amed|[Cc]alled|[Nn]ame is|[Nn]ame's)\s+([^\W\d_]{3,})")
 _MY_NAME = re.compile(r"\bmy name(?:'s| is)\s+([^\W\d_]{3,})(\s*(?:$|[.,!?\n]))?", re.I)
 # "call me Flint": often an ordinary word too, so it counts only with the capital he gave it.
-_CALL_ME = re.compile(r"\b(?i:call me|i go by|i(?:['’]m| am) called)\s+([A-Z][^\W\d_]{2,})")
+_CALL_ME = re.compile(r"\b(?i:call me|i go by|i(?:['’]m| am) called)\s+([^\W\d_]{3,})")
 _NAMED_KOREAN = re.compile(r"이름은\s*([가-힣]{2,4}?)(?:이야|야|이에요|예요|입니다|이고|고)?(?=$|[\s.,!?])")
-_MY_NAME_KOREAN = re.compile("내 " + _NAMED_KOREAN.pattern)
+_MY_NAME_KOREAN = re.compile(r"(?:내|제)\s+" + _NAMED_KOREAN.pattern)
+_HANDLE_RE = re.compile(r"^[a-z0-9_]{5,}$")
 _DIGITS = re.compile(r"\+?\d[\d .()/-]{5,}\d")
 _DATE = re.compile(r"(?:19|20)\d\d[-./ ]?[01]\d[-./ ]?[0-3]\d")
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
@@ -67,12 +68,16 @@ def _stems(words) -> set:
     return {w.rstrip("s") for w in words if _telling(w)}
 
 
+def _is_name_word(word: str) -> bool:
+    return len(word) >= 3 and word[0].isupper() and word[1:].islower() and word.isalpha()
+
+
 def _names(text: str) -> set:
     """Words written like a name: capitals inside a sentence, or a short text that is nothing but capitals."""
-    found = {m.group(1) for m in _NAMED.finditer(text)}
+    found = {m.group(1) for m in _NAMED.finditer(text) if _is_name_word(m.group(1))}
     for sentence in _SENTENCE.split(text):
         words = re.findall(r"[^\W\d_]+", sentence)
-        like = [bool(_NAME.match(w)) for w in words]
+        like = [_is_name_word(w) for w in words]
         found.update(w for i, (w, yes) in enumerate(zip(words, like)) if yes and (i or (all(like) and len(words) <= 3)))
     return ({w.lower() for w in found} | set(_NAMED_KOREAN.findall(text))) - _ORDINARY
 
@@ -109,6 +114,8 @@ class Records:
     short: list = field(default_factory=list)
     names: set = field(default_factory=set)
     nicknames: set = field(default_factory=set)  # with their capital
+    handles: set = field(default_factory=set)
+    chat_ids: set = field(default_factory=set)
 
     def keep_names(self, his: set) -> None:
         self.nicknames |= {n for n in his if n[:1].isupper()}
@@ -132,10 +139,10 @@ def _his_name(text: str) -> set:
 
 def his_names(text: str) -> set:
     """The names he gave himself: his own in small letters, and what he wants to be called with its capital."""
-    return _his_name(text) | {n for n in _CALL_ME.findall(text) if n.lower() not in _STOP | _ORDINARY}
+    return _his_name(text) | {m.group(1) for m in _CALL_ME.finditer(text) if m.group(1)[:1].isupper() and m.group(1).lower() not in _STOP | _ORDINARY}
 
 
-def _collect(direct: bool, ordered: bool) -> Records:
+def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
     from .config import config
     from .continuity import ContinuityStore
     from .mind_state import OPEN_STATUSES, mind_store
@@ -189,7 +196,8 @@ def _collect(direct: bool, ordered: bool) -> Records:
     for turn in turns:
         r.keep_names(his_names(str(turn.get("inbound") or "")))
     for turn in turns[:-ORDER_TURNS] if ordered else turns:
-        r.texts += _strings([turn.get("inbound"), turn.get("reply"), (turn.get("result") or {}).get("told")])
+        res = turn.get("result") or {}
+        r.texts += _strings([turn.get("inbound"), turn.get("reply"), res.get("told"), res.get("photo_shows")])
     r.texts += _strings([channel.get("outreach"), channel.get("notes"), (channel.get("him_now") or {}).get("sense")])
     for coming in _dicts(channel.get("his_dates") or []):
         r.texts.append(str(coming.get("what") or ""))
@@ -197,18 +205,24 @@ def _collect(direct: bool, ordered: bool) -> Records:
     r.texts += [str(o.get("what") or "") for o in _dicts(channel.get("open_between") or [])]
     r.texts += _strings([[t.get("thoughts"), t.get("want")] for t in _dicts(channel.get("thoughts") or [])])
 
+    cp = str(counterpart or "").strip().lower().lstrip("@")
     for item in [i for name in ("memories", "commitments") for i in _dicts(ContinuityStore().load()[name])]:
-        told, scope = " ".join(_strings([item.get("topic"), item.get("text")])), item.get("scope")
+        told, scope = " ".join(_strings([item.get("topic"), item.get("text")])), str(item.get("scope") or "")
         if scope == "public":
             r.public.append(told)
-        elif scope == "operator" or not direct:
+        elif scope == "operator" or not direct or (cp and scope != f"private:{cp}"):
             r.texts.append(told)
             r.short.append((told, 4))
-            r.names |= {m.lower() for m in _NAMED.findall(told)} - _ORDINARY if scope == "operator" else set()
+            r.names |= {m.group(1).lower() for m in _NAMED.finditer(told) if _is_name_word(m.group(1))} - _ORDINARY if scope == "operator" else set()
 
     r.texts += _strings([e.get("entry") for e in _lines(vault.vault_dir / "private_journal.jsonl")])
-    if not direct:  # inside a private conversation, its own history is no secret
-        r.texts += _strings([[e.get("incoming"), e.get("outgoing")] for e in _lines(vault.vault_dir / "private_dms.jsonl")])
+    for e in _lines(vault.vault_dir / "private_dms.jsonl"):
+        if direct:
+            eh = str(e.get("handle") or "").strip().lower().lstrip("@")
+            ec = str(e.get("convo_id") or "").strip().lower()
+            if not cp or cp in (eh, ec):
+                continue
+        r.texts += _strings([e.get("incoming"), e.get("outgoing")])
     r.texts += _strings([f.get("cause") for f in _dicts(state_manager.get_state().emotions) if f.get("scope") == "private"])
 
     prompts = private_prompts()
@@ -216,9 +230,16 @@ def _collect(direct: bool, ordered: bool) -> Records:
     r.public += _strings(prompts.get("public_personality"))
     r.names |= _names(prompts.get("who_he_is", ""))
     handle = str(config.operator_telegram_handle or "").lstrip("@").lower()
-    if len(handle) >= 5 and handle.isalnum():
-        r.names.add(handle)
-    r.texts.append(str(config.telegram_chat_id or ""))
+    if _HANDLE_RE.fullmatch(handle):
+        if "_" in handle:
+            r.handles.add(handle)
+        else:
+            r.names.add(handle)
+    chat_id = str(config.telegram_chat_id or "").strip()
+    if chat_id:
+        r.texts.append(chat_id)
+        if len(chat_id) >= 5 and chat_id.isdigit():
+            r.chat_ids.add(chat_id)
     return r
 
 
@@ -246,13 +267,22 @@ def _shares_a_run(words: list, private: str, public: str) -> bool:
 
 def _compare(text: str, r: Records) -> str:
     public_text, private_text = "\n".join(r.public), "\n".join(r.texts)
+    plain_low, public_low = _plain(text).lower(), _plain(public_text).lower()
     words, public_words = _words(text), set(_words(public_text))
     names = r.names - public_words
     if names & set(words) or any(w.startswith(n) for w in words for n in names if "가" <= n[0] <= "힣"):
         return "name"
+    for h in r.handles:
+        pat = rf"(?<![a-z0-9_]){re.escape(h)}(?![a-z0-9_])"
+        if re.search(pat, plain_low) and not re.search(pat, public_low):
+            return "name"
     capitals = lambda t: set(re.findall(r"[^\W\d_]+", _plain(t)))
     if r.nicknames & capitals(text) - capitals(public_text):
         return "name"
+    for cid in r.chat_ids:
+        pat = rf"(?<!\d){re.escape(cid)}(?!\d)"
+        if re.search(pat, text) and not re.search(pat, public_text):
+            return "number"
     known = _numbers(private_text) - _numbers(public_text)
     if any(a.endswith(b) or b.endswith(a) for a in _numbers(text) for b in known):
         return "number"
@@ -270,7 +300,7 @@ def _compare(text: str, r: Records) -> str:
     return ""
 
 
-def find(text: str, *, direct: bool = False, ordered: bool = False) -> str:
+def find(text: str, *, direct: bool = False, ordered: bool = False, counterpart: str = "") -> str:
     """"" when nothing private is in ``text``, else the kind of thing that was found.
 
     ``direct``: an answer inside a Bluesky conversation. ``ordered``: the operator asked for this text.
@@ -278,15 +308,15 @@ def find(text: str, *, direct: bool = False, ordered: bool = False) -> str:
     if not str(text or "").strip():
         return ""
     try:
-        return _compare(str(text), _collect(direct, ordered))
+        return _compare(str(text), _collect(direct, ordered, counterpart=counterpart))
     except Exception as error:
         print(f"[Privacy] The private records could not be compared: {type(error).__name__}")
         return "unavailable"
 
 
-def screen(text: str, *, direct: bool = False, ordered: bool = False, dry_run: bool = False) -> str:
+def screen(text: str, *, direct: bool = False, ordered: bool = False, dry_run: bool = False, counterpart: str = "") -> str:
     """``find``, and when something was found: say so in the log and to the operator, and count it."""
-    found = find(text, direct=direct, ordered=ordered)
+    found = find(text, direct=direct, ordered=ordered, counterpart=counterpart)
     if found:
         print(f"[Privacy] Text held back ({found}); it is not shown here.")
         if not dry_run:

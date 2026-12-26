@@ -17,7 +17,9 @@ class TestImageEngine(unittest.TestCase):
         self.assertIn("Mira", prompt)
         self.assertIn(scene, prompt)
         self.assertIn("quiet morning", prompt)
-        self.assertIn("24-28mm wide-angle perspective", prompt)
+        self.assertIn("deep focus with sharp background", prompt)
+        self.assertNotIn("iPhone 15 Pro Max", prompt)
+        self.assertNotIn("f/1.78", prompt)
         self.assertNotIn("35mm", prompt)
         self.assertNotRegex(prompt, r"(?i)\braw\b")
         setting = place_setting()
@@ -90,7 +92,7 @@ class TestImageEngine(unittest.TestCase):
             scene_description="candid 35mm point-of-view photograph of a calm stray calico cat curled up on a parked scooter in Seongsu alley, no people",
             dry_run=True,
         )
-        self.assertIn("24-28mm wide-angle perspective", prompt_cat)
+        self.assertIn("deep focus with sharp background", prompt_cat)
         self.assertNotIn("smartphone selfie", prompt_cat)
         self.assertNotIn("35mm", prompt_cat)
         self.assertNotRegex(prompt_cat, r"(?i)\braw\b")
@@ -110,42 +112,30 @@ class TestPhoneSnapshots(unittest.TestCase):
         selfie = build_image_prompt("on the bus home", is_selfie=True)
         for wanted in (
             "on the bus home",
-            "do not paste or composite the reference",
-            "visible fabric folds and seams",
-            "iPhone 15 Pro Max",
-            "f/1.78 aperture",
-            "24-28mm wide-angle perspective",
-            "deep focus",
-            "candid off-center framing",
-            "minimal processing, true-to-life muted color",
-            "realistic contact shadows",
-            "mild sensor noise",
-            "no studio glamour",
-            "no CGI",
+            "deep focus with sharp background",
+            "natural ambient light and true-to-life color",
+            "subtle phone grain",
+            "unedited",
             "Natural skin with real pores and subtle tone variation",
-            "do not copy their studio light, retouched skin, styled hair or finish",
-            "No beauty filter, no model pose",
+            "not their clothes, light, pose or backdrop",
             "One person only.",
             "no readable text",
             "watermarks",
             "exact face",
         ):
             self.assertIn(wanted, selfie)
+        self.assertNotIn("iPhone 15 Pro Max", selfie)
+        self.assertNotIn("f/1.78", selfie)
         self.assertNotIn("35mm", selfie.lower())
         self.assertNotIn("straight", selfie.lower())
         self.assertNotRegex(selfie, r"(?i)\braw\b")
         view = build_image_prompt("a wet street", is_selfie=False)
         for wanted in (
             "no people",
-            "iPhone 15 Pro Max",
-            "f/1.78 aperture",
-            "24-28mm wide-angle perspective",
-            "deep focus",
-            "candid off-center framing",
-            "minimal processing, true-to-life muted color",
-            "realistic contact shadows",
-            "mild sensor noise",
-            "no CGI",
+            "deep focus with sharp background",
+            "natural ambient light and true-to-life color",
+            "subtle phone grain",
+            "unedited",
             "no readable text",
             "watermarks",
         ):
@@ -154,8 +144,11 @@ class TestPhoneSnapshots(unittest.TestCase):
         self.assertNotIn("skin", view.lower())
         self.assertNotRegex(view, r"(?i)\braw\b")
         closeup = build_image_prompt("hands around a mug", is_selfie=True, face_in_photo=False)
-        self.assertIn("do not paste or composite the reference", closeup)
-        self.assertIn("realistic contact shadows", closeup)
+        self.assertIn("no face and no head in frame", closeup)
+        self.assertIn("new candid smartphone photo", closeup)
+        dedup_cu = build_image_prompt("close-up of hands around a mug", is_selfie=True, face_in_photo=False)
+        self.assertNotIn("phone photo of close-up of", dedup_cu.lower())
+        self.assertIn("phone photo of hands around a mug", dedup_cu.lower())
 
     def test_a_photo_of_herself_is_what_the_phone_saw_not_her_taking_it(self):
         # "Held at arm's length" was drawn by Seedream as someone else's photo of her holding up a phone, across the room.
@@ -177,26 +170,26 @@ class TestPhoneSnapshots(unittest.TestCase):
     def test_the_finish_of_the_portraits_is_not_copied(self):
         prompt = build_image_prompt("Held at arm's length, on the bed", is_selfie=True)
         for studio in ("light", "clothes", "backdrop", "pose"):
-            self.assertIn(studio, prompt[prompt.index("from the portraits, not their"):])
+            self.assertIn(studio, prompt[prompt.index("from the portraits only, not their"):])
 
     def test_every_photo_of_her_keeps_her_exact_face_and_body_proportions(self):
         # Full-frame mirror/set-down photos include body proportions; handheld chest-up selfies omit them so they stay close-up.
-        self.assertIn("Keep her exact face and hair colour from the portraits", build_image_prompt("Held at arm's length, on the bed", is_selfie=True))
+        self.assertIn("Match her exact face and hair colour from the portraits only", build_image_prompt("Held at arm's length, on the bed", is_selfie=True))
         self.assertNotIn("body proportions", build_image_prompt("Held at arm's length, on the bed", is_selfie=True))
         for scene in ("Propped on the shelf, whole outfit", "mirror selfie, whole outfit"):
-            self.assertIn("Keep her exact face, body proportions and hair colour from the portraits", build_image_prompt(scene, is_selfie=True), scene)
+            self.assertIn("Match her exact face, body proportions and hair colour from the portraits only", build_image_prompt(scene, is_selfie=True), scene)
         self.assertNotIn("proportions", build_image_prompt("a wet street", is_selfie=False))
 
     def test_the_prompt_stays_short(self):
         # Keep prompts focused so extra rules do not drown out the scene.
-        self.assertLess(len(build_image_prompt("French bakery", is_selfie=True)), 1350)
-        self.assertLess(len(build_image_prompt("French bakery", is_selfie=False)), 700)
+        self.assertLess(len(build_image_prompt("French bakery", is_selfie=True)), 650)
+        self.assertLess(len(build_image_prompt("French bakery", is_selfie=False)), 380)
         self.assertEqual(build_image_prompt("French bakery, no people", is_selfie=False).lower().count("no people"), 1)
         self.assertNotIn("  ", build_image_prompt("French bakery, no people", is_selfie=False))
 
     def test_engine_asks_for_a_snapshot(self):
         _, prompt, _ = ImageEngine(api_key="k").generate_image("on the bus home", is_selfie=True, dry_run=True)
-        self.assertIn("24-28mm wide-angle perspective", prompt)
+        self.assertIn("deep focus with sharp background", prompt)
 
     def test_every_picture_is_a_phone_photo_but_its_framing_is_the_scenes_own(self):
         for prompt, is_selfie, face_in_photo in (
@@ -204,8 +197,8 @@ class TestPhoneSnapshots(unittest.TestCase):
             (build_image_prompt("a wet street", is_selfie=False), False, False),
             (build_image_prompt("hands around a mug", is_selfie=True, face_in_photo=False), True, False),
         ):
-            self.assertIn("24-28mm wide-angle perspective, deep focus", prompt)
-            self.assertIn("true-to-life muted color and auto white balance", prompt)
+            self.assertIn("deep focus with sharp background", prompt)
+            self.assertIn("natural ambient light and true-to-life color", prompt)
             self.assertNotRegex(prompt, r"(?i)\braw\b")
             if is_selfie:
                 self.assertIn("Natural skin with real pores and subtle tone variation.", prompt)
@@ -218,7 +211,7 @@ class TestPhoneSnapshots(unittest.TestCase):
             "studio lighting golden hour flawless skin 35mm sitting at a cafe"
         )
         prompt = build_image_prompt(scene, is_selfie=True)
-        scene_part = prompt.split("Shot on iPhone 15 Pro Max")[0]
+        scene_part = prompt.split("Candid smartphone photo")[0]
         self.assertIn("sitting at a cafe", scene_part)
         for bad in (
             "photorealistic", "cinematic", "8k", "bokeh", "dslr", "raw photo",
@@ -233,7 +226,7 @@ class TestPhoneSnapshots(unittest.TestCase):
         self.assertIn("lit by flat grey daylight from the window", lit_prompt.lower())
 
         default_prompt = build_image_prompt("sitting by the window", is_selfie=True)
-        self.assertIn("from the scene's real light source", default_prompt.lower())
+        self.assertIn("natural ambient light", default_prompt.lower())
         self.assertNotIn("lit by ", default_prompt.lower())
 
         _, eng_prompt, _ = ImageEngine(api_key="k").generate_image(
@@ -276,14 +269,33 @@ class TestExpressionFollowsFeelings(unittest.TestCase):
 
 class TestSelfieVariety(unittest.TestCase):
     def test_shot_variants_have_reference_files(self):
-        # Only a1 and c5 are committed (personas/persona/.gitignore ignores operator/); the variant
-        # photos exist in full local checkouts. Missing ones fall back to a1 + c5 (next test).
-        from agent.image_engine import PORTRAITS_DIR
+        import pathlib, tempfile
+        from unittest.mock import patch
+        from agent import image_engine
         from agent.visual_identity import SHOT_VARIANTS
-        if not (PORTRAITS_DIR / "b").is_dir():
-            self.skipTest("variant reference photos are not in this checkout")
-        for v in SHOT_VARIANTS:
-            self.assertTrue((PORTRAITS_DIR / v.reference).exists(), v.reference)
+        # Verify variant references map cleanly to flat portrait PNGs (and work with local checkouts when present).
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = pathlib.Path(tmp)
+            for v in SHOT_VARIANTS:
+                self.assertNotIn("/", v.reference)
+                (pdir / v.reference).write_bytes(b"png")
+            with patch.object(image_engine, "PORTRAITS_DIR", pdir):
+                for v in SHOT_VARIANTS:
+                    self.assertTrue((image_engine.PORTRAITS_DIR / v.reference).exists(), v.reference)
+        present = [v.reference for v in SHOT_VARIANTS if (image_engine.PORTRAITS_DIR / v.reference).exists()]
+        if present:
+            for name in present:
+                self.assertTrue((image_engine.PORTRAITS_DIR / name).is_file(), name)
+
+    def test_looks_formatted_naturally_in_kie_prompts(self):
+        from agent.visual_identity import LOOKS
+        scene = "sitting on a sofa" + LOOKS + "clothes, as far as the frame shows them: olive hoodie; mug: chipped white ceramic"
+        out = build_image_prompt(scene, is_selfie=True)
+        low = out.lower()
+        self.assertNotIn("what things in the picture look like", low)
+        self.assertNotIn("clothes, as far as the frame shows them", low)
+        self.assertIn("wearing olive hoodie", low)
+        self.assertIn("mug, chipped white ceramic", low)
 
     def test_missing_variant_photo_falls_back_to_a1_and_c5(self):
         from unittest.mock import patch

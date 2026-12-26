@@ -139,7 +139,7 @@ class MemoryConsolidator:
             op_continuity = ""
         try:
             from .life import journal
-            over = about != local_today  # then all of that day has happened, whatever the clock says now
+            over = about != (local_today or today_str)  # then all of that day has happened, whatever the clock says now
             snap = journal().snapshot(about, phase="" if over else getattr(env_ctx, "circadian_phase", ""))
             day_snap = snap if (snap.get("today") or snap.get("already_said_recently")) else {}
         except Exception as error:
@@ -192,6 +192,7 @@ class MemoryConsolidator:
             st.last_consolidation_date = today_str
             sm.save_state(st)
             try:
+                vault.save_vault()
                 vault.snapshot_daily(today_str)
             except Exception as error:
                 hidden("memory", error)

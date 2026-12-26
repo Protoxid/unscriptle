@@ -549,6 +549,20 @@ def fetch_weather(place: str = "", location_info: Optional[Dict[str, Any]] = Non
         req = urllib.request.Request(url, headers={"User-Agent": "PersonaBase/1.0"})
         with urllib.request.urlopen(req, timeout=6) as resp:
             data = json.loads(resp.read().decode("utf-8"))
+            offset = data.get("utc_offset_seconds")
+            if isinstance(offset, int) and isinstance(info, dict) and info.get("utc_offset_seconds") != offset:
+                info["utc_offset_seconds"] = offset
+                if clean_place and LOCATION_CACHE_FILE.exists():
+                    try:
+                        from .storage import write_json
+                        cached_locs = json.loads(LOCATION_CACHE_FILE.read_text(encoding="utf-8"))
+                        if isinstance(cached_locs, dict) and clean_place.lower() in cached_locs:
+                            cached_locs[clean_place.lower()]["utc_offset_seconds"] = offset
+                            write_json(LOCATION_CACHE_FILE, cached_locs)
+                    except Exception as error:
+                        hidden("place", error)
+                if clean_place and clean_place.lower() == (memory_store.home_place() or "").lower():
+                    keep_home_clock(info)
             cw = data.get("current") or data.get("current_weather") or {}
             temp = float(cw.get("temperature_2m", cw.get("temperature")))  # without one there is no weather to report
             code = cw.get("weather_code", cw.get("weathercode"))

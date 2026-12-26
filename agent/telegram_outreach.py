@@ -40,7 +40,7 @@ def _usual_wait(state) -> dt.timedelta:
         if answer:
             waits.append((sent, answer - sent))
     recent = sorted(wait for _, wait in sorted(waits)[-10:])
-    return recent[len(recent) * 3 // 4] if recent else dt.timedelta(hours=config.silence_hours)
+    return max(recent[len(recent) * 3 // 4], dt.timedelta(hours=1)) if recent else dt.timedelta(hours=config.silence_hours)
 
 
 class TelegramOutreach:
@@ -138,10 +138,10 @@ class TelegramOutreach:
                 events = {"him": worded(f"he hasn't answered the message you sent him ⟦{waited}⟧ ago"), "world": context.to_prompt_context()}
                 for feelings, cause, _scope in generator.appraise_moment(events, context):
                     state_manager.record_feelings(feelings, cause or worded("he hasn't answered yet"), scope="private")
+                for k, v, _age in stale_unanswered:
+                    channel.record("outreach", k, {**v, "felt_unanswered": True})
             except Exception as exc:
                 print(worded(f"[Feelings] His silence was not felt: ⟦{type(exc).__name__}⟧"))
-            for k, v, _age in stale_unanswered:
-                channel.record("outreach", k, {**v, "felt_unanswered": True})
 
     @staticmethod
     def _unanswered(state):

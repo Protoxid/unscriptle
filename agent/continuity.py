@@ -151,7 +151,10 @@ class ContinuityStore:
                         del rows[k]
                     if gone:
                         counts[name] = len(gone)
+            if "world" in data and isinstance(data["world"], dict) and data["world"].get("scope") == scope:
+                data["world"] = {}
             write_json(self.path, data)
+            self.checkpoint()
         return counts
 
     @staticmethod
@@ -544,6 +547,8 @@ def reflect(context):
     events = [e for e in data["events"].values() if e["scope"] == "public" and e["kind"] != "artifact"][-12:]
     if not events:
         return
+    artifacts = [e["id"] for e in data["events"].values() if e["scope"] == "public" and e["kind"] == "artifact"][-12:]
+    allowed_sources = [e["id"] for e in events] + artifacts
     proposal_id = "reflection:" + digest(json.dumps([e["id"] for e in events]))
     if proposal_id in data["applied"]:
         return
@@ -571,10 +576,11 @@ def reflect(context):
     if raw:
         try:
             proposal = parse_json_object(raw)
-            store.apply(proposal_id, proposal, [e["id"] for e in events], scope="public", subject="self")
+            store.apply(proposal_id, proposal, allowed_sources, scope="public", subject="self")
         except (ValueError, TypeError, KeyError):
             print("[Continuity] Reflection did not pass provenance checks; no state changed.")
     if raw:
-        latest = store.load()
-        latest["last_reflection_at"] = now.isoformat()
-        store._save(latest)
+        with file_lock(store.path):
+            latest = store.load()
+            latest["last_reflection_at"] = now.isoformat()
+            store._save(latest)

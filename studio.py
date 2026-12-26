@@ -6,9 +6,16 @@
 """
 import argparse
 import os
+import sys
 import webbrowser
 
 os.environ.setdefault("PERSONA_MODE", "offline")  # Studio never goes live and never loads the keys into its own process
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 def main() -> int:

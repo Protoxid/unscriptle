@@ -112,15 +112,33 @@ class BskyTransport:
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 res = json.loads(resp.read().decode("utf-8"))
-                self.jwt = res.get("accessJwt")
+                jwt = res.get("accessJwt")
+                did = res.get("did")
+                if not jwt or not did:
+                    print("[BlueskyClient] Authentication response missing accessJwt or did.")
+                    return False
+                self.jwt = jwt
                 self.refresh_jwt = res.get("refreshJwt")
-                self.did = res.get("did")
+                self.did = did
                 self._jwt_exp = _jwt_expiry(self.jwt)
                 self._session_handle = self.handle
+                self.dm_available = True
                 return True
         except Exception as e:
-            print(f"[BlueskyClient] Authentication failed: {e}")
+            print(f"[BlueskyClient] Authentication failed: {type(e).__name__}")
             return False
+
+    @staticmethod
+    def _is_expired_token(exc: urllib.error.HTTPError, body: str = "") -> bool:
+        return exc.code == 401 or (exc.code == 400 and "ExpiredToken" in body)
+
+    @staticmethod
+    def _is_pre_connect(exc: BaseException) -> bool:
+        import errno, socket
+        reason = getattr(exc, "reason", exc)
+        return isinstance(reason, (socket.gaierror, ConnectionRefusedError)) or (
+            isinstance(reason, OSError) and reason.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH}
+        )
 
     def ensure_session(self) -> bool:
         if self.dry_run:
@@ -135,23 +153,35 @@ class BskyTransport:
     def xrpc_get(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         if not self.ensure_session():
             return {}
-        qs = urllib.parse.urlencode(params or {})
+        qs = urllib.parse.urlencode(params or {}, doseq=True)
         url = f"{config.bsky_xrpc_base}/{endpoint}"
         if qs:
             url = f"{url}?{qs}"
-        req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.jwt}"})
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except Exception as e:
-            print(f"[BlueskyClient XRPC GET] {endpoint} error: {e}")
-            return {}
+        for attempt in range(2):
+            req = urllib.request.Request(url, headers={"Authorization": f"Bearer {self.jwt}"})
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", errors="replace")
+                except Exception:
+                    pass
+                if attempt == 0 and self._is_expired_token(e, body) and (self.refresh_session() or self.authenticate()):
+                    continue
+                print(f"[BlueskyClient XRPC GET] {endpoint} HTTPError {e.code}")
+                return {}
+            except Exception as e:
+                print(f"[BlueskyClient XRPC GET] {endpoint} error: {type(e).__name__}")
+                return {}
+        return {}
 
-    def _hold_back(self, texts, *, direct: bool = False) -> bool:
+    def _hold_back(self, texts, *, direct: bool = False, counterpart: str = "") -> bool:
         """The fixed private-detail check. It stands before the outbox, so a held-back text is never frozen or retried."""
         from .privacy_guard import screen
         ordered = str(getattr(self, "action_identity", "") or "").startswith("operator:")
-        self.held_back = screen("\n".join(t for t in texts if isinstance(t, str)), direct=direct, ordered=ordered)
+        self.held_back = screen("\n".join(t for t in texts if isinstance(t, str)), direct=direct, ordered=ordered, counterpart=counterpart)
         if not self.held_back:
             self._note_canon(texts)
         return bool(self.held_back)
@@ -199,23 +229,38 @@ class BskyTransport:
         return self._xrpc_post_raw(endpoint, payload)
 
     def _xrpc_post_raw(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        from .delivery import NOT_SENT
         if not self.ensure_session():
-            return {}
+            return NOT_SENT
         url = f"{config.bsky_xrpc_base}/{endpoint}"
         data = json.dumps(payload).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.jwt}"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                raw = resp.read().decode("utf-8")
-                return json.loads(raw) if raw.strip() else {"success": True}
-        except Exception as e:
-            print(f"[BlueskyClient XRPC POST] {endpoint} error: {e}")
-            return {}
+        for attempt in range(2):
+            req = urllib.request.Request(
+                url,
+                data=data,
+                headers={"Content-Type": "application/json", "Authorization": f"Bearer {self.jwt}"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    raw = resp.read().decode("utf-8")
+                    return json.loads(raw) if raw.strip() else {"success": True}
+            except urllib.error.HTTPError as e:
+                body = ""
+                try:
+                    body = e.read().decode("utf-8", errors="replace")
+                except Exception:
+                    pass
+                if attempt == 0 and self._is_expired_token(e, body) and (self.refresh_session() or self.authenticate()):
+                    continue
+                print(f"[BlueskyClient XRPC POST] {endpoint} HTTPError {e.code}")
+                if e.code in (400, 401, 403, 404, 429):
+                    return NOT_SENT
+                return {}
+            except Exception as e:
+                print(f"[BlueskyClient XRPC POST] {endpoint} error: {type(e).__name__}")
+                return NOT_SENT if self._is_pre_connect(e) else {}
+        return NOT_SENT
 
     # --- Direct Messages (Chat) Helpers ---
     def chat_xrpc(
@@ -226,44 +271,55 @@ class BskyTransport:
         method: str = "GET",
     ) -> Dict[str, Any]:
         """Routes chat.bsky.convo.* requests with the required atproto-proxy header."""
+        from .delivery import NOT_SENT
         from .runtime import may_publish
         if method == "POST" and (self.dry_run or not may_publish()):
             return {"simulated": True}
         if not self.dm_available:
-            return {}
+            return NOT_SENT if method == "POST" else {}
         if not self.ensure_session():
-            return {}
+            return NOT_SENT if method == "POST" else {}
 
-        headers = {
-            "Authorization": f"Bearer {self.jwt}",
-            "atproto-proxy": "did:web:api.bsky.chat#bsky_chat",
-        }
         url = f"{config.bsky_chat_base}/{endpoint}"
         if params:
-            url = f"{url}?{urllib.parse.urlencode(params)}"
+            url = f"{url}?{urllib.parse.urlencode(params, doseq=True)}"
 
         data = None
         if payload is not None:
             data = json.dumps(payload).encode("utf-8")
-            headers["Content-Type"] = "application/json"
 
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                return json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            if e.code in (400, 401, 403):
-                # Check for token scope error (app password created without DM permissions)
+        for attempt in range(2):
+            headers = {
+                "Authorization": f"Bearer {self.jwt}",
+                "atproto-proxy": "did:web:api.bsky.chat#bsky_chat",
+            }
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:
+                err_body = ""
                 try:
-                    err_body = e.read().decode("utf-8")
-                    if "Token is not authorized" in err_body or "scope" in err_body.lower():
-                        print("[BlueskyClient] DM scope not enabled on this app password. Skipping DMs.")
-                        self.dm_available = False
-                        return {}
+                    err_body = e.read().decode("utf-8", errors="replace")
                 except Exception:
                     pass
-            print(f"[BlueskyClient Chat] {endpoint} HTTPError {e.code}: {e.reason}")
-            return {}
-        except Exception as e:
-            print(f"[BlueskyClient Chat] {endpoint} error: {type(e).__name__}")
-            return {}
+                if attempt == 0 and self._is_expired_token(e, err_body) and (self.refresh_session() or self.authenticate()):
+                    continue
+                if e.code in (400, 401, 403) and (
+                    "Token is not authorized" in err_body or "missing required scope" in err_body.lower()
+                ):
+                    print("[BlueskyClient] DM scope not enabled on this app password. Skipping DMs.")
+                    self.dm_available = False
+                    return NOT_SENT if method == "POST" else {}
+                print(f"[BlueskyClient Chat] {endpoint} HTTPError {e.code}")
+                if method == "POST" and e.code in (400, 401, 403, 404, 429):
+                    return NOT_SENT
+                return {}
+            except Exception as e:
+                print(f"[BlueskyClient Chat] {endpoint} error: {type(e).__name__}")
+                if method == "POST" and self._is_pre_connect(e):
+                    return NOT_SENT
+                return {}
+        return NOT_SENT if method == "POST" else {}

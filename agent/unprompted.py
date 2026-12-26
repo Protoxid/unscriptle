@@ -59,7 +59,7 @@ def come_over_her(context, state_manager, generator, now: dt.datetime | None = N
         except (ValueError, TypeError, AttributeError):
             return
         name = feeling_name(said) if isinstance(said, str) else None
-        if not name or name in faded(state.emotions):
+        if not name or name in faded(state.emotions, now=now):
             return
         state.unprompted["before"] = [*before, name][-BEFORE:]
         state_manager.record_feelings({name: with_lasts(strength, answer.get("lasts_hours"))}, NO_REASON, scope="private")

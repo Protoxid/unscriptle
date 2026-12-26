@@ -132,7 +132,10 @@ def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List
         reply = str(row.get("reply") or "").strip()
         is_spontaneous = bool(row.get("spontaneous")) or inbound == SPONTANEOUS_INBOUND_MARKER
         if inbound and not is_spontaneous:
-            turns.append({"role": "user", "content": inbound})
+            if turns and turns[-1]["role"] == "user":
+                turns[-1]["content"] = turns[-1]["content"] + "\n\n" + inbound
+            else:
+                turns.append({"role": "user", "content": inbound})
         if reply:
             if not turns:
                 earlier_sent.append({"when": row.get("when"), "text": reply})
@@ -140,6 +143,10 @@ def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List
                 turns[-1]["content"] = turns[-1]["content"] + "\n\n" + reply
             else:
                 turns.append({"role": "assistant", "content": reply})
+        if row.get("left_unanswered"):
+            results.append({"when": row.get("when"), "you_left_this_unanswered": True})
+        if row.get("you_put_off_answering"):
+            results.append({"when": row.get("when"), "you_put_off_answering": True})
         if row.get("you_reacted_with"):
             results.append({"when": row.get("when"), "you_only_put_this_on_his_message": row["you_reacted_with"]})
         if row.get("result"):
@@ -214,7 +221,7 @@ class LLMTransport:
             "temperature": 0.72 if temperature is None else float(temperature),
             "max_tokens": _room(max_tokens, effort),
         }
-        if (reasoning_effort and reasoning_effort != "none") or (known and not known["temperature"]):
+        if (known and not known["temperature"]) or (not known and reasoning_effort and reasoning_effort != "none"):
             payload.pop("temperature")
         if effort:
             payload["reasoning"] = {"effort": effort}
@@ -251,6 +258,15 @@ class LLMTransport:
                         "cost": usage.get("cost"),
                         "request_id": res.get("id", ""),
                     }
+                    has_billing = usage.get("cost") is not None or usage.get("prompt_tokens", 0) or usage.get("completion_tokens", 0) or bool(res.get("id"))
+                    if res.get("error"):
+                        diagnostics.count("llm_inline_error")
+                        if not has_billing:
+                            self.last_attempt_status = "rejected"
+                        return None
+                    if not choices and not has_billing:
+                        self.last_attempt_status = "rejected"
+                        return None
                     if choices:
                         msg = choices[0].get("message", {})
                         # The links found are kept even when the written answer ran out of room.
@@ -327,6 +343,7 @@ class LLMTransport:
         prompt_text = user_prompt if isinstance(user_prompt, str) else "".join(
             part.get("text", "") if part.get("type") == "text" else " " * 5000 for part in user_prompt)
         prompt_text += "".join(str(t.get("content", "")) for t in request_options.get("turns") or [])
+        saw_budget_exceeded = False
         for model in dict.fromkeys([model_override] if model_override else [config.primary_text_model, config.fallback_text_model]):
             if not model:
                 continue
@@ -335,7 +352,8 @@ class LLMTransport:
             estimate = budget_manager.estimate_max_cost(model, system_prompt + prompt_text, room, True) + search_fee
             reservation = budget_manager.reserve(estimate, action_type="llm_generation", provider="openrouter", model=model, details=purpose)
             if not reservation:
-                return None, "budget_exceeded"
+                saw_budget_exceeded = True
+                continue
             self.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
             self.last_attempt_status = "uncertain"
             budget_manager.mark_submitted(reservation)
@@ -374,7 +392,7 @@ class LLMTransport:
             # An ambiguous billed request remains reserved until reconciled.
             if text:
                 return text, model
-        return None, "failed"
+        return None, ("budget_exceeded" if saw_budget_exceeded else "failed")
 
     def reconcile_pending_openrouter_reservations(
         self,
@@ -448,8 +466,9 @@ class LLMTransport:
         if temperature is not None:
             extra["temperature"] = temperature
         for candidate in dict.fromkeys(m for m in (model, config.operator_text_model) if m):
-            # It reasons before answering: 1,600 tokens ran out on short JSON tasks, so give it room.
-            text, used = self._call_llm(system_prompt, user_prompt, max_tokens=max(max_tokens, OPERATOR_MODEL_MIN_TOKENS),
+            effort = catalog.thinking(candidate, reasoning_effort)
+            need_tokens = max(max_tokens, OPERATOR_MODEL_MIN_TOKENS) if effort else max_tokens
+            text, used = self._call_llm(system_prompt, user_prompt, max_tokens=need_tokens,
                                         model_override=candidate, **extra)
             if text or used == "offline":
                 return text, used
@@ -466,7 +485,7 @@ class LLMTransport:
                 continue
             self.last_call_cost = 0.0
             text, model = self._call_llm(system_prompt, user_prompt, max_tokens=4000, model_override=candidate,
-                                         reasoning_effort=config.mind_effort, timeout=90, keep="mind")
+                                         reasoning_effort=config.mind_effort, timeout=90, keep="mind", private=True)
             self.last_orchestrator_cost += self.last_call_cost
             if text or model == "offline":
                 return text, model

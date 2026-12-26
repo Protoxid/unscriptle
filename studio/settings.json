@@ -26,6 +26,11 @@
   {"name": "SEMANTIC_MEMORY", "field": "semantic_memory", "group": "Local extras", "label": "Local semantic memory search", "help": "Adds multilingual local vector recall inside memory_index.db (needs fastembed)."},
   {"name": "COMFYUI_URL", "field": "comfyui_url", "group": "Local extras", "label": "Local ComfyUI URL", "help": "Optional fallback tried after GPT Image refuses and before Seedream.", "placeholder": "http://127.0.0.1:8188"},
   {"name": "COMFYUI_WORKFLOW", "field": "comfyui_workflow", "group": "Local extras", "label": "Local ComfyUI workflow", "help": "Path to a ComfyUI workflow JSON file.", "placeholder": "workflow.json"},
+  {"name": "COMFYUI_LORA", "field": "comfyui_lora", "group": "Local extras", "label": "Local ComfyUI LoRA", "help": "Optional LoRA filename override for the character.", "placeholder": "character.safetensors"},
+  {"name": "COMFYUI_LORA_STRENGTH", "field": "comfyui_lora_strength", "group": "Local extras", "label": "Local ComfyUI LoRA strength", "help": "Optional strength override (0 to 3) applied to model and clip.", "placeholder": "1.0"},
+  {"name": "COMFYUI_TRIGGER", "field": "comfyui_trigger", "group": "Local extras", "label": "Local ComfyUI trigger words", "help": "Optional trigger words prepended to selfies (comma-separated).", "placeholder": ""},
+  {"name": "COMFYUI_TIMEOUT", "field": "comfyui_timeout", "group": "Local extras", "label": "Local ComfyUI timeout (seconds)", "help": "How long to wait for a local render before falling back.", "placeholder": "180"},
   {"name": "COMFYUI_PRIMARY", "field": "comfyui_primary", "group": "Local extras", "label": "Use local ComfyUI first", "help": "Try local ComfyUI before Kie.ai for all photos (falls back to Kie.ai if unavailable)."},
-  {"name": "CHANCE_EVENTS_PER_DAY", "field": "chance_events_per_day", "group": "Life", "label": "Things that happen by chance, per day", "help": "On average; 0 turns chance off."}
+  {"name": "CHANCE_EVENTS_PER_DAY", "field": "chance_events_per_day", "group": "Life", "label": "Things that happen by chance, per day", "help": "On average; 0 turns chance off."},
+  {"name": "UNPROMPTED_FEELINGS_PER_DAY", "field": "unprompted_feelings_per_day", "group": "Life", "label": "Feelings that come by themselves, per day", "help": "On average; 0 turns them off."}
 ]

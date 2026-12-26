@@ -161,12 +161,13 @@ class AgentConfig:
     )
     # Image generator models via Kie.ai API (GPT Image 2.6 Sunburst)
     kie_image_model: str = field(
-        default_factory=lambda: os.environ.get("KIE_IMAGE_MODEL", "gpt-image-2-6/sunburst-image-to-image")
+        default_factory=lambda: _get_str("KIE_IMAGE_MODEL", "gpt-image-2-6/sunburst-image-to-image")
     )
-    kie_pov_model: str = field(default_factory=lambda: os.environ.get(
-        "KIE_POV_MODEL", "gpt-image-2-6/sunburst-text-to-image"))
-    kie_resolution: str = field(default_factory=lambda: os.environ.get("KIE_RESOLUTION", "1K"))
-    kie_quality: str = field(default_factory=lambda: os.environ.get("KIE_QUALITY", "medium"))
+    kie_pov_model: str = field(
+        default_factory=lambda: _get_str("KIE_POV_MODEL", "gpt-image-2-6/sunburst-text-to-image")
+    )
+    kie_resolution: str = field(default_factory=lambda: _get_str("KIE_RESOLUTION", "1K"))
+    kie_quality: str = field(default_factory=lambda: _get_str("KIE_QUALITY", "medium"))
     # Fallback image generator models via Kie.ai API when GPT Image refuses (Seedream 5.5)
     kie_fallback_image_model: str = field(
         default_factory=lambda: _get_str("KIE_FALLBACK_IMAGE_MODEL", "seedream/5-5-image-to-image")

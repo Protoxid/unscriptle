@@ -113,7 +113,18 @@ def run_preflight() -> int:
     if not config.openrouter_api_key:
         say("FAIL", "openrouter", "OPENROUTER_API_KEY is missing")
     else:
-        url = f"{config.openrouter_base_url.rstrip('/')}/models"
+        base_or = config.openrouter_base_url.rstrip("/")
+        try:
+            key_req = urllib.request.Request(
+                f"{base_or}/key",
+                headers={"Authorization": f"Bearer {config.openrouter_api_key}", "User-Agent": "PersonaBase/1.0"},
+            )
+            with urllib.request.urlopen(key_req, timeout=15) as kresp:
+                kresp.read(100_000)
+            say("OK", "openrouter_key", "key accepted")
+        except Exception as exc:
+            say("FAIL", "openrouter_key", f"could not verify /key ({type(exc).__name__})")
+        url = f"{base_or}/models"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "PersonaBase/1.0"})
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -155,6 +166,14 @@ def run_preflight() -> int:
                 tg_data = json.loads(resp.read().decode("utf-8"))
             if tg_data.get("ok") is True:
                 say("OK", "telegram", "getMe OK")
+                if config.telegram_chat_id:
+                    chat_url = f"https://api.telegram.org/bot{config.telegram_bot_token}/getChat?{urllib.parse.urlencode({'chat_id': config.telegram_chat_id})}"
+                    try:
+                        with urllib.request.urlopen(urllib.request.Request(chat_url, headers={"User-Agent": "PersonaBase/1.0"}), timeout=15) as cresp:
+                            cdata = json.loads(cresp.read().decode("utf-8"))
+                        say("OK" if cdata.get("ok") is True else "FAIL", "telegram_chat", "getChat OK" if cdata.get("ok") is True else "getChat returned not ok")
+                    except Exception as exc:
+                        say("FAIL", "telegram_chat", f"getChat failed ({type(exc).__name__})")
             else:
                 say("FAIL", "telegram", "getMe returned not ok")
         except Exception as exc:
@@ -172,7 +191,35 @@ def run_preflight() -> int:
         say("OK", "bluesky", "disabled (Telegram only)")
 
     say("OK" if config.kie_api_key else "WARN", "kie_ai", "configured" if config.kie_api_key else "not set")
-    say("OK" if config.comfyui_url else "WARN", "comfyui", "configured" if config.comfyui_url else "not set")
+    if config.comfyui_url or config.comfyui_workflow:
+        from .comfy_engine import load_workflow
+        comfy_lvl = "FAIL" if config.comfyui_primary else "WARN"
+        wf, _ = load_workflow(config.comfyui_url, config.comfyui_workflow)
+        if not wf:
+            say(comfy_lvl, "comfyui_workflow", "missing or unreadable")
+        else:
+            say("OK", "comfyui_workflow", "workflow loaded")
+        if config.comfyui_url:
+            try:
+                sreq = urllib.request.Request(f"{config.comfyui_url.rstrip('/')}/system_stats", headers={"User-Agent": "PersonaBase/1.0"})
+                with urllib.request.urlopen(sreq, timeout=5) as sresp:
+                    sresp.read(100_000)
+                say("OK", "comfyui", "reachable")
+            except Exception as exc:
+                say(comfy_lvl, "comfyui", f"unreachable ({type(exc).__name__})")
+        else:
+            say(comfy_lvl, "comfyui", "COMFYUI_URL not set")
+    else:
+        say("WARN", "comfyui", "not set")
+    from .vault import vault
+    import os
+    has_key = bool(os.environ.get("DATA_ENCRYPTION_KEY", "").strip())
+    if vault.enc_file.exists() and not has_key:
+        say("FAIL", "vault", "vault.enc exists but DATA_ENCRYPTION_KEY is missing")
+    elif vault.enc_file.exists():
+        say("OK", "vault", "vault.enc present and key configured")
+    else:
+        say("WARN", "vault", "no vault.enc yet")
     return 1 if failures else 0
 
 
@@ -209,7 +256,7 @@ def main() -> int:
 
     if args.check_operator:
         context = build_environment_context()
-        print(f"\n[Checking inbound messages from my human ({config.operator_telegram_handle})...]")
+        print("\n[Checking inbound messages from operator...]")
         count = notifier.process_operator_inbox(context, dry_run=args.dry_run)
         print(f"Processed {count} new message(s) from my human.")
         return 0

@@ -35,6 +35,8 @@ def chat(channel, cutoff) -> dict:
                 # The names he gave stay known, so the public privacy check still recognises his name.
                 names |= his_names(str(row.get("inbound") or ""))
                 row.update(inbound="", reply="", directive={}, forgotten=True)
+                if isinstance(row.get("result"), dict):
+                    row["result"] = {k: v for k, v in row["result"].items() if k in ("success", "action_type")}
                 row.pop("left_unanswered", None)
                 row.pop("reacted", None)
                 counts["forgotten_messages"] += 1
@@ -171,9 +173,8 @@ def diary(path, cutoff) -> dict:
                 unplaced += 1
             kept.append(line)
     if gone:
-        temp = path.with_name(path.name + ".tmp")
-        temp.write_text("".join(line + "\n" for line in kept), encoding="utf-8")
-        os.replace(temp, path)
+        from .storage import atomic_write_bytes
+        atomic_write_bytes(path, "".join(line + "\n" for line in kept).encode("utf-8"))
     return {"forgotten_diary_lines": gone, "unplaced_diary_lines": unplaced}
 
 

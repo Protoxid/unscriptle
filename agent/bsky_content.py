@@ -209,13 +209,23 @@ class BskyContent:
         return tags(text)
 
     @staticmethod
+    def _trim_url(raw: str) -> str:
+        url = raw.rstrip(".,!?:;\"'<>»")
+        for opener, closer in (("(", ")"), ("[", "]"), ("{", "}")):
+            while url.endswith(closer) and url.count(closer) > url.count(opener):
+                url = url[:-1].rstrip(".,!?:;\"'<>»")
+        return url
+
+    @staticmethod
     def parse_facets(text: str) -> List[Dict[str, Any]]:
         """Parses hashtags and URLs, formatting them as AT Protocol facets with UTF-8 byte offsets."""
         facets = []
-        # 1. Hashtags
+        # 1. Hashtags (ATProto maxGraphemes=64, maxLength=640 bytes)
         tag_pattern = re.compile(r'(?:^|\s)(#([^\s#.,!?:;()\[\]{}"\'<>]+))')
         for match in tag_pattern.finditer(text):
             tag_val = match.group(2)
+            if len(tag_val) > 64 or len(tag_val.encode("utf-8")) > 640:
+                continue
             start_char = match.start(1)
             end_char = match.end(1)
             start_byte = len(text[:start_char].encode("utf-8"))
@@ -228,7 +238,13 @@ class BskyContent:
         # 2. URLs / links
         url_pattern = re.compile(r'https?://[^\s]+')
         for match in url_pattern.finditer(text):
-            url_val = match.group(0).rstrip(".,!?:;)]}")
+            url_val = BskyContent._trim_url(match.group(0))
+            try:
+                parsed = urllib.parse.urlsplit(url_val)
+                if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                    continue
+            except ValueError:
+                continue
             start_char = match.start(0)
             end_char = start_char + len(url_val)
             start_byte = len(text[:start_char].encode("utf-8"))
@@ -271,35 +287,52 @@ class BskyContent:
         facets.sort(key=lambda f: f["index"]["byteStart"])
         return facets
 
-    def upload_image_blob(self, image_bytes: bytes) -> Optional[Dict[str, Any]]:
-        """Compresses image to <950KB JPEG and uploads blob via com.atproto.repo.uploadBlob."""
-        if not self.ensure_session():
-            return None
-
-        # Recompress via Pillow if needed
+    @staticmethod
+    def _prepare_jpeg_for_bluesky(image_bytes: bytes, target_bytes: int = 950_000):
+        """Recompress (and downscale if needed) to JPEG <= target_bytes. Returns (bytes, width, height) or (None, 0, 0)."""
         try:
-            im = Image.open(io.BytesIO(image_bytes)).convert("RGB")
-            buf = io.BytesIO()
-            quality = 90
-            im.save(buf, format="JPEG", quality=quality, optimize=True)
-            while buf.tell() > 950_000 and quality > 50:
-                buf.seek(0)
-                buf.truncate(0)
-                quality -= 5
-                im.save(buf, format="JPEG", quality=quality, optimize=True)
-            compressed_bytes = buf.getvalue()
+            with Image.open(io.BytesIO(image_bytes)) as opened:
+                im = opened.convert("RGB")
         except Exception as error:
             hidden("pictures", error)
-            compressed_bytes = image_bytes
+            return None, 0, 0
 
-        if self.dry_run:
-            print(f"[DRY-RUN] Would upload image blob ({len(compressed_bytes)} bytes)")
+        def _encode(img, quality: int) -> bytes:
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=quality, optimize=True)
+            return buf.getvalue()
+
+        quality = 90
+        data = _encode(im, quality)
+        while len(data) > target_bytes and quality > 50:
+            quality -= 5
+            data = _encode(im, quality)
+        while len(data) > target_bytes and min(im.size) > 320:
+            new_size = (max(320, int(im.width * 0.85)), max(320, int(im.height * 0.85)))
+            im = im.resize(new_size, Image.Resampling.LANCZOS)
+            data = _encode(im, quality)
+        if len(data) > 1_000_000:
+            return None, 0, 0
+        return data, im.width, im.height
+
+    def upload_image_blob(self, image_bytes: bytes) -> Optional[Dict[str, Any]]:
+        """Compresses image to <950KB JPEG and uploads blob via com.atproto.repo.uploadBlob."""
+        from .runtime import may_publish
+        if self.dry_run or not may_publish():
+            print(f"[DRY-RUN] Would upload image blob ({len(image_bytes)} bytes)")
             return {
                 "$type": "blob",
                 "ref": {"$link": "simulated-blob-cid"},
                 "mimeType": "image/jpeg",
-                "size": len(compressed_bytes),
+                "size": len(image_bytes),
             }
+
+        compressed_bytes, _, _ = self._prepare_jpeg_for_bluesky(image_bytes)
+        if compressed_bytes is None:
+            return None
+
+        if not self.ensure_session():
+            return None
 
         url = f"{config.bsky_xrpc_base}/com.atproto.repo.uploadBlob"
         req = urllib.request.Request(
@@ -313,5 +346,5 @@ class BskyContent:
                 res = json.loads(resp.read().decode("utf-8"))
                 return res.get("blob")
         except Exception as e:
-            print(f"[BlueskyClient] Failed to upload image blob: {e}")
+            print(f"[BlueskyClient] Failed to upload image blob: {type(e).__name__}")
             return None

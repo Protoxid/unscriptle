@@ -68,7 +68,7 @@ class TestProviderContracts(unittest.TestCase):
         self.assertEqual(task["model"], "gpt-image-2-6/sunburst-image-to-image")
         self.assertEqual(task["input"]["input_urls"], ["body"])
         self.assertIn("Keep her exact body proportions and skin tone from the reference picture", task["input"]["prompt"])
-        self.assertIn("her head and face completely out of frame", task["input"]["prompt"])
+        self.assertIn("no face and no head in frame", task["input"]["prompt"])
 
     def test_without_the_body_picture_a_photo_of_part_of_her_is_not_made_up(self):
         with patch("agent.image_engine.get_or_upload_reference", return_value=None), patch("agent.image_engine.urllib.request.urlopen") as request:

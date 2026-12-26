@@ -35,7 +35,7 @@ def _named(words: str, client) -> tuple:
             people[handle] = person
     wanted = [f"at://{people[h.lower()]['did']}/app.bsky.feed.post/{key}" for h, key in links if h.lower() in people]
     if wanted:
-        found = client.xrpc_get("app.bsky.feed.getPosts", {"uris": wanted[0]})
+        found = client.xrpc_get("app.bsky.feed.getPosts", {"uris": wanted[:25]})
         posts += [p for p in (found.get("posts") or []) if isinstance(p, dict)] if isinstance(found, dict) else []
     for person in people.values():
         if person["did"] != client.did:
@@ -117,9 +117,18 @@ def carry_out_order(notifier, words: str, context, dry_run) -> Dict[str, Any]:
         from .discussion import ReferenceLibrary
         from .reading import look_up
         _, pages = look_up(searches)
+        safe_pages = []
         for page in pages:
             if not privacy_guard.find(str(page.get("query") or "")):  # her public writing may cite it
                 ReferenceLibrary().save_source(page)
+                safe_pages.append(page)
+        for idx, page in enumerate(safe_pages, start=1):
+            wref = f"w{idx}"
+            refs[wref] = [page]
+            picture.setdefault("phone", {}).setdefault("reading", []).append({
+                "ref": wref, "title": str(page.get("title") or "")[:120], "url": str(page.get("url") or ""),
+                "text": str(page.get("text") or "")[:1000],
+            })
         answer = mind.choose_for_him(words, picture, history, looked_up=pages)
     if answer is None:
         notifier.report_to_operator(context, worded("Nothing was done on Bluesky: no usable choice of what to do came back. He can ask again."),

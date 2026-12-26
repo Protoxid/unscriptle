@@ -160,7 +160,7 @@ class TelegramInbox:
                     # Only his own words can authorize anything; what she sees in a photo never does.
                     directive=generator.parse_operator_directive(text) if text else {
                         "is_order":False,"action_type":None,"topic_hint":None,"needs_clarification":False}
-                    directive["execution_available"]=actions_available or directive.get("action_type") in LIFE_CAPABILITIES
+                    directive["execution_available"]=actions_available or directive.get("action_type") in (*LIFE_CAPABILITIES, "SET_CHECKINS", "LIFE")
                     heard=item.get("heard") or self._with_photo(text,item.get("photo_file_id"),is_dry)
                     transcribed = False
                     if item.get("voice_file_id") and not item.get("heard"):

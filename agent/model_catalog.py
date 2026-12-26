@@ -134,7 +134,10 @@ class ModelCatalog:
         if not levels or not (wanted or (facts["thinks"] and facts.get("default_level") in LONG_THINKING)):
             return None
         wanted = wanted or config.text_effort
-        return wanted if wanted in levels else levels[-1]
+        if wanted in levels:
+            return wanted
+        rank = ("minimal", "low", "medium", "high", "xhigh", "max")
+        return min(levels, key=lambda lv: rank.index(lv) if lv in rank else len(rank))
 
 
 catalog = ModelCatalog()

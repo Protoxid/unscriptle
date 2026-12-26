@@ -184,6 +184,30 @@ class TestPersonaFile(unittest.TestCase):
                       and id(n) not in docs and re.search(r"Mira|미라|mira-example", n.value)]
         self.assertEqual(found, [])
 
+    def test_no_character_comfy_trigger_is_hardcoded_in_code(self):
+        import ast
+        from agent.comfy_engine import build_comfy_prompt_text
+
+        comfy_tree = ast.parse((ROOT / "agent" / "comfy_engine.py").read_text(encoding="utf-8"))
+        baked = [
+            f"agent/comfy_engine.py:{n.lineno}"
+            for n in ast.walk(comfy_tree)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+            and re.search(r"\.(?:safetensors|ckpt)\b", n.value, re.I)
+        ]
+        self.assertEqual(baked, [])
+        with patch.dict(os.environ, {
+            "COMFYUI_URL": "",
+            "COMFYUI_WORKFLOW": "",
+            "COMFYUI_LORA": "",
+            "COMFYUI_LORA_STRENGTH": "",
+            "COMFYUI_TRIGGER": "",
+        }):
+            cfg = AgentConfig()
+            self.assertEqual((cfg.comfyui_url, cfg.comfyui_workflow, cfg.comfyui_lora, cfg.comfyui_lora_strength, cfg.comfyui_trigger), ("", "", "", "", ""))
+        prompt = build_comfy_prompt_text("standing by the window", is_selfie=True, face_in_photo=True, trigger="")
+        self.assertTrue(prompt.lower().startswith("front-camera phone selfie"), prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

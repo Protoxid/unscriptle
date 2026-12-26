@@ -184,6 +184,12 @@ class Daemon:
     def sync(self) -> None:
         """Make sure nobody else is running her, and publish the encrypted backup when that is switched on."""
         self.last_sync = self.clock()
+        from .git_checkpoint import BASE_FILE, _data
+        base = _data(self.root) / BASE_FILE
+        never_backed_up = base.exists() and not base.read_text(encoding="utf-8").strip()
+        if not self.backup and never_backed_up:
+            self.save()
+            return
 
         def work():
             moved = state_moved(self.root)
@@ -242,6 +248,7 @@ def stop_with_studio(line: int = 0):
         except OSError:
             pass
         if not over.is_set():
+            shutdown.request(signal.SIGINT, None)
             _thread.interrupt_main(signal.SIGINT)
     if os.environ.get(ENDS_WITH_STUDIO) == "1":
         threading.Thread(target=listen, daemon=True).start()

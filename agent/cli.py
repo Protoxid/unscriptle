@@ -12,7 +12,10 @@ from . import places
 
 def main():
     args = places.choose()
-    if "--preflight" in args:
+    if "-h" in args or "--help" in args:
+        from .runner import main as run
+        return run()
+    if "--preflight" in args and "--dry-run" not in args:
         from .runner_cli import run_preflight
         return run_preflight()
     offline = "--dry-run" in args or "--status" in args or "--replay" in args
@@ -29,7 +32,7 @@ def main():
             source = Path(os.environ.get("PERSONA_DATA_DIR", str(places.home() / "data")))
             destination = Path(directory) / "data"
             if source.exists():
-                shutil.copytree(source, destination, ignore=shutil.ignore_patterns(".vault", "vault.enc", "*.bak", "*.lock"))
+                shutil.copytree(source, destination, ignore=shutil.ignore_patterns(".vault", "vault.enc", "snapshots", "*.bak", "*.lock"))
             os.environ["PERSONA_DATA_DIR"] = str(destination)
             os.environ["PERSONA_MODE"] = "offline" if offline else "preview"
             os.environ["PERSONA_GIT_CHECKPOINT"] = "0"

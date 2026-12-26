@@ -229,7 +229,9 @@ function telegram() {
       const v = values();
       const saved = await persona({ operator: { pronouns: v["operator.pronouns"], language: v["operator.language"].trim(), timezone: v["operator.timezone"].trim() } });
       if (Object.keys(saved.errors).length) return saved;
-      await prompts({ private_persona: v.private_persona, who_he_is: v.who_he_is });
+      state = saved.state;
+      const savedPrompts = await prompts({ private_persona: v.private_persona, who_he_is: v.who_he_is });
+      state = savedPrompts.state || state;
       return ask("keys", { TELEGRAM_BOT_TOKEN: v.TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID: v.TELEGRAM_CHAT_ID });
     },
     state.exists ? null : el("p", { class: "notice care" }, el("strong", {}, "Identity comes first. "), "Fill in that step, then come back here."),

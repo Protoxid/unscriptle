@@ -136,6 +136,7 @@ class TelegramOrders:
         scenes = []
         earlier_scenes = []
         first_is_selfie = True
+        visual_entries = []
         any_scene = False
         any_gen_succeeded = False
         any_review_rejected = False
@@ -147,7 +148,7 @@ class TelegramOrders:
             img_bytes, alt_text, status = _generate_reviewed_photo(
                 post_text, context, topic_hint, index, wanted, is_dry,
                 image_kind=img_kind, earlier_scenes=tuple(earlier_scenes),
-                counts_toward_limit=False, ordered=True, purpose="operator image generation",
+                counts_toward_limit=False, ordered=True, record_history=False, purpose="operator image generation",
                 meta=frame_meta, gen=generator, engine=image_engine, budget=budget_manager,
             )
             if status == "image_scene_unavailable":
@@ -168,10 +169,12 @@ class TelegramOrders:
                 any_gen_succeeded = True
             if img_bytes:
                 scene_meta = frame_meta.get("scene") or {}
-                if index == 0:
+                if not photos:
                     first_is_selfie = bool(scene_meta.get("is_selfie", True))
                 if scene_note(scene_meta):
                     earlier_scenes.append(scene_note(scene_meta))
+                if frame_meta.get("visual_entry"):
+                    visual_entries.append(frame_meta["visual_entry"])
                 photos.append((img_bytes, alt_text))
                 scenes.append(scene_meta)
             elif status == "image_review_rejected":
@@ -194,6 +197,8 @@ class TelegramOrders:
 
                 if not is_dry:
                     from .mind_state import wore
+                    for entry in visual_entries:
+                        image_engine.record_visual_entry(entry)
                     for scene in scenes:
                         wore(scene, private=False)
                     memory_store.record_recent_post(post_text, topic="operator_ordered_image", post_id=uri, has_image=True, is_selfie=first_is_selfie)
@@ -245,8 +250,7 @@ class TelegramOrders:
         if not img_res_id:
             return None, (img_reason if not can_img else "the spending cap was reached while reserving the image cost"), True
         image_engine.reservation_id = img_res_id
-        if not is_dry:
-            budget_manager.mark_submitted(img_res_id)
+        image_engine.budget_mgr = budget_manager
         try:
             img_bytes, _, failure = image_engine.generate_image(
                 scene_desc,
@@ -262,6 +266,7 @@ class TelegramOrders:
             )
         finally:
             image_engine.reservation_id = None
+            image_engine.budget_mgr = None
         if img_bytes:
             if is_dry:
                 budget_manager.release(img_res_id)
@@ -433,17 +438,37 @@ class TelegramOrders:
             reply_text, model = generator.generate_dm_reply(dm_history, profile, context)
             if not reply_text:
                 continue
-            dm_res = bsky_client.send_dm(convo_id, reply_text)
+            counterpart = other_did or handle
+            bsky_client._dm_incoming_id = last_id
+            bsky_client._dm_counterpart = counterpart
+            try:
+                dm_res = bsky_client.send_dm(convo_id, reply_text)
+            finally:
+                bsky_client._dm_incoming_id = ""
+                bsky_client._dm_counterpart = ""
             if not dm_res and isinstance(bsky_client.held_back, str) and bsky_client.held_back:
                 break
             if dm_res:
+                sent_msg_id = dm_res.get("id") or last_id
+                if convo_id and (sent_msg_id or last_id):
+                    bsky_client.mark_convo_read(convo_id, sent_msg_id or last_id)
                 if not is_dry:
+                    if last_id:
+                        memory_store.mark_dm_handled(last_id)
+                    if sent_msg_id:
+                        memory_store.mark_dm_handled(sent_msg_id)
                     memory_store.record_user_interaction(handle, "[private direct message]", "[private direct message reply]", "dm", did=other_did)
                     try:
                         from .vault import vault
                         vault.append_private_dm(convo_id, handle, dm_history[-1]["text"] if dm_history else "", reply_text)
                     except Exception as exc:
                         print(worded(f"[Private] Answered DM not kept in her private log: ⟦{type(exc).__name__}⟧"))
+                    try:
+                        from .continuity import learn_interaction
+                        learn_interaction(last_id or sent_msg_id, dm_history[-1]["text"] if dm_history else "", reply_text,
+                                          counterpart, scope="private:" + counterpart)
+                    except Exception as exc:
+                        print(worded(f"[Continuity] Answered DM not remembered: ⟦{type(exc).__name__}⟧"))
                 result["success"] = True
                 result["dm_to"] = handle
                 answered = True
@@ -598,6 +623,9 @@ class TelegramOrders:
                                       "The like was not confirmed by Bluesky.", dry_run=dry_run)
                 return result
             author = p.get("author", {}).get("handle", "")
+            if not is_dry:
+                from .memory_store import memory_store
+                memory_store.record_recent_like(p.get("uri", ""), author)
             result["success"] = True
             confirm_msg = f"done. liked a post by @{author} on the feed."
             self.report_to_operator(context, f"A post by @{author} on the feed was liked.", confirm_msg, dry_run=dry_run, must_include=["@" + author])

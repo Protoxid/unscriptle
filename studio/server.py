@@ -65,6 +65,8 @@ class Handler(BaseHTTPRequestHandler):
         self._answer(200, self.server.page[name], kind)
 
     def do_POST(self):
+        if not self._may():
+            return self._answer(403, {"error": "This page is from before. Open the address shown in the Studio window."})
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -81,9 +83,10 @@ class Handler(BaseHTTPRequestHandler):
         if not where.path.removeprefix("/api/").replace("-", "").isalpha() or found is None:
             return self._answer(404, {"error": "There is no such thing to do."})
         query = {k: v[0] for k, v in parse_qs(where.query).items()}
+        unlocked = where.path in ("/api/update", "/api/check", "/api/telegram-people", "/api/begin")
         try:
-            # GitHub may take its time, and what it says has nothing to do with the files here: nobody waits for it.
-            with contextlib.nullcontext() if where.path == "/api/update" else self.server.lock:
+            # Slow network/subprocess endpoints do not hold the global server lock.
+            with contextlib.nullcontext() if unlocked else self.server.lock:
                 result = found(query) if body is None else found(query, body)
         except Refused as error:
             return self._answer(400, {"error": str(error)})

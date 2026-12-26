@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import pathlib
 import random
 import re
@@ -19,13 +20,17 @@ import urllib.request
 import uuid
 from typing import Dict, List, Optional, Tuple
 
-from .config import config
+from . import places
+from .config import PROJECT_ROOT, config
+from .persona import worded
 from .visual_identity import (
     _COMFY_PHONE_OPTICS,
     _COMFY_SELFIE_SKIN,
     LOOKS,
     _not_a_selfie,
+    _strip_closeup_prefix,
     _without_phone,
+    format_looks_natural,
     how_taken,
     strip_ai_buzzwords,
 )
@@ -42,22 +47,70 @@ ASPECT_DIMS: Dict[str, Tuple[int, int]] = {
 
 _WIDGET_KEYS: Dict[str, Tuple[str, ...]] = {
     "CheckpointLoaderSimple": ("ckpt_name",),
+    "UNETLoader": ("unet_name", "weight_dtype"),
     "LoraLoaderModelOnly": ("lora_name", "strength_model"),
     "LoraLoader": ("lora_name", "strength_model", "strength_clip"),
     "CLIPLoader": ("clip_name", "type", "device"),
+    "DualCLIPLoader": ("clip_name1", "clip_name2", "type", "device"),
     "CLIPTextEncode": ("text",),
     "ConditioningZeroOut": (),
+    "FluxGuidance": ("guidance",),
+    "ModelSamplingAuraFlow": ("shift",),
+    "ModelSamplingFlux": ("max_shift", "base_shift", "width", "height"),
+    "ModelSamplingSD3": ("shift",),
     "EmptySD3LatentImage": ("width", "height", "batch_size"),
     "EmptyLatentImage": ("width", "height", "batch_size"),
     "VAELoader": ("vae_name",),
     "VAEDecode": (),
     "SaveImage": ("filename_prefix",),
+    "PreviewImage": (),
+    "RandomNoise": ("noise_seed",),
+    "BasicGuider": (),
+    "CFGGuider": ("cfg",),
+    "BasicScheduler": ("scheduler", "steps", "denoise"),
+    "KSamplerSelect": ("sampler_name",),
+    "SamplerCustomAdvanced": (),
+    "KSamplerAdvanced": ("add_noise", "noise_seed", "steps", "cfg", "sampler_name", "scheduler", "start_at_step", "end_at_step", "return_with_leftover_noise"),
 }
 
 _CONTROL_VALUES = {"fixed", "randomize", "increment", "decrement"}
-_TRIGGER_RE = re.compile(r"^([A-Za-z0-9_-]{2,32}),\s")
+_UI_ONLY_TYPES = {"Note", "MarkdownNote", "Reroute", "PrimitiveNode"}
+_FIRST_TRIGGER_RE = re.compile(r"^([A-Za-z0-9_-]{2,32}),\s*(.*)$", re.S)
+_SHORT_DESC_RE = re.compile(r"^([A-Za-z][A-Za-z0-9' -]{0,36}),\s*")
+_PROSE_OPENERS = frozenset({
+    "candid", "casual", "photo", "portrait", "selfie", "mirror", "front", "quiet",
+    "morning", "evening", "night", "sunny", "rainy", "close", "tight", "wearing",
+    "sitting", "standing", "lying", "holding", "walking", "looking", "smiling",
+})
+_UTILITY_LORA_RE = re.compile(r"(?i)(?:turbo|lightning|hyper|lcm|dmd|distill|(?<![a-z])fast(?<![a-z])|\d+step|realism|detail)")
+_EXTREMITY_ONLY_CLOSEUP = re.compile(
+    r"(?i)\b(?:hands?|fingers?|fingernails?|nails?|wrists?|palms?|feet|foot|toes?|ankles?|socks?|shoes?)\b"
+)
+_BODY_IDENTITY_CUE = re.compile(
+    r"(?i)\b(?:tattoo|bust|breasts?|boobs?|tits?|chest|cleavage|nipples?|underboob|torso|belly|stomach|"
+    r"midriff|waist|navel|abs|ribcage|ribs|back|shoulders?|collarbone|clavicle|hips?|butt\w*|glutes?|ass|"
+    r"bum|booty|thighs?|legs?|calves?|calf|knees?|crotch|pelvis|groin|pubic|nude|naked|topless|"
+    r"lingerie|underwear|bra|bralette|bikini|panties|thong|bodysuit|swim\w*)\b"
+)
 _LORA_TYPES = {"LoraLoaderModelOnly", "LoraLoader"}
+
+
+def _needs_character_lora(text: str, face_in_photo: bool) -> bool:
+    """Load the character LoRA for face shots and body close-ups; skip only pure hands/feet close-ups."""
+    if face_in_photo:
+        return True
+    head = (text or "").partition(LOOKS)[0]
+    if _BODY_IDENTITY_CUE.search(head):
+        return True
+    return not bool(_EXTREMITY_ONLY_CLOSEUP.search(head))
 _LATENT_TYPES = {"EmptySD3LatentImage", "EmptyLatentImage"}
+_GUIDER_TYPES = {"KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"}
+_SEED_NODE_KEYS = {"KSampler": "seed", "KSamplerAdvanced": "noise_seed", "RandomNoise": "noise_seed", "SamplerCustom": "noise_seed"}
+
+
+def _clean_trigger(raw: str) -> str:
+    parts = [p.strip() for p in re.split(r"\s*,\s*", (raw or "").strip()) if p.strip()]
+    return ", ".join(parts)
 
 
 def _looks_like_api_graph(workflow: dict) -> bool:
@@ -67,6 +120,37 @@ def _looks_like_api_graph(workflow: dict) -> bool:
         isinstance(v, dict) and isinstance(v.get("class_type"), str)
         for v in workflow.values()
     )
+
+
+def _first_upstream_for_type(node: dict, expected_type: str, links_map: Dict[int, list]) -> Optional[list]:
+    inputs = [inp for inp in (node.get("inputs") or []) if isinstance(inp, dict) and inp.get("link") is not None]
+    for inp in inputs:
+        if expected_type and str(inp.get("type") or "") == expected_type and int(inp["link"]) in links_map:
+            return list(links_map[int(inp["link"])])
+    for inp in inputs:
+        if int(inp["link"]) in links_map:
+            return list(links_map[int(inp["link"])])
+    return None
+
+
+def _resolve_link(link_ref: list, by_id: Dict[str, dict], links_map: Dict[int, list], depth: int = 0) -> Optional[list]:
+    if not isinstance(link_ref, list) or len(link_ref) != 2 or depth > 16:
+        return None
+    src_id, src_slot = str(link_ref[0]), int(link_ref[1])
+    src_node = by_id.get(src_id)
+    if not src_node:
+        return [src_id, src_slot]
+    src_type = str(src_node.get("type") or "")
+    mode = src_node.get("mode", 0)
+    if src_type == "Reroute":
+        upstream = _first_upstream_for_type(src_node, "", links_map)
+        return _resolve_link(upstream, by_id, links_map, depth + 1) if upstream else None
+    if mode == 4:  # bypassed node: pass through matching slot type
+        outputs = src_node.get("outputs") or []
+        out_type = str(outputs[src_slot].get("type") or "") if 0 <= src_slot < len(outputs) and isinstance(outputs[src_slot], dict) else ""
+        upstream = _first_upstream_for_type(src_node, out_type, links_map)
+        return _resolve_link(upstream, by_id, links_map, depth + 1) if upstream else None
+    return [src_id, src_slot]
 
 
 def ui_to_api_prompt(workflow: dict) -> dict:
@@ -83,15 +167,16 @@ def ui_to_api_prompt(workflow: dict) -> dict:
             link_id, origin_id, origin_slot = entry[0], entry[1], entry[2]
             links_map[int(link_id)] = [str(origin_id), int(origin_slot)]
 
+    raw_nodes = [n for n in (workflow.get("nodes") or []) if isinstance(n, dict)]
+    by_id = {str(n.get("id")): n for n in raw_nodes}
+
     api: Dict[str, dict] = {}
-    for node in workflow.get("nodes") or []:
-        if not isinstance(node, dict):
-            continue
+    for node in raw_nodes:
         if node.get("mode") in (2, 4):  # muted / bypassed
             continue
         node_id = str(node.get("id"))
         class_type = str(node.get("type") or "")
-        if not class_type:
+        if not class_type or class_type in _UI_ONLY_TYPES:
             continue
 
         inputs: Dict[str, object] = {}
@@ -101,36 +186,87 @@ def ui_to_api_prompt(workflow: dict) -> dict:
             name = inp.get("name")
             link_id = inp.get("link")
             if name and link_id is not None and int(link_id) in links_map:
-                inputs[str(name)] = links_map[int(link_id)]
+                resolved = _resolve_link(links_map[int(link_id)], by_id, links_map)
+                if resolved is not None:
+                    inputs[str(name)] = resolved
 
-        widgets = list(node.get("widgets_values") or [])
-        if class_type == "KSampler":
-            if len(widgets) == 7 and isinstance(widgets[1], str) and widgets[1].lower() in _CONTROL_VALUES:
-                widgets = [widgets[0], *widgets[2:]]
-            for key, val in zip(("seed", "steps", "cfg", "sampler_name", "scheduler", "denoise"), widgets):
-                inputs.setdefault(key, val)
+        raw_widgets = node.get("widgets_values")
+        if isinstance(raw_widgets, dict):
+            for key, val in raw_widgets.items():
+                inputs.setdefault(str(key), val)
         else:
-            keys = _WIDGET_KEYS.get(class_type, ())
-            for key, val in zip(keys, widgets):
-                inputs.setdefault(key, val)
+            widgets = list(raw_widgets or [])
+            if class_type == "KSampler":
+                if len(widgets) == 7 and isinstance(widgets[1], str) and widgets[1].lower() in _CONTROL_VALUES:
+                    widgets = [widgets[0], *widgets[2:]]
+                for key, val in zip(("seed", "steps", "cfg", "sampler_name", "scheduler", "denoise"), widgets):
+                    inputs.setdefault(key, val)
+            elif class_type == "KSamplerAdvanced":
+                if len(widgets) >= 10 and isinstance(widgets[2], str) and widgets[2].lower() in _CONTROL_VALUES:
+                    widgets = [widgets[0], widgets[1], *widgets[3:]]
+                for key, val in zip(_WIDGET_KEYS[class_type], widgets):
+                    inputs.setdefault(key, val)
+            elif class_type == "RandomNoise":
+                if widgets:
+                    inputs.setdefault("noise_seed", widgets[0])
+            else:
+                keys = _WIDGET_KEYS.get(class_type, ())
+                for key, val in zip(keys, widgets):
+                    inputs.setdefault(key, val)
 
         api[node_id] = {"class_type": class_type, "inputs": inputs}
     return api
 
 
+def _looks_like_trigger_token(token: str) -> bool:
+    if not token or token.lower() in _PROSE_OPENERS:
+        return False
+    return bool(re.search(r"[\d_-]", token)) or (token.isupper() and len(token) <= 16)
+
+
 def _extract_template_trigger(text: str) -> str:
-    match = _TRIGGER_RE.match((text or "").strip())
-    return match.group(1) if match else ""
+    raw = (text or "").strip()
+    match = _FIRST_TRIGGER_RE.match(raw)
+    if not match:
+        return ""
+    first, rest = match.group(1), match.group(2)
+    if not _looks_like_trigger_token(first):
+        return ""
+    second = _SHORT_DESC_RE.match(rest)
+    if second:
+        phrase = second.group(1).strip()
+        words = phrase.split()
+        if 1 <= len(words) <= 3 and phrase.lower().split()[0] not in _PROSE_OPENERS:
+            return f"{first}, {phrase}"
+    return first
+
+
+def _trace_positive_encode(graph: dict, node_id: str, visited: Optional[set] = None) -> Optional[str]:
+    visited = set() if visited is None else visited
+    if node_id in visited or node_id not in graph:
+        return None
+    visited.add(node_id)
+    node = graph[node_id]
+    ctype = str(node.get("class_type") or "")
+    inputs = node.get("inputs") or {}
+    if ctype == "CLIPTextEncode":
+        return node_id
+    for key in ("positive", "conditioning", "guider"):
+        ref = inputs.get(key)
+        if isinstance(ref, list) and ref:
+            found = _trace_positive_encode(graph, str(ref[0]), visited)
+            if found:
+                return found
+    return None
 
 
 def _positive_encode_id(graph: dict) -> Optional[str]:
-    for node in graph.values():
-        if node.get("class_type") == "KSampler":
-            pos = (node.get("inputs") or {}).get("positive")
-            if isinstance(pos, list) and pos and str(pos[0]) in graph:
-                target_id = str(pos[0])
-                if graph[target_id].get("class_type") == "CLIPTextEncode":
-                    return target_id
+    for ctype in ("KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"):
+        for node_id, node in graph.items():
+            if node.get("class_type") == ctype:
+                found = _trace_positive_encode(graph, str(node_id))
+                if found:
+                    return found
     for node_id, node in graph.items():
         if node.get("class_type") == "CLIPTextEncode":
             return node_id
@@ -145,6 +281,71 @@ def _rewrite_link(graph: dict, old_id: str, old_slot: int, new_ref: list) -> Non
                 inputs[key] = list(new_ref)
 
 
+def _strip_leading_trigger(text: str, trigger: str) -> str:
+    clean_text = (text or "").strip()
+    clean_trig = _clean_trigger(trigger)
+    if not clean_trig:
+        return clean_text
+    low_text = clean_text.lower()
+    low_trig = clean_trig.lower()
+    if low_text == low_trig:
+        return ""
+    if low_text.startswith(low_trig + ","):
+        return clean_text[len(clean_trig) + 1:].strip(" ,")
+    if low_text.startswith(low_trig + " "):
+        return clean_text[len(clean_trig):].strip(" ,")
+    return clean_text
+
+
+def _is_utility_lora(lora_name: str) -> bool:
+    return bool(_UTILITY_LORA_RE.search(lora_name or ""))
+
+
+def _character_lora_ids(graph: dict, lora_override: str = "") -> set:
+    lora_ids = [
+        node_id for node_id, node in graph.items()
+        if isinstance(node, dict) and node.get("class_type") in _LORA_TYPES
+    ]
+    if len(lora_ids) <= 1:
+        return set(lora_ids)
+    if lora_override:
+        matched = {
+            nid for nid in lora_ids
+            if str((graph[nid].get("inputs") or {}).get("lora_name") or "").lower() == lora_override.lower()
+        }
+        if matched:
+            return matched
+    non_utility = {
+        nid for nid in lora_ids
+        if not _is_utility_lora(str((graph[nid].get("inputs") or {}).get("lora_name") or ""))
+    }
+    return non_utility or set(lora_ids)
+
+
+def _parse_lora_strength(raw: str) -> Optional[float]:
+    if not raw or not str(raw).strip():
+        return None
+    try:
+        val = float(str(raw).strip())
+    except ValueError:
+        print("[ComfyUI] Ignoring invalid COMFYUI_LORA_STRENGTH value.")
+        return None
+    if not math.isfinite(val) or not (0.0 <= val <= 3.0):
+        print("[ComfyUI] Ignoring out-of-range COMFYUI_LORA_STRENGTH value.")
+        return None
+    return val
+
+
+def _subject_cue_from_trigger(trigger: str) -> str:
+    """Keep non-token descriptive subject cues (e.g. from COMFYUI_TRIGGER) without leaking LoRA tokens into headless close-ups."""
+    kept = [
+        seg.strip()
+        for seg in _clean_trigger(trigger).split(",")
+        if seg.strip() and not _looks_like_trigger_token(seg.strip())
+    ]
+    return ", ".join(kept) if kept else worded("woman")
+
+
 def build_comfy_prompt_text(
     scene_description: str,
     *,
@@ -155,19 +356,40 @@ def build_comfy_prompt_text(
     light: Optional[str] = None,
     trigger: str = "",
 ) -> str:
-    """Build a candid camera-roll phone-snapshot prompt suited for local text-to-image + LoRA."""
-    scene_head, marker, looks = scene_description.strip().rstrip(".").partition(LOOKS)
+    """Build a lean candid phone-snapshot prompt suited for local text-to-image + LoRA."""
+    scene_head, _, looks_tail = (scene_description or "").strip().rstrip(".").partition(LOOKS)
+    clean_trig = _clean_trigger(trigger)
     clean = strip_ai_buzzwords(scene_head)
+    clean = _strip_leading_trigger(clean, clean_trig)
+    looks_natural = format_looks_natural(looks_tail, clean)
+
     parts: List[str] = []
-    use_identity = is_selfie and face_in_photo
-    if use_identity and trigger and not clean.lower().startswith(trigger.lower()):
-        parts.append(trigger)
+    use_lora = is_selfie and _needs_character_lora(scene_head, face_in_photo)
+    if use_lora and clean_trig:
+        parts.append(clean_trig)
     if is_selfie:
         if not face_in_photo:
-            lead = (
-                f"tightly cropped headless close-up phone photo of {_without_phone(_not_a_selfie(clean))}, "
-                "zoomed in on only that body part, cropped below the neck, no face, no head in frame"
-            )
+            body_desc = _strip_closeup_prefix(_without_phone(_not_a_selfie(clean)))
+            if use_lora:
+                low_body = body_desc.lower()
+                if "neck down" in low_body or "out of frame" in low_body:
+                    lead = f"tight close-up phone photo, zoomed in on {body_desc}" if body_desc else "tight close-up phone photo"
+                elif body_desc:
+                    lead = f"tight close-up phone photo cropped from the neck down, zoomed in on {body_desc}"
+                else:
+                    lead = "tight close-up phone photo cropped from the neck down"
+            else:
+                cue = _subject_cue_from_trigger(clean_trig)
+                if cue and cue.lower() not in body_desc.lower():
+                    body_desc = re.sub(r"(?i)^(?:her|his|their)\s+", "", body_desc).strip()
+                    prefix = f"{cue}'s" if cue.lower().startswith(("a ", "an ")) else f"a {cue}'s"
+                    subject = f"{prefix} {body_desc}" if body_desc else cue
+                else:
+                    subject = body_desc
+                if "out of frame" in subject.lower():
+                    lead = f"tightly cropped close-up phone photo of {subject}"
+                else:
+                    lead = f"tightly cropped close-up phone photo of {subject}, head and face completely out of frame"
         else:
             taken_mode = how_taken(clean)
             if taken_mode == "mirror":
@@ -175,24 +397,27 @@ def build_comfy_prompt_text(
             elif taken_mode == "set down":
                 lead = f"self-timer phone photo with the phone resting nearby at natural room height, {clean}"
             else:
-                lead = (
-                    "front-camera phone selfie at arm's length, "
-                    f"{_without_phone(clean)}"
-                )
+                lead = f"front-camera phone selfie at arm's length, {_without_phone(clean)}"
         parts.append(lead)
-        if use_identity and expression and expression.strip():
-            parts.append(expression.strip().rstrip("."))
+        expr_clean = strip_ai_buzzwords(expression or "") if (is_selfie and face_in_photo) else ""
+        if expr_clean:
+            parts.append(expr_clean)
     else:
-        parts.append(f"casual phone photo of {clean}, no people")
-    if place and place.strip():
-        parts.append(f"in {place.strip().rstrip('.')}")
+        suffix = "" if "no people" in clean.lower() else ", no people"
+        parts.append(f"casual phone photo of {clean}{suffix}")
+    if looks_natural:
+        parts.append(looks_natural)
+    from .memory_store import memory_store
+    place_clean = strip_ai_buzzwords(place or "") or strip_ai_buzzwords(memory_store.home_place() or "")
+    if place_clean:
+        parts.append(f"in {place_clean}")
     lit_clean = strip_ai_buzzwords(light or "")
     if lit_clean:
         parts.append(f"lit by {lit_clean}")
     parts.append(_COMFY_PHONE_OPTICS)
     if is_selfie:
         parts.append(_COMFY_SELFIE_SKIN)
-    return ", ".join(p for p in parts if p) + marker + looks
+    return ", ".join(p for p in parts if p)
 
 
 def prepare_comfy_prompt(
@@ -202,6 +427,7 @@ def prepare_comfy_prompt(
     aspect: str = "3:4",
     is_selfie: bool = True,
     face_in_photo: bool = True,
+    use_lora: Optional[bool] = None,
     lora_override: str = "",
     lora_strength_override: str = "",
     trigger_override: str = "",
@@ -210,45 +436,60 @@ def prepare_comfy_prompt(
     """Return a ready-to-enqueue API graph and the final prompt string used."""
     graph = copy.deepcopy(api_graph)
     pos_id = _positive_encode_id(graph)
-    use_identity = is_selfie and face_in_photo
+    load_lora = (
+        (is_selfie and _needs_character_lora(prompt_text, face_in_photo))
+        if use_lora is None
+        else bool(use_lora)
+    )
 
     detected_trigger = ""
     if pos_id is not None:
         detected_trigger = _extract_template_trigger(str((graph[pos_id].get("inputs") or {}).get("text") or ""))
-    trigger = (trigger_override or detected_trigger).strip()
+    trigger = _clean_trigger(trigger_override or detected_trigger)
 
     final_prompt = (prompt_text or "").strip()
     if is_selfie and not face_in_photo:
         final_prompt = _not_a_selfie(final_prompt)
-    if use_identity and trigger and not final_prompt.lower().startswith(f"{trigger.lower()},") and final_prompt.lower() != trigger.lower():
-        final_prompt = f"{trigger}, {final_prompt}" if final_prompt else trigger
+    if load_lora and trigger:
+        remainder = _strip_leading_trigger(final_prompt, trigger)
+        final_prompt = f"{trigger}, {remainder}" if remainder else trigger
     if pos_id is not None:
         graph[pos_id].setdefault("inputs", {})["text"] = final_prompt
 
+    parsed_strength = _parse_lora_strength(lora_strength_override)
+    target_loras = _character_lora_ids(graph, lora_override)
+
     for node_id in list(graph.keys()):
+        if node_id not in target_loras:
+            continue
         node = graph.get(node_id)
         if not isinstance(node, dict):
             continue
         ctype = node.get("class_type")
         inputs = node.setdefault("inputs", {})
-        if ctype in _LORA_TYPES:
-            if use_identity:
-                if lora_override:
-                    inputs["lora_name"] = lora_override
-                if lora_strength_override:
-                    try:
-                        inputs["strength_model"] = float(lora_strength_override)
-                    except ValueError:
-                        pass
-            else:
-                model_src = inputs.get("model")
-                if isinstance(model_src, list) and len(model_src) == 2:
-                    _rewrite_link(graph, node_id, 0, model_src)
+        if load_lora:
+            if lora_override:
+                inputs["lora_name"] = lora_override
+            if parsed_strength is not None:
+                inputs["strength_model"] = parsed_strength
                 if ctype == "LoraLoader":
-                    clip_src = inputs.get("clip")
-                    if isinstance(clip_src, list) and len(clip_src) == 2:
-                        _rewrite_link(graph, node_id, 1, clip_src)
+                    cur_clip = inputs.get("strength_clip")
+                    if cur_clip not in (0, 0.0):
+                        inputs["strength_clip"] = parsed_strength
+        else:
+            model_src = inputs.get("model")
+            clip_src = inputs.get("clip") if ctype == "LoraLoader" else None
+            can_bypass_model = isinstance(model_src, list) and len(model_src) == 2
+            can_bypass_clip = ctype != "LoraLoader" or (isinstance(clip_src, list) and len(clip_src) == 2)
+            if can_bypass_model and can_bypass_clip:
+                _rewrite_link(graph, node_id, 0, model_src)
+                if ctype == "LoraLoader":
+                    _rewrite_link(graph, node_id, 1, clip_src)
                 del graph[node_id]
+            else:
+                inputs["strength_model"] = 0.0
+                if ctype == "LoraLoader":
+                    inputs["strength_clip"] = 0.0
 
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["3:4"])
     chosen_seed = int(seed) if seed is not None else random.randint(1, 2**53 - 1)
@@ -258,8 +499,8 @@ def prepare_comfy_prompt(
         if ctype in _LATENT_TYPES:
             inputs["width"] = width
             inputs["height"] = height
-        elif ctype == "KSampler":
-            inputs["seed"] = chosen_seed
+        elif ctype in _SEED_NODE_KEYS:
+            inputs[_SEED_NODE_KEYS[ctype]] = chosen_seed
         elif ctype == "SaveImage":
             inputs["filename_prefix"] = "unscriptle"
 
@@ -272,14 +513,14 @@ def load_workflow(comfyui_url: str, workflow_ref: str) -> Tuple[Optional[dict], 
     if not ref:
         return None, ""
 
-    candidate = pathlib.Path(ref)
-    if candidate.is_file():
-        try:
-            data = json.loads(candidate.read_text(encoding="utf-8"))
-            return (data, candidate.stem) if isinstance(data, dict) else (None, "")
-        except Exception as exc:
-            print(f"[ComfyUI] Could not read workflow file: {type(exc).__name__}")
-            return None, ""
+    for candidate in (places.home() / ref, pathlib.Path(ref), PROJECT_ROOT / ref):
+        if candidate.is_file():
+            try:
+                data = json.loads(candidate.read_text(encoding="utf-8"))
+                return (data, candidate.stem) if isinstance(data, dict) else (None, "")
+            except Exception as exc:
+                print(f"[ComfyUI] Could not read workflow file: {type(exc).__name__}")
+                return None, ""
 
     if not comfyui_url:
         return None, ""
@@ -293,8 +534,29 @@ def load_workflow(comfyui_url: str, workflow_ref: str) -> Tuple[Optional[dict], 
             data = json.loads(resp.read().decode("utf-8"))
             return (data, pathlib.Path(filename).stem) if isinstance(data, dict) else (None, "")
     except Exception as exc:
-        print(f"[ComfyUI] Could not fetch workflow '{filename}': {type(exc).__name__}")
+        print(f"[ComfyUI] Could not fetch workflow: {type(exc).__name__}")
         return None, ""
+
+
+def _pick_output_image(outputs: dict) -> Optional[dict]:
+    temp_pick: Optional[dict] = None
+    for node_out in (outputs or {}).values():
+        if not isinstance(node_out, dict):
+            continue
+        for info in node_out.get("images") or []:
+            if not isinstance(info, dict) or not info.get("filename"):
+                continue
+            img_type = str(info.get("type") or "output").lower()
+            if img_type == "output":
+                return info
+            if temp_pick is None:
+                temp_pick = info
+    return temp_pick
+
+
+def _is_conn_refused(exc: BaseException) -> bool:
+    reason = getattr(exc, "reason", exc)
+    return isinstance(reason, ConnectionRefusedError)
 
 
 def generate_via_comfyui(
@@ -332,12 +594,14 @@ def generate_via_comfyui(
         light=light,
         trigger=config.comfyui_trigger,
     )
+    use_lora = is_selfie and _needs_character_lora(scene_description, face_in_photo)
     ready_graph, final_prompt = prepare_comfy_prompt(
         api_graph,
         prompt_text,
         aspect=aspect,
         is_selfie=is_selfie,
         face_in_photo=face_in_photo,
+        use_lora=use_lora,
         lora_override=config.comfyui_lora,
         lora_strength_override=config.comfyui_lora_strength,
         trigger_override=config.comfyui_trigger,
@@ -346,7 +610,7 @@ def generate_via_comfyui(
     payload = {"prompt": ready_graph, "client_id": uuid.uuid4().hex}
     req = urllib.request.Request(
         f"{base_url}/prompt",
-        data=json.dumps(payload).encode("utf-8"),
+        data=json.dumps(payload, allow_nan=False).encode("utf-8"),
         headers={"Content-Type": "application/json", "User-Agent": "PersonaBase/1.0"},
         method="POST",
     )
@@ -363,8 +627,9 @@ def generate_via_comfyui(
 
     model_label = f"comfyui:{wf_label or 'workflow'}"
     timeout = max(5.0, float(config.comfyui_timeout or 180.0))
-    deadline = time.time() + timeout
-    while time.time() < deadline:
+    deadline = time.monotonic() + timeout
+    refused_streak = 0
+    while time.monotonic() < deadline:
         time.sleep(1.5)
         try:
             hist_req = urllib.request.Request(
@@ -373,6 +638,7 @@ def generate_via_comfyui(
             )
             with urllib.request.urlopen(hist_req, timeout=10) as h_resp:
                 hist = json.loads(h_resp.read().decode("utf-8"))
+            refused_streak = 0
             entry = hist.get(prompt_id)
             if not isinstance(entry, dict):
                 continue
@@ -380,29 +646,30 @@ def generate_via_comfyui(
             if str(status.get("status_str") or "").lower() == "error":
                 print(f"[ComfyUI] Execution failed for {prompt_id}.")
                 return None, "", "", ""
-            outputs = entry.get("outputs") or {}
-            for node_out in outputs.values():
-                if not isinstance(node_out, dict):
-                    continue
-                images = node_out.get("images") or []
-                if images and isinstance(images[0], dict) and images[0].get("filename"):
-                    info = images[0]
-                    params = urllib.parse.urlencode({
-                        "filename": info["filename"],
-                        "subfolder": info.get("subfolder", ""),
-                        "type": info.get("type", "output"),
-                    })
-                    dl_req = urllib.request.Request(f"{base_url}/view?{params}", headers={"User-Agent": "PersonaBase/1.0"})
-                    with urllib.request.urlopen(dl_req, timeout=30) as dl_resp:
-                        img_bytes = dl_resp.read()
-                    if img_bytes:
-                        print(f"[ComfyUI] Generated image via {model_label} ({prompt_id}).")
-                        return img_bytes, final_prompt, prompt_id, model_label
+            info = _pick_output_image(entry.get("outputs") or {})
+            if info:
+                params = urllib.parse.urlencode({
+                    "filename": info["filename"],
+                    "subfolder": info.get("subfolder", ""),
+                    "type": info.get("type", "output"),
+                })
+                dl_req = urllib.request.Request(f"{base_url}/view?{params}", headers={"User-Agent": "PersonaBase/1.0"})
+                with urllib.request.urlopen(dl_req, timeout=30) as dl_resp:
+                    img_bytes = dl_resp.read()
+                if img_bytes:
+                    print(f"[ComfyUI] Generated image via {model_label} ({prompt_id}).")
+                    return img_bytes, final_prompt, prompt_id, model_label
             if status.get("completed"):
                 print(f"[ComfyUI] Completed {prompt_id} with no image output.")
                 return None, "", "", ""
         except Exception as exc:
-            print(f"[ComfyUI] Poll notice: {type(exc).__name__}")
+            if _is_conn_refused(exc):
+                refused_streak += 1
+                if refused_streak >= 3:
+                    print("[ComfyUI] Connection refused during poll; aborting.")
+                    return None, "", "", ""
+            else:
+                print(f"[ComfyUI] Poll notice: {type(exc).__name__}")
 
     print(f"[ComfyUI] Timed out waiting for {prompt_id}.")
     return None, "", "", ""

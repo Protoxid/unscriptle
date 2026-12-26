@@ -112,7 +112,7 @@ class TestOperatorRecovery(unittest.TestCase):
         self.assertNotIn("PRIVATE", out)
         self.assertEqual(json.loads(out.strip().splitlines()[-1]),
                          {"forgotten_messages": 2, "forgotten_notes": 1, "forgotten_outreach": 1, "forgotten_weeks_with_him": 1,
-                          "kept_unfinished": 2})
+                          "scrubbed_outbox_messages": 0, "kept_unfinished": 2})
         mind = read_json(vault.vault_dir / "mind_state.json", {})
         self.assertEqual((mind["operator_chapters"], mind["public_chapters"]), ([], [{"period": "p", "summary": "her public weeks"}]))
         data = OperatorChannel(persist=lambda: None).load()
@@ -192,6 +192,7 @@ class TestAbandonedReply(unittest.TestCase):
         for p in (patch.object(vault, "vault_dir", root / ".vault"), patch("agent.delivery.checkpoint"),
                   patch("agent.telegram_transport.urllib.request.urlopen", side_effect=self.telegram),
                   patch.object(config, "dry_run", False), patch.object(config, "telegram_bot_token", "1:test"),
+                  patch.object(config, "telegram_chat_id", "42"),
                   patch.object(self.notifier, "_log_to_outbox"), patch.object(self.notifier, "_feel_about_message"),
                   patch.object(self.notifier, "get_operator_messages", side_effect=lambda **k: list(read_json(self.queue, {}).values()))):
             self.use(p)

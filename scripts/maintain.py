@@ -6,6 +6,12 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 def files(args) -> int:
@@ -112,13 +118,15 @@ def main():
             except ValueError as error: parser.error(str(error))
             print("Interrupted command closed after review. It will not be repeated.")
         elif args.command == "forget-telegram-chat":
+            from agent.delivery import Outbox
             from agent.mind_state import MindStateStore
             from agent.operator_channel import OperatorChannel
             # The summaries first: only the chat store pushes the bundle to GitHub, so it has to go last.
             weeks = MindStateStore().forget_operator_chapters()
+            scrubbed = Outbox().scrub_telegram_payloads()
             counts = OperatorChannel().forget_conversation()
             print(json.dumps({**{k: v for k, v in counts.items() if k != "kept_unfinished"},
-                              "forgotten_weeks_with_him": weeks, "kept_unfinished": counts["kept_unfinished"]}))
+                              "forgotten_weeks_with_him": weeks, "scrubbed_outbox_messages": scrubbed, "kept_unfinished": counts["kept_unfinished"]}))
         elif args.command == "forget-memories-of-him":
             from agent.continuity import ContinuityStore
             from agent.delivery import checkpoint
@@ -149,6 +157,8 @@ def main():
                       "forgotten_memories": gone.pop("memories", 0), "forgotten_promises": gone.pop("commitments", 0),
                       "forgotten_records": gone.pop("events", 0), "forgotten_other": sum(gone.values()),
                       "kept_older_memories": kept_older, **forget.chat(OperatorChannel(), cutoff)}
+            from agent.delivery import Outbox
+            result["scrubbed_outbox_messages"] = Outbox().scrub_telegram_payloads()
             checkpoint()  # one encrypted bundle with all of it, pushed to the state branch where that is on
             print(json.dumps(result))
         elif args.command in {"reference-status", "reopen-source"}:

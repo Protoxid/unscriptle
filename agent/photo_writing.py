@@ -176,20 +176,39 @@ class PhotoWriting:
         except Exception as exc:
             print(f"[Photo] Earlier photos unavailable: {type(exc).__name__}")
         if private_only:
+            from .context_engine import home_timezone, parse_utc
             from .operator_channel import OperatorChannel
-            op_history = OperatorChannel().history()
+            op_channel = OperatorChannel()
+            op_history = op_channel.history()
             payload["recent_private_conversation"] = _directive_history(op_history)
             sent = [r["result"]["photo_shows"] for r in op_history if isinstance(r.get("result"), dict) and r["result"].get("photo_shows")]
             if image_kind != "pov":
                 today_key = str(getattr(context, "date_display", "") or "")[:10]
-                priv_today = [
-                    str(r["result"]["photo_shows"])
-                    for r in op_history
-                    if isinstance(r.get("result"), dict)
-                    and r["result"].get("photo_shows")
-                    and today_key
-                    and str(r.get("created_at") or "")[:10] == today_key
-                ]
+                tz = home_timezone()
+                loaded = op_channel.load()
+                raw_turns = (loaded.get("turns") or {}).values() if isinstance(loaded, dict) else ()
+                priv_today = []
+                for r in raw_turns:
+                    if not isinstance(r, dict) or not r.get("ack_sent") or r.get("forgotten"):
+                        continue
+                    res = r.get("result")
+                    if not (isinstance(res, dict) and res.get("photo_shows")):
+                        continue
+                    at = parse_utc(r.get("created_at"))
+                    if at is not None and today_key and at.astimezone(tz).date().isoformat() == today_key:
+                        priv_today.append(str(res["photo_shows"]))
+                if not priv_today and not raw_turns:
+                    for r in op_history:
+                        if not isinstance(r, dict) or r.get("forgotten"):
+                            continue
+                        if "ack_sent" in r and not r.get("ack_sent"):
+                            continue
+                        res = r.get("result")
+                        if not (isinstance(res, dict) and res.get("photo_shows")):
+                            continue
+                        at = parse_utc(r.get("created_at"))
+                        if at is not None and today_key and at.astimezone(tz).date().isoformat() == today_key:
+                            priv_today.append(str(res["photo_shows"]))
                 if priv_today:
                     payload["earlier_today_selfie"] = priv_today[-1][:240]
                 elif today_selfies:
@@ -227,11 +246,10 @@ class PhotoWriting:
             "room its walls, floor and fixed furniture. "
             + shot_rule +
             worded("Mention your phone only in a mirror selfie (and avoid the words mirror or reflection in other scenes), and call it that. "
-            "In taken, say how this photo came about, under 200 characters: whether it is a selfie held out in one hand at arm's length, a mirror selfie, "
+            "In taken, say how this photo came about, under 120 characters: whether it is a selfie held out in one hand at arm's length, a mirror selfie, "
             "a self-timer photo from wherever you put it down, or what you simply pointed it at; the camera distance and angle (eye-level, slightly high/low, "
             "tilted down), candid off-center placement or slight tilt, what the edge of the frame cuts off (shoulder, elbow, top of head, table edge), "
-            "where you look if your face is in it, the background kept sharp and in focus (small-sensor deep depth of field, not blurry portrait bokeh), "
-            "and real phone exposure or lighting effects (natural highlights, subtle low-light grain, harsh flash falloff, slight handheld motion). "
+            "and where you look if your face is in it. Keep description and taken brief and plain: name only what belongs in the photo; less text makes a more natural photo. "
             "In light, state the real ambient light of this place at this hour and weather in under 10 plain words, with no camera or studio jargon. "
             "your_recent_photos, if given, are the ones you took before, oldest first, and whoever gets this one has seen them: make another picture, "
             "not the same one again. It has to be "
@@ -362,6 +380,10 @@ class PhotoWriting:
 
     def review_image(self, image_bytes, caption, scene):
         """Inspect delivered pixels; unavailable review blocks publication."""
+        from .model_catalog import catalog
+        known = catalog.get(config.vision_model)
+        if known and known.get("sees") is False:
+            return False, ""
         images = [{"type":"text","text":json.dumps({"caption":caption,"intended_scene":scene})},
                   {"type":"image_url","image_url":{"url":_encode_review_image_data_url(image_bytes)}}]
         scene_made = getattr(self, "last_scene", {})
@@ -370,7 +392,11 @@ class PhotoWriting:
             for path in (FRONT_PATH, BODY_PATH):
                 if not path.exists():
                     return False, ""
-                images.append({"type":"image_url","image_url":{"url":_encode_review_image_data_url(sealed.read(path))}})
+                try:
+                    ref_bytes = sealed.read(path)
+                except (sealed.SealError, OSError):
+                    return False, ""
+                images.append({"type":"image_url","image_url":{"url":_encode_review_image_data_url(ref_bytes)}})
         headless_rule = (
             "This is a headless body-part close-up: reject the image if a face or head is visible. "
             if scene_made.get("is_selfie") and scene_made.get("face_in_photo") is False else ""

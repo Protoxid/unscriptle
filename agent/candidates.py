@@ -65,14 +65,15 @@ def waits_for_answer(convo: Dict[str, Any], my_did: str, handled: bool) -> bool:
     posts count as recent. Unread ones have no age limit.
     """
     last = convo.get("lastMessage") or {}
+    if last.get("$type") == "chat.bsky.convo.defs#deletedMessageView" or not str(last.get("text") or "").strip():
+        return False
     sender = (last.get("sender") or {}).get("did", "")
     if handled or (my_did and sender == my_did):
         return False
     if (convo.get("unreadCount") or 0) > 0:
         return True
     from .recency import post_recency
-    return bool(my_did and sender and str(last.get("text") or "").strip()
-                and post_recency({"record": {"createdAt": last.get("sentAt")}}) == "recent")
+    return bool(my_did and sender and post_recency({"record": {"createdAt": last.get("sentAt")}}) == "recent")
 
 
 def gather_candidates(context: EnvironmentContext, notifications: List[Dict[str, Any]], dms: List[Dict[str, Any]],
@@ -214,9 +215,10 @@ def _from_feed(context, feed_items) -> Tuple[List[ActionCandidate], Dict[str, An
             return ActionCandidate(action, reason, {**extra, "post": post, "source": source}, intent)
 
         options = []
-        if config.allow_replies and context.replies_today < config.reply_cap and not replied and not cooling_down:
+        viewer = post.get("viewer") or {}
+        if config.allow_replies and context.replies_today < config.reply_cap and not replied and not cooling_down and not viewer.get("replyDisabled"):
             options.append(option(ActionType.BROWSE_AND_REPLY, f"Thoughtful reply to post by @{shown}: \"{text[:40]}...\"", "add_perspective"))
-        if did and not author.get("viewer", {}).get("following"):
+        if config.allow_follows and did and not author.get("viewer", {}).get("following"):
             options.append(option(ActionType.FOLLOW, "Consider following this public author if their work is worth returning to.",
                                   did=did, handle=handle))
         if config.allow_posts and context.posts_today < config.post_cap and not replied and len(text.strip()) >= 30:

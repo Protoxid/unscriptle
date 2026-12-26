@@ -231,23 +231,82 @@ class TestComfyWorkflowConversion(unittest.TestCase):
         self.assertEqual(ready["7"]["inputs"]["height"], 1024)
         self.assertTrue(prompt_used.startswith("mytrig, "))
 
-    def test_prepare_comfy_prompt_body_closeup_bypasses_lora_and_omits_trigger(self):
+    def test_prepare_comfy_prompt_body_closeup_keeps_lora_and_trigger(self):
         from agent.comfy_engine import prepare_comfy_prompt, ui_to_api_prompt
 
         api = ui_to_api_prompt(_sample_ui_workflow())
-        ready, prompt_used = prepare_comfy_prompt(
-            api,
+        for scene in (
             "tightly cropped close-up selfie of waist and hips",
-            aspect="3:4",
+            "bust close-up in a white tank top",
+            "hands resting on her bare waist",
+        ):
+            with self.subTest(scene=scene):
+                ready, prompt_used = prepare_comfy_prompt(
+                    api,
+                    scene,
+                    aspect="3:4",
+                    is_selfie=True,
+                    face_in_photo=False,
+                    lora_strength_override="1.2",
+                    seed=123,
+                )
+                self.assertIn("2", ready)
+                self.assertEqual(ready["8"]["inputs"]["model"], ["2", 0])
+                self.assertEqual(ready["2"]["inputs"]["strength_model"], 1.2)
+                self.assertTrue(prompt_used.startswith("tok99, "), prompt_used)
+                self.assertNotIn("selfie", prompt_used.lower())
+                self.assertEqual(ready["5"]["inputs"]["text"], prompt_used)
+
+    def test_prepare_comfy_prompt_extremity_closeup_bypasses_lora_and_omits_trigger(self):
+        from agent.comfy_engine import prepare_comfy_prompt, ui_to_api_prompt
+
+        api = ui_to_api_prompt(_sample_ui_workflow())
+        for scene in (
+            "hands around a warm ceramic mug",
+            "feet in wool socks on the rug",
+        ):
+            with self.subTest(scene=scene):
+                ready, prompt_used = prepare_comfy_prompt(
+                    api,
+                    scene,
+                    aspect="3:4",
+                    is_selfie=True,
+                    face_in_photo=False,
+                    seed=123,
+                )
+                self.assertNotIn("2", ready)
+                self.assertEqual(ready["8"]["inputs"]["model"], ["1", 0])
+                self.assertNotIn("tok99", prompt_used)
+                self.assertNotIn("selfie", prompt_used.lower())
+                self.assertEqual(ready["5"]["inputs"]["text"], prompt_used)
+
+    def test_prepare_comfy_prompt_respects_explicit_use_lora_override(self):
+        from agent.comfy_engine import prepare_comfy_prompt, ui_to_api_prompt
+
+        api = ui_to_api_prompt(_sample_ui_workflow())
+        forced_off, off_prompt = prepare_comfy_prompt(
+            api,
+            "bare waist and hips",
             is_selfie=True,
             face_in_photo=False,
-            seed=123,
+            use_lora=False,
+            seed=12,
         )
-        self.assertNotIn("2", ready)
-        self.assertEqual(ready["8"]["inputs"]["model"], ["1", 0])
-        self.assertNotIn("tok99", prompt_used)
-        self.assertNotIn("selfie", prompt_used.lower())
-        self.assertEqual(ready["5"]["inputs"]["text"], prompt_used)
+        self.assertNotIn("2", forced_off)
+        self.assertEqual(forced_off["8"]["inputs"]["model"], ["1", 0])
+        self.assertNotIn("tok99", off_prompt)
+
+        forced_on, on_prompt = prepare_comfy_prompt(
+            api,
+            "hands around a ceramic mug",
+            is_selfie=True,
+            face_in_photo=False,
+            use_lora=True,
+            seed=12,
+        )
+        self.assertIn("2", forced_on)
+        self.assertEqual(forced_on["8"]["inputs"]["model"], ["2", 0])
+        self.assertTrue(on_prompt.startswith("tok99, "), on_prompt)
 
     def test_build_comfy_prompt_text_uses_genuine_selfie_framing(self):
         from agent.comfy_engine import build_comfy_prompt_text
@@ -261,10 +320,10 @@ class TestComfyWorkflowConversion(unittest.TestCase):
         ).lower()
         for wanted in (
             "front-camera phone selfie at arm's length",
-            "candid handheld camera-roll snapshot",
-            "casual off-center framing",
-            "deep focus with background sharp and in focus",
-            "authentic ambient exposure",
+            "candid handheld phone snapshot",
+            "off-center framing",
+            "sharp background",
+            "natural ambient exposure",
             "lit by cool grey window daylight",
             "natural unretouched skin texture",
             "wearing a hoodie on the sofa",
@@ -288,10 +347,273 @@ class TestComfyWorkflowConversion(unittest.TestCase):
         self.assertIn("natural unretouched skin texture", closeup)
 
         pov = build_comfy_prompt_text("photorealistic 8k bokeh wet street", is_selfie=False, face_in_photo=False).lower()
-        for wanted in ("casual phone photo", "candid handheld camera-roll snapshot", "deep focus with background sharp and in focus", "wet street"):
+        for wanted in ("casual phone photo", "candid handheld", "sharp background", "wet street"):
             self.assertIn(wanted, pov)
         for bad in ("photorealistic", "8k", "bokeh", "raw"):
             self.assertNotIn(bad, pov)
+
+    def test_multi_word_trigger_extraction_and_deduplication(self):
+        from agent.comfy_engine import _extract_template_trigger, build_comfy_prompt_text, prepare_comfy_prompt, ui_to_api_prompt
+
+        self.assertEqual(_extract_template_trigger("sk99, Example woman, standing by a window"), "sk99, Example woman")
+        self.assertEqual(_extract_template_trigger("tok99, portrait at night"), "tok99")
+        self.assertEqual(_extract_template_trigger("Candid, standing by window"), "")
+
+        api = ui_to_api_prompt(_sample_ui_workflow())
+        api["5"]["inputs"]["text"] = "sk99, Example woman, sample shot"
+        built = build_comfy_prompt_text(
+            "sk99, Example woman, standing in a kitchen",
+            is_selfie=True,
+            face_in_photo=True,
+            trigger="sk99, Example woman,",
+        )
+        ready, final = prepare_comfy_prompt(
+            api,
+            built,
+            is_selfie=True,
+            face_in_photo=True,
+            trigger_override="sk99, Example woman,",
+            seed=11,
+        )
+        self.assertTrue(final.startswith("sk99, Example woman, "))
+        self.assertEqual(final.lower().count("sk99"), 1)
+        self.assertNotIn(",,", final)
+        self.assertEqual(ready["5"]["inputs"]["text"], final)
+
+    def test_lora_loader_updates_both_model_and_clip_and_rejects_invalid_strength(self):
+        from agent.comfy_engine import prepare_comfy_prompt
+
+        graph = {
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+            "2": {"class_type": "LoraLoader", "inputs": {"model": ["1", 0], "clip": ["1", 1], "lora_name": "c.safetensors", "strength_model": 0.7, "strength_clip": 0.7}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["2", 1], "text": "tok99, portrait"}},
+            "8": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "positive": ["5", 0], "negative": ["5", 0], "seed": 1}},
+        }
+        ready, _ = prepare_comfy_prompt(graph, "standing indoors", is_selfie=True, lora_strength_override="1.2", seed=5)
+        self.assertEqual(ready["2"]["inputs"]["strength_model"], 1.2)
+        self.assertEqual(ready["2"]["inputs"]["strength_clip"], 1.2)
+
+        for bad in ("nan", "inf", "-1", "9.5", "abc"):
+            res, _ = prepare_comfy_prompt(graph, "standing indoors", is_selfie=True, lora_strength_override=bad, seed=5)
+            self.assertEqual(res["2"]["inputs"]["strength_model"], 0.7, bad)
+            self.assertEqual(res["2"]["inputs"]["strength_clip"], 0.7, bad)
+
+    def test_multi_lora_preserves_utility_lora_and_handles_missing_upstream(self):
+        from agent.comfy_engine import prepare_comfy_prompt
+
+        graph = {
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+            "2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": "turbo_4step.safetensors", "strength_model": 1.0}},
+            "3": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["2", 0], "lora_name": "char_v2.safetensors", "strength_model": 0.9}},
+            "5": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "tok99, portrait"}},
+            "8": {"class_type": "KSampler", "inputs": {"model": ["3", 0], "positive": ["5", 0], "seed": 1}},
+        }
+        # Selfie overrides only the character LoRA, keeping turbo untouched
+        selfie_g, _ = prepare_comfy_prompt(graph, "at home", is_selfie=True, lora_strength_override="1.2", seed=2)
+        self.assertEqual(selfie_g["2"]["inputs"]["strength_model"], 1.0)
+        self.assertEqual(selfie_g["3"]["inputs"]["strength_model"], 1.2)
+        # POV removes only the character LoRA, keeping turbo wired
+        pov_g, _ = prepare_comfy_prompt(graph, "tea mug, no people", is_selfie=False, seed=2)
+        self.assertIn("2", pov_g)
+        self.assertNotIn("3", pov_g)
+        self.assertEqual(pov_g["8"]["inputs"]["model"], ["2", 0])
+        # Missing upstream link falls back to strength 0.0 instead of crashing or dangling
+        broken = {
+            "3": {"class_type": "LoraLoaderModelOnly", "inputs": {"lora_name": "char_v2.safetensors", "strength_model": 0.9}},
+            "8": {"class_type": "KSampler", "inputs": {"model": ["3", 0], "seed": 1}},
+        }
+        broken_pov, _ = prepare_comfy_prompt(broken, "tea mug, no people", is_selfie=False, seed=2)
+        self.assertIn("3", broken_pov)
+        self.assertEqual(broken_pov["3"]["inputs"]["strength_model"], 0.0)
+
+    def test_looks_formatted_naturally_before_optics_and_buzzwords_stripped_everywhere(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+        from agent.visual_identity import LOOKS
+
+        scene = "sitting on a sofa" + LOOKS + "clothes, as far as the frame shows them: faded olive hoodie; mug: cinematic chipped white ceramic"
+        out = build_comfy_prompt_text(
+            scene,
+            is_selfie=True,
+            face_in_photo=True,
+            expression="bokeh tired smirk",
+            place="8k Seongsu-dong, Seoul",
+            light="photorealistic grey window light",
+            trigger="tok99",
+        )
+        low = out.lower()
+        self.assertNotIn("what things in the picture look like", low)
+        self.assertNotIn("clothes, as far as the frame shows them", low)
+        for bad in ("cinematic", "bokeh", "8k", "photorealistic"):
+            self.assertNotIn(bad, low)
+        self.assertIn("wearing faded olive hoodie", low)
+        self.assertIn("mug, chipped white ceramic", low)
+        self.assertLess(low.index("wearing faded olive hoodie"), low.index("seongsu-dong"))
+        self.assertLess(low.index("seongsu-dong"), low.index("sharp background"))
+
+        pov = build_comfy_prompt_text("coffee cup on a wooden table, no people", is_selfie=False, place="")
+        self.assertEqual(pov.lower().count("no people"), 1)
+
+    def test_comfy_home_place_fallback_when_place_empty(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+        from agent.memory_store import memory_store
+
+        with patch.object(memory_store, "home_place", return_value="Yeonnam-dong, Seoul"):
+            out = build_comfy_prompt_text("a bowl of soup, no people", is_selfie=False, place="")
+        self.assertIn("in Yeonnam-dong, Seoul", out)
+
+    def test_modern_comfy_ui_graph_nodes_bypass_reroute_and_positive_tracing(self):
+        from agent.comfy_engine import prepare_comfy_prompt, ui_to_api_prompt
+
+        wf = {
+            "nodes": [
+                {"id": 1, "type": "Note", "mode": 0, "inputs": [], "outputs": [], "widgets_values": ["ignored"]},
+                {"id": 2, "type": "UNETLoader", "mode": 0, "inputs": [], "outputs": [{"name": "MODEL", "links": [1]}], "widgets_values": ["flux.safetensors", "default"]},
+                {"id": 3, "type": "DualCLIPLoader", "mode": 0, "inputs": [], "outputs": [{"name": "CLIP", "links": [2, 3]}], "widgets_values": ["clip_l.safetensors", "t5.safetensors", "flux", "default"]},
+                {"id": 4, "type": "CLIPTextEncode", "mode": 0, "inputs": [{"name": "clip", "link": 2}], "outputs": [{"name": "CONDITIONING", "links": [4]}], "widgets_values": ["ugly, blurry"]},
+                {"id": 5, "type": "CLIPTextEncode", "mode": 0, "inputs": [{"name": "clip", "link": 3}], "outputs": [{"name": "CONDITIONING", "links": [5]}], "widgets_values": ["tok99, Woman, portrait"]},
+                {"id": 6, "type": "Reroute", "mode": 0, "inputs": [{"name": "", "link": 5}], "outputs": [{"name": "", "links": [6]}], "widgets_values": []},
+                {"id": 7, "type": "FluxGuidance", "mode": 0, "inputs": [{"name": "conditioning", "link": 6}], "outputs": [{"name": "CONDITIONING", "links": [7]}], "widgets_values": [3.5]},
+                {"id": 8, "type": "ModelSamplingAuraFlow", "mode": 4, "inputs": [{"name": "model", "link": 1}], "outputs": [{"name": "MODEL", "links": [8]}], "widgets_values": [3.0]},
+                {"id": 9, "type": "CFGGuider", "mode": 0, "inputs": [{"name": "model", "link": 8}, {"name": "positive", "link": 7}, {"name": "negative", "link": 4}], "outputs": [{"name": "GUIDER", "links": [9]}], "widgets_values": [1.0]},
+                {"id": 10, "type": "RandomNoise", "mode": 0, "inputs": [], "outputs": [{"name": "NOISE", "links": []}], "widgets_values": [42, "randomize"]},
+                {"id": 11, "type": "MarkdownNote", "mode": 0, "inputs": [], "outputs": [], "widgets_values": {"text": "doc"}},
+            ],
+            "links": [
+                [1, 2, 0, 8, 0, "MODEL"],
+                [2, 3, 0, 4, 0, "CLIP"],
+                [3, 3, 0, 5, 0, "CLIP"],
+                [4, 4, 0, 9, 2, "CONDITIONING"],
+                [5, 5, 0, 6, 0, "CONDITIONING"],
+                [6, 6, 0, 7, 0, "CONDITIONING"],
+                [7, 7, 0, 9, 1, "CONDITIONING"],
+                [8, 8, 0, 9, 0, "MODEL"],
+            ],
+        }
+        api = ui_to_api_prompt(wf)
+        self.assertNotIn("1", api)
+        self.assertNotIn("6", api)
+        self.assertNotIn("8", api)
+        self.assertNotIn("11", api)
+        self.assertEqual(api["2"]["inputs"]["unet_name"], "flux.safetensors")
+        self.assertEqual(api["3"]["inputs"]["clip_name1"], "clip_l.safetensors")
+        self.assertEqual(api["7"]["inputs"]["conditioning"], ["5", 0])
+        self.assertEqual(api["7"]["inputs"]["guidance"], 3.5)
+        self.assertEqual(api["9"]["inputs"]["model"], ["2", 0])
+        self.assertEqual(api["10"]["inputs"]["noise_seed"], 42)
+
+        ready, _ = prepare_comfy_prompt(api, "morning coffee", is_selfie=True, seed=777)
+        # Positive encoder is node 5 (traced through FluxGuidance), NOT negative node 4!
+        self.assertEqual(ready["4"]["inputs"]["text"], "ugly, blurry")
+        self.assertIn("morning coffee", ready["5"]["inputs"]["text"])
+        self.assertEqual(ready["10"]["inputs"]["noise_seed"], 777)
+
+    def test_polling_prefers_output_over_temp_and_aborts_on_connection_refused(self):
+        from agent import comfy_engine
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = pathlib.Path(tmp) / "wf.json"
+            wf_path.write_text(json.dumps(_sample_ui_workflow()), encoding="utf-8")
+            replies = iter([
+                _mock_http({"prompt_id": "pid-out"}),
+                _mock_http({
+                    "pid-out": {
+                        "status": {"status_str": "success", "completed": True},
+                        "outputs": {
+                            "99": {"images": [{"filename": "preview.png", "subfolder": "", "type": "temp"}]},
+                            "11": {"images": [{"filename": "final.png", "subfolder": "", "type": "output"}]},
+                        },
+                    }
+                }),
+                _mock_http(b"final-bytes", is_bytes=True),
+            ])
+            seen_urls = []
+
+            def fake_open(req, timeout=30):
+                seen_urls.append(req.full_url)
+                return next(replies)
+
+            with patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", str(wf_path)), \
+                 patch("agent.comfy_engine.urllib.request.urlopen", side_effect=fake_open), \
+                 patch("agent.comfy_engine.time.sleep"):
+                img, _, _, _ = comfy_engine.generate_via_comfyui("mug, no people", is_selfie=False)
+            self.assertEqual(img, b"final-bytes")
+            self.assertTrue(any("final.png" in u for u in seen_urls))
+            self.assertFalse(any("preview.png" in u for u in seen_urls))
+
+            # Connection refused mid-poll aborts promptly (<= 3 attempts, not 180s loop)
+            poll_count = {"n": 0}
+
+            def refuse_poll(req, timeout=30):
+                if req.full_url.endswith("/prompt"):
+                    return _mock_http({"prompt_id": "pid-dead"})
+                poll_count["n"] += 1
+                raise urllib.error.URLError(ConnectionRefusedError("refused"))
+
+            with patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", str(wf_path)), \
+                 patch.object(config, "comfyui_timeout", 180.0), \
+                 patch("agent.comfy_engine.urllib.request.urlopen", side_effect=refuse_poll), \
+                 patch("agent.comfy_engine.time.sleep"):
+                img2, _, _, _ = comfy_engine.generate_via_comfyui("mug, no people", is_selfie=False)
+            self.assertIsNone(img2)
+            self.assertLessEqual(poll_count["n"], 3)
+
+    def test_load_workflow_resolves_relative_path_against_places_home(self):
+        from agent.comfy_engine import load_workflow
+        from agent import places
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = pathlib.Path(tmp)
+            wf = home / "local_wf.json"
+            wf.write_text(json.dumps(_sample_ui_workflow()), encoding="utf-8")
+            with patch.object(places, "home", return_value=home):
+                data, label = load_workflow("http://127.0.0.1:8188", "local_wf.json")
+            self.assertIsNotNone(data)
+            self.assertEqual(label, "local_wf")
+
+    def test_body_closeup_keeps_non_token_descriptor_and_avoids_duplicate_closeup_prefix(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+        from agent.persona import worded
+
+        hands = build_comfy_prompt_text(
+            "close-up of hands holding a ceramic mug",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="sk99, Example woman",
+        )
+        low_hands = hands.lower()
+        self.assertNotIn("sk99", low_hands)
+        self.assertIn("example woman", low_hands)
+        self.assertNotIn("close-up of close-up", low_hands)
+        self.assertNotIn("photo of close-up of", low_hands)
+        self.assertIn("head and face completely out of frame", low_hands)
+        self.assertNotIn("selfie", low_hands)
+
+        waist = build_comfy_prompt_text(
+            "her bare waist and hips",
+            is_selfie=True,
+            face_in_photo=False,
+            expression="soft smile",
+            trigger="sk99, Example woman",
+        )
+        self.assertTrue(waist.startswith("sk99, Example woman, "), waist)
+        self.assertEqual(waist.lower().count("example woman"), 1)
+        self.assertNotIn("a Example woman's", waist)
+        self.assertIn("cropped from the neck down", waist.lower())
+        self.assertNotIn("head", waist.lower())
+        self.assertNotIn("face", waist.lower())
+        self.assertNotIn("selfie", waist.lower())
+        self.assertNotIn("soft smile", waist.lower())
+
+        tok_only = build_comfy_prompt_text(
+            "close-up of hands holding a mug",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="tok99",
+        )
+        self.assertNotIn("tok99", tok_only.lower())
+        self.assertIn(f"a {worded('woman')}'s hands holding a mug", tok_only)
 
 
 class TestComfyFallbackOrder(unittest.TestCase):
@@ -443,7 +765,7 @@ class TestComfyFallbackOrder(unittest.TestCase):
         expected_url = f"http://127.0.0.1:8188/api/userdata/{urllib.parse.quote('workflows/my_workflow.json', safe='')}"
         self.assertEqual(req.call_args.args[0].full_url, expected_url)
 
-    def test_body_closeup_comfy_fallback_bypasses_lora_and_adds_no_face(self):
+    def test_body_closeup_comfy_fallback_keeps_lora_and_omits_face(self):
         with tempfile.TemporaryDirectory() as tmp:
             wf_path = pathlib.Path(tmp) / "char_wf.json"
             wf_path.write_text(json.dumps(_sample_ui_workflow()), encoding="utf-8")
@@ -485,12 +807,64 @@ class TestComfyFallbackOrder(unittest.TestCase):
         self.assertEqual(img, b"cu-png")
         self.assertIsNone(err)
         sent_prompt = json.loads(comfy_calls[0].data)["prompt"]
+        self.assertIn("2", sent_prompt)
+        self.assertEqual(sent_prompt["8"]["inputs"]["model"], ["2", 0])
+        prompt_text = sent_prompt["5"]["inputs"]["text"].lower()
+        self.assertTrue(prompt_text.startswith("tok99, "), prompt_text)
+        self.assertIn("cropped from the neck down", prompt_text)
+        self.assertNotIn("head", prompt_text)
+        self.assertNotIn("face", prompt_text)
+        self.assertNotIn("selfie", prompt_text)
+
+    def test_hands_closeup_comfy_fallback_bypasses_lora_even_with_back_in_looks(self):
+        from agent.visual_identity import LOOKS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = pathlib.Path(tmp) / "char_wf.json"
+            wf_path.write_text(json.dumps(_sample_ui_workflow()), encoding="utf-8")
+
+            engine = ImageEngine(api_key="dummy")
+            kie_replies = iter([
+                _mock_http({"code": 400, "msg": "NSFW content detected", "data": {}}),
+            ])
+            comfy_replies = iter([
+                _mock_http({"prompt_id": "pid-hands"}),
+                _mock_http({
+                    "pid-hands": {
+                        "status": {"status_str": "success"},
+                        "outputs": {"11": {"images": [{"filename": "hands.png", "subfolder": "", "type": "output"}]}},
+                    }
+                }),
+                _mock_http(b"hands-png", is_bytes=True),
+            ])
+            comfy_calls = []
+
+            def route_urlopen(req, timeout=30):
+                if req.full_url.startswith("http://127.0.0.1:8188"):
+                    comfy_calls.append(req)
+                    return next(comfy_replies)
+                return next(kie_replies)
+
+            with patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", str(wf_path)), \
+                 patch("agent.image_engine.get_or_upload_reference", return_value="https://example.com/body"), \
+                 patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                 patch("agent.comfy_engine.time.sleep"):
+                img, _, err = engine.generate_image(
+                    "close-up of her hands holding a ceramic mug" + LOOKS + "room: table by the back wall",
+                    is_selfie=True,
+                    face_in_photo=False,
+                    dry_run=False,
+                )
+
+        self.assertEqual(img, b"hands-png")
+        self.assertIsNone(err)
+        sent_prompt = json.loads(comfy_calls[0].data)["prompt"]
         self.assertNotIn("2", sent_prompt)
         self.assertEqual(sent_prompt["8"]["inputs"]["model"], ["1", 0])
         prompt_text = sent_prompt["5"]["inputs"]["text"].lower()
         self.assertNotIn("tok99", prompt_text)
-        self.assertIn("no face", prompt_text)
-        self.assertIn("no head", prompt_text)
+        self.assertIn("head and face completely out of frame", prompt_text)
 
     def test_comfy_fallback_forwards_scene_light(self):
         with tempfile.TemporaryDirectory() as tmp:

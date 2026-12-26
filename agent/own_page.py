@@ -23,7 +23,8 @@ OLDER_POSTS, FOLLOWED = 5, 10
 AI_WORD = re.compile(r"(?<![a-z])(?:AI|A\.I\.)(?![a-z])|artificial intelligence|인공지능", re.IGNORECASE)
 AI_NOTE = "AI character. "
 SELF_LABELS, BOT = "com.atproto.label.defs#selfLabels", "bot"
-open_accounts = set()  # accounts this process has seen to say that they are an AI
+open_accounts = {}  # did -> monotonic timestamp of last verification
+_AI_CHECK_SECONDS = 24 * 3600
 
 
 def _dict(value) -> dict:
@@ -48,7 +49,12 @@ def labelled(labels) -> dict:
 
 def open_about_ai(client) -> bool:
     """See to it that the account carries the bot label and its bio says AI; False while that is not certain."""
-    if client.did in open_accounts:
+    import time
+    now = time.monotonic()
+    checked = open_accounts.get(client.did) if isinstance(open_accounts, dict) else None
+    if (isinstance(open_accounts, set) and client.did in open_accounts) or (
+        checked is not None and now - checked < _AI_CHECK_SECONDS
+    ):
         return True
     record = _dict(_dict(client.xrpc_get("com.atproto.repo.getRecord", {"repo": client.did, "collection": PROFILE, "rkey": "self"})).get("value"))
     if not record:
@@ -59,7 +65,10 @@ def open_about_ai(client) -> bool:
         said = bio if AI_WORD.search(bio) else (AI_NOTE + bio)[:BIO_LENGTH].strip()
         if not client.update_profile(description=said):
             return False
-    open_accounts.add(client.did)
+    if isinstance(open_accounts, dict):
+        open_accounts[client.did] = now
+    else:
+        open_accounts.add(client.did)
     return True
 
 
@@ -169,7 +178,8 @@ def _new_pictures(wanted: dict, context):
     ):
         if field in wanted:
             image, _, status = _generate_reviewed_photo(
-                wanted[field], context, wanted[field], 0, 1, False, image_kind=look_for, aspect=aspect
+                wanted[field], context, wanted[field], 0, 1, False, image_kind=look_for, aspect=aspect,
+                record_history=False,
             )
             if not image:
                 print(worded(f"[Page] Her new ⟦{field}⟧ was not made: ⟦{status}⟧"))

@@ -97,7 +97,7 @@ _WORD = re.compile(r"⟦.*?⟧|(?<![\w:|/.\-])(she|her|hers|herself|woman|he|him
 # After "her", these words mean a person ("tells her about it"); anything else is something of hers ("her day").
 _PERSON_FOLLOWS = re.compile(
     r"\s*(?:$|[.,;:!?)\]}\"'\n…]|(?:and|or|but|to|for|in|on|at|with|by|from|into|when|while|if|as|that|so|about|after|before|now|"
-    r"than|because|once|where|what|how|who|unless|until|again|too|there|here|then|yet|cold|is|was|would|feel|feels|think|want|wants|do|does|the|a|an|"
+    r"than|because|once|where|what|how|who|unless|until|again|too|there|here|then|yet|cold|is|was|would|feel|feels|think|want|wants|do|does|did|the|a|an|"
     r"something|anything|nothing|everything|out|up|down|off|back|through|like|more|this|these|not|no|never|along|away|any|even|"
     r"under|over|between|without|instead|exactly|directly|privately|personally|yourself|today|tonight)\b)", re.I)
 
@@ -106,6 +106,8 @@ def _said(word: str, after: str, pronouns: str, name: str, male_wording: bool) -
     base = {"he": "she", "his": "his", "himself": "herself", "man": "woman", "him": "her"}.get(word, word) if male_wording else word
     if not male_wording and base == "her" and not _PERSON_FOLLOWS.match(after):
         base = "his"
+    elif male_wording and word == "his" and _PERSON_FOLLOWS.match(after):
+        base = "hers"
     forms = PRONOUNS[pronouns]
     if forms:
         return forms[base]
@@ -127,6 +129,8 @@ def worded(text: str, pronouns: str = None, operator: str = None, name: str = No
         word = whole.lower()
         about_operator = word in ("he", "him", "his", "himself", "man")
         said = _said(word, text[found.end():], operator if about_operator else pronouns, "the operator" if about_operator else name, about_operator)
+        if len(whole) > 1 and whole.isupper():
+            return said.upper()
         return said[0].upper() + said[1:] if whole[0].isupper() else said
 
     return _WORD.sub(swap, text)

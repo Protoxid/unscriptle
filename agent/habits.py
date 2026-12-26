@@ -83,7 +83,7 @@ _AGREEMENT_RE = re.compile(
     r"^\s*(?:" + "|".join(re.escape(p) for p in sorted(_AGREEMENT_OPENERS, key=len, reverse=True)) + r")(?=$|[\s.,!?;:—–\-])",
     re.IGNORECASE,
 )
-_TRAILING_NON_QUESTION = re.compile(r"[\s\"'”’)\]]+|" + _EMOJI.pattern + r"+")
+_TRAILING_NON_QUESTION = re.compile(r"(?:[\s\"'”’)\]\ufe0f\u200d]+|" + _EMOJI.pattern + r"+)+$")
 
 
 def cadence_habits(texts, *, last: int = 6) -> list[str]:

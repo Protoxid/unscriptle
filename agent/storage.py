@@ -49,8 +49,19 @@ def file_lock(path: Path, *, wait: bool = True):
                 handle.flush()
             handle.seek(0)
             if os.name == "nt":
-                import msvcrt
-                how = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+                import msvcrt, time
+                if wait:
+                    def how():
+                        while True:
+                            try:
+                                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                                return
+                            except OSError as err:
+                                if err.errno not in (11, 13, 36):  # EAGAIN, EACCES, EDEADLK
+                                    raise
+                                time.sleep(0.05)
+                else:
+                    how = lambda: msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
                 how = lambda: fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -82,30 +93,35 @@ def read_json(path: Path, default):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def write_json(path: Path, value):
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write bytes atomically with fsync, temp cleanup, and Windows AV/indexer replace retry."""
+    import time
     path = _require_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                    raise
+                time.sleep(.01 * (attempt + 1))
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def write_json(path: Path, value):
+    path = _require_path(path)
     with file_lock(path):
-        fd, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(value, handle, ensure_ascii=False, indent=2, allow_nan=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            # Windows scanners may briefly hold an existing destination open.
-            # Keep the complete temp file and atomic replacement; never fall back to truncation.
-            import time
-            for attempt in range(5):
-                try:
-                    os.replace(temporary, path)
-                    break
-                except PermissionError as error:
-                    if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 4:
-                        raise
-                    time.sleep(.01 * (attempt + 1))
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
+        payload = json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+        atomic_write_bytes(path, payload)
 
 
 def serialized(path_attribute):

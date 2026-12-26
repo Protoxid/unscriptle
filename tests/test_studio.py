@@ -211,6 +211,21 @@ class TestReady(WithStore):
         with self.assertRaises(Refused):
             self.store.begin_life()
 
+    def test_comfyui_settings_exposed_and_primary_comfyui_marks_looks_ready(self):
+        names = {s["name"] for s in self.store.state()["settings"]}
+        for needed in ("COMFYUI_LORA", "COMFYUI_LORA_STRENGTH", "COMFYUI_TRIGGER", "COMFYUI_TIMEOUT", "UNPROMPTED_FEELINGS_PER_DAY"):
+            self.assertIn(needed, names)
+        self.store.save_picture("portrait", "front", picture())
+        self.store.save_picture("portrait", "body", picture())
+        self.store.save_settings({
+            "COMFYUI_PRIMARY": "true",
+            "COMFYUI_URL": "http://127.0.0.1:8188",
+            "COMFYUI_WORKFLOW": "wf.json",
+            "COMFYUI_LORA_STRENGTH": "1.2",
+        })
+        looks = next(r for r in self.store.state()["ready"] if r["id"] == "looks")
+        self.assertTrue(looks["done"])
+
 
 class TestAccounts(WithStore):
     def test_answers_are_plain_and_hold_no_secret(self):

@@ -91,6 +91,35 @@ def strip_ai_buzzwords(text: str) -> str:
     return cleaned.strip().rstrip(".")
 
 
+def format_looks_natural(looks_tail: str, scene_head: str = "") -> str:
+    """Turn internal ``LOOKS`` metadata into short natural caption tokens without AI buzzwords."""
+    if not looks_tail or not looks_tail.strip():
+        return ""
+    head_low = (scene_head or "").lower()
+    clauses: list[str] = []
+    for raw in looks_tail.split(";"):
+        item = raw.strip().rstrip(".")
+        if not item:
+            continue
+        if ":" in item:
+            label, val = item.split(":", 1)
+            label_clean = label.strip().lower()
+            val_clean = strip_ai_buzzwords(val.strip())
+            if not val_clean:
+                continue
+            if label_clean.startswith("clothes"):
+                if val_clean.lower() not in head_low:
+                    clauses.append(f"wearing {val_clean}")
+            else:
+                name_clean = strip_ai_buzzwords(label.strip())
+                clauses.append(f"{name_clean}, {val_clean}" if name_clean else val_clean)
+        else:
+            cleaned = strip_ai_buzzwords(item)
+            if cleaned:
+                clauses.append(cleaned)
+    return ", ".join(clauses)
+
+
 def build_image_prompt(
     scene_description: str,
     mood: Optional[str] = None,
@@ -108,11 +137,16 @@ def build_image_prompt(
     passes through her chosen expression without imposing preset hairstyles or angles.
     When is_selfie=False: Direct first-person phone snapshot with no people.
     """
-    clean_scene = strip_ai_buzzwords(scene_description)
+    scene_head, _, looks_tail = (scene_description or "").partition(LOOKS)
+    clean_head = strip_ai_buzzwords(scene_head)
+    taken_mode = how_taken(clean_head) if is_selfie and face_in_photo else "in hand"
+    shown_head = _without_phone(clean_head) if (is_selfie and face_in_photo and taken_mode == "in hand") else clean_head
+    looks_natural = format_looks_natural(looks_tail, clean_head)
+    clean_scene = f"{shown_head}, {looks_natural}" if (shown_head and looks_natural) else (shown_head or looks_natural)
     mood_str = f", {mood}" if mood else ""
     if is_selfie and not face_in_photo:
         return _close_up_prompt(clean_scene, mood_str, location_ref, light=light) + " " + place_setting(place)
-    return _snapshot_prompt(clean_scene, mood_str, is_selfie, location_ref, shot, hair, light=light).rstrip() + " " + place_setting(place)
+    return _snapshot_prompt(clean_scene, mood_str, is_selfie, location_ref, shot, hair, light=light, taken_mode=taken_mode).rstrip() + " " + place_setting(place)
 
 
 def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref: bool, *, body: bool = True) -> str:
@@ -124,11 +158,9 @@ def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref:
     if hair:
         look += f"Hair: {hair}. "
     keep = (
-        "Keep her exact face, body proportions and hair colour from the portraits, not their clothes, studio backdrop, pose, light, framing or expression. "
-        "Generate a new native smartphone photo; do not paste or composite the reference, generate newly-worn clothing with visible fabric folds and seams. "
+        "Match her exact face, body proportions and hair colour from the portraits only, not their clothes, light, pose or backdrop; new candid smartphone photo. "
         if body else
-        "Keep her exact face and hair colour from the portraits, not their clothes, studio backdrop, pose, light, framing or expression. "
-        "Generate a new native smartphone photo; do not paste or composite the reference, generate newly-worn clothing with visible fabric folds and seams. "
+        "Match her exact face and hair colour from the portraits only, not their clothes, light, pose or backdrop; new candid smartphone photo. "
     )
     return look + (
         worded(keep)
@@ -136,19 +168,15 @@ def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref:
     )
 
 
-# Anti-CGI realism invariants; framing, neatness, and lighting come from the scene itself.
+# Lean positive realism invariants — write less so the image model follows the scene naturally.
 _PHONE_PICTURE = (
-    "Shot on iPhone 15 Pro Max 24mm equivalent wide lens, f/1.78 aperture, realistic smartphone photography: "
-    "natural 24-28mm wide-angle perspective, deep focus with both subject and background sharp and legible "
-    "(no portrait-mode blur or DSLR bokeh), candid off-center framing, minimal processing, true-to-life muted color "
-    "and auto white balance from the scene's real light source, realistic contact shadows, honest highlights, "
-    "and mild sensor noise; no studio glamour, no artificial rim light, no cinematic color grading, no CGI. "
+    "Candid smartphone photo, deep focus with sharp background, natural ambient light and true-to-life color, "
+    "subtle phone grain, unedited. "
 )
 
 # Positive, caption-style smartphone optics cues matching camera-roll photos.
 _COMFY_PHONE_OPTICS = (
-    "candid handheld camera-roll snapshot, casual off-center framing, "
-    "deep focus with background sharp and in focus, authentic ambient exposure"
+    "candid handheld phone snapshot, off-center framing, sharp background, natural ambient exposure"
 )
 _COMFY_SELFIE_SKIN = "natural unretouched skin texture"
 
@@ -157,15 +185,13 @@ def _phone_picture(light: Optional[str] = None) -> str:
     lit = strip_ai_buzzwords(light or "")
     if not lit:
         return _PHONE_PICTURE
-    return (
-        f"lit by {lit}. " + _PHONE_PICTURE
-    )
+    return f"Lit by {lit}. " + _PHONE_PICTURE
 
 
 _PHONE_CAMERA = re.compile(r"(?i)\b(?:smart|cell|i)?phone(?:'s)?\s+(?=camera\b)")
-_PHONE_NOUN = r"(?:(?:her|a|the)\s+)?(?:smart|cell\s?|mobile\s|i)?phone\b(?!\s+(?:case|charger|stand))"
+_PHONE_NOUN = r"(?:(?:her|his|their|a|the)\s+)?(?:smart|cell\s?|mobile\s|i)?phone\b(?!\s+(?:case|charger|stand))"
 _PHONE_WHERE = (
-    r"(?:\s+(?:(?:held|raised)\s+)?(?:up|out|raised|in\s+(?:(?:one|her|the\s+other|her\s+other)\s+)?hand|"
+    r"(?:\s+(?:(?:held|raised)\s+)?(?:up|out|raised|in\s+(?:(?:one|her|his|their|the\s+other|(?:her|his|their)\s+other)\s+)?hand|"
     r"at\s+arm'?s\s+length))"
 )
 _PHONE_ACTION = (
@@ -183,10 +209,7 @@ def _without_phone(scene: str) -> str:
     return scene.strip(" ,")
 
 
-_SELFIE_SKIN_LINE = worded(
-    "Natural skin with real pores and subtle tone variation. The portraits only show who "
-    "she is: do not copy their studio light, retouched skin, styled hair or finish. No beauty filter, no model pose. One person only."
-)
+_SELFIE_SKIN_LINE = "Natural skin with real pores and subtle tone variation. One person only."
 _REAL_SKIN = "Natural skin with real pores and subtle tone variation."
 
 # Seen from where, and it comes first: after the description it was ignored, and somebody else's photo of her taking one was drawn.
@@ -195,7 +218,7 @@ _SEEN_FROM = {
     "set down": "Self-timer phone photo ⟦{name}⟧ took with her phone resting nearby, natural room perspective. ",
     "mirror": "Mirror selfie ⟦{name}⟧ took holding her phone in front of her in an ordinary mirror. ",
 }
-_PHONE_SET_DOWN = re.compile(r"(?i)\b(propp?ed|timer|tripod|set down)\b|\bphone (stand|stood|lean|rest|on (the|a|her)\b)")
+_PHONE_SET_DOWN = re.compile(r"(?i)\b(propp?ed|timer|tripod|set down)\b|\bphone (stand|stood|lean|rest|on (the|a|her|his|their)\b)")
 
 
 def how_taken(scene: str) -> str:
@@ -208,13 +231,13 @@ def how_taken(scene: str) -> str:
 
 def _snapshot_prompt(clean_scene: str, mood_str: str, is_selfie: bool, location_ref: bool,
                      shot: Optional[ShotVariant] = None, hair: Optional[str] = None,
-                     light: Optional[str] = None) -> str:
+                     light: Optional[str] = None, taken_mode: Optional[str] = None) -> str:
     if is_selfie:
-        taken_mode = how_taken(clean_scene)
-        shown_scene = _without_phone(clean_scene) if taken_mode == "in hand" else clean_scene
+        mode = taken_mode or how_taken(clean_scene)
+        shown_scene = _without_phone(clean_scene) if (taken_mode is None and mode == "in hand") else clean_scene
         return (
-            worded(_SEEN_FROM[taken_mode].format(name=NAME)) + f"{shown_scene}{mood_str}. "
-            + _selfie_look(shot, hair, location_ref, body=(taken_mode != "in hand"))
+            worded(_SEEN_FROM[mode].format(name=NAME)) + f"{shown_scene}{mood_str}. "
+            + _selfie_look(shot, hair, location_ref, body=(mode != "in hand"))
             + _phone_picture(light) + _SELFIE_SKIN_LINE
         )
     return (
@@ -224,22 +247,30 @@ def _snapshot_prompt(clean_scene: str, mood_str: str, is_selfie: bool, location_
     )
 
 
+_LEADING_CLOSEUP = re.compile(
+    r"(?i)^(?:tight(?:ly)?\s+(?:cropped\s+)?)?(?:headless\s+)?(?:close[- ]?up|closeup)\s+(?:(?:phone\s+)?(?:photo|shot)\s+)?of\s+"
+)
+
+
+def _strip_closeup_prefix(text: str) -> str:
+    return _LEADING_CLOSEUP.sub("", (text or "").strip()).strip()
+
+
 def _close_up_prompt(clean_scene: str, mood_str: str, location_ref: bool,
                      light: Optional[str] = None) -> str:
     """A photo of part of her without her face: her chosen expression and the word selfie would bring the face in."""
+    body_desc = _strip_closeup_prefix(_without_phone(_not_a_selfie(clean_scene)))
     return (
-        worded(f"Tightly cropped headless close-up phone photo of ⟦{_without_phone(_not_a_selfie(clean_scene))}⟧⟦{mood_str}⟧, "
-        "zoomed in tightly on only the described body part, cropped below the neck with her head and face completely out of frame, "
-        "no face and no head visible anywhere. ")
-        + worded("Keep her exact body proportions and skin tone from the reference picture, not its framing, clothes, pose, light or backdrop. "
-                 "Generate a new native smartphone photo; do not paste or composite the reference. ")
+        worded(f"Tight close-up phone photo of ⟦{body_desc}⟧⟦{mood_str}⟧, "
+        "cropped tightly with no face and no head in frame. ")
+        + worded("Keep her exact body proportions and skin tone from the reference picture, not its clothes, light, pose or backdrop; new candid smartphone photo. ")
         + ("Keep the room from the last reference image. " if location_ref else "")
         + _phone_picture(light) + _REAL_SKIN
     )
 
 
 _NEGATED_FACE = re.compile(
-    r"(?i)\b(?:headless|no\s+(?:face|head)|without\s+(?:her\s+|my\s+|your\s+)?(?:face|head)|"
+    r"(?i)\b(?:headless|no\s+(?:face|head)|without\s+(?:her\s+|his\s+|their\s+|my\s+|your\s+)?(?:face|head)|"
     r"(?:head\s+and\s+)?(?:face|head)\s+(?:is\s+|are\s+|completely\s+)?(?:out\s+of|outside|not\s+in|cropped\s+out\s+of)\s+(?:the\s+)?frame|"
     r"cropped\s+(?:below\s+the\s+(?:neck|chin)|from\s+the\s+(?:neck|shoulders?|chest|waist)\s+down)|"
     r"neck[- ]?down|from\s+the\s+(?:neck|shoulders?|chest|waist)\s+down)\b"

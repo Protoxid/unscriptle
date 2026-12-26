@@ -57,8 +57,16 @@ class Outbox:
                 data[key] = {"endpoint": endpoint, "payload": payload,
                              "status": "prepared", "receipt": None, "accounted": False}
                 write_json(self.path, data)
-                self.persist()
+                try:
+                    self.persist()
+                except Exception:
+                    data.pop(key, None)
+                    write_json(self.path, data)
+                    raise
             return data[key]
+
+    def read_status(self, key):
+        return (read_json(self.path, {}).get(key) or {}).get("status", "")
 
     def update(self, key, **changes):
         with file_lock(self.path):
@@ -97,6 +105,31 @@ class Outbox:
     def abandoned(self, key):
         """Whether the operator closed this delivery for good: it is never sent again, so nothing may wait for it."""
         return read_json(self.path, {}).get(key, {}).get("status") == "abandoned"
+
+    def scrub_telegram_payloads(self) -> int:
+        """Redact delivered Telegram message text while keeping dedup keys/receipts, and prune old not_sent entries."""
+        scrubbed = 0
+        with file_lock(self.path):
+            data = read_json(self.path, {})
+            changed = False
+            for k in list(data.keys()):
+                item = data[k]
+                if not isinstance(item, dict):
+                    continue
+                if item.get("status") == "not_sent":
+                    del data[k]
+                    changed = True
+                    continue
+                if item.get("endpoint") == "telegram.sendMessage" and item.get("status") in ("delivered", "abandoned"):
+                    payload = item.get("payload")
+                    if isinstance(payload, dict) and payload.get("text"):
+                        payload["text"] = ""
+                        scrubbed += 1
+                        changed = True
+            if changed:
+                write_json(self.path, data)
+                self.persist()
+        return scrubbed
 
     def pending(self):
         return {k:v for k,v in read_json(self.path, {}).items() if v["status"] not in _CLOSED}
@@ -147,10 +180,15 @@ def recover_delivery(*, include_bluesky: bool = True):
                     memory.record_recent_like(record["subject"]["uri"])
                 outbox.update(key, accounted=True)
         elif endpoint == "chat.bsky.convo.sendMessage" and item["status"] != "delivered":
+            from datetime import timedelta
+            from .context_engine import parse_utc
+            prepared_dt = parse_utc(payload.get("_prepared_at"))
+            cutoff = prepared_dt - timedelta(seconds=60) if prepared_dt is not None else None
             for message in client.get_convo_messages(payload["convoId"], limit=50):
-                if (message.get("sender", {}).get("did") == client.did
-                    and message.get("text") == payload["message"]["text"]
-                    and message.get("sentAt", "") >= payload.get("_prepared_at", "")):
+                if message.get("sender", {}).get("did") != client.did or message.get("text") != payload["message"]["text"]:
+                    continue
+                sent_dt = parse_utc(message.get("sentAt"))
+                if cutoff is None or (sent_dt is not None and sent_dt >= cutoff):
                     receipt = {"id": message["id"]}
                     outbox.update(key, status="delivered", receipt=receipt)
                     break

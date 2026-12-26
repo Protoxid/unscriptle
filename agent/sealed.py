@@ -115,6 +115,12 @@ def only_me(path: pathlib.Path) -> None:
     """Close a file, or a folder with everything in it, to every other account (the system itself can always get in)."""
     if not WINDOWS:
         os.chmod(path, 0o700 if path.is_dir() else 0o600)
+        if path.is_dir():
+            for child in path.rglob("*"):
+                try:
+                    os.chmod(child, 0o700 if child.is_dir() else 0o600)
+                except OSError:
+                    pass
         return
     rights = "(OI)(CI)F" if path.is_dir() else "F"
     done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{_account()}:{rights}", f"*S-1-5-18:{rights}", "/q"], capture_output=True)

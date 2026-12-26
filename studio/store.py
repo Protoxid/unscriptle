@@ -34,14 +34,28 @@ class Refused(ValueError):
 
 def _write(path: pathlib.Path, data: bytes, alone=False) -> None:
     """Replace a file in one step. ``alone``: its folder is open to others, so the file itself is closed to them before anything is in it."""
+    import time
     path.parent.mkdir(parents=True, exist_ok=True)
     new = path.with_name(path.name + ".new")
     new.unlink(missing_ok=True)
-    with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as out:
-        if alone:
-            sealed.only_me(new)
-        out.write(data)
-    os.replace(new, path)
+    try:
+        with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as out:
+            if alone:
+                sealed.only_me(new)
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        for attempt in range(5):
+            try:
+                os.replace(new, path)
+                break
+            except PermissionError as error:
+                if getattr(error, "winerror", None) not in {5, 32, 33} or attempt == 4:
+                    raise
+                time.sleep(.01 * (attempt + 1))
+    finally:
+        if new.exists():
+            new.unlink(missing_ok=True)
 
 
 def _json(data) -> bytes:
@@ -226,10 +240,14 @@ class Store:
     def ready(self, saved, env, portraits) -> list:
         prompts = self._read("prompts.json")
         bluesky = (bool(_known(saved)["handle"]), bool(env.get("BSKY_APP_PASSWORD")))  # optional, but not half of one
+        comfy_primary_ready = (
+            str(env.get("COMFYUI_PRIMARY") or "").strip().lower() == "true"
+            and bool(env.get("COMFYUI_URL") and env.get("COMFYUI_WORKFLOW"))
+        )
         rows = (
             ("persona", True, bool(saved) and not problems(_known(saved)), "Identity"),
             ("character", True, bool(prompts.get("personality") or prompts.get("public_personality")), "Character"),
-            ("looks", False, all(portraits[slot] for slot in NEEDED_PORTRAITS) and bool(env.get("KIE_API_KEY")), "Appearance: pictures and a Kie key"),
+            ("looks", False, all(portraits[slot] for slot in NEEDED_PORTRAITS) and (bool(env.get("KIE_API_KEY")) or comfy_primary_ready), "Appearance: pictures and an image backend"),
             ("telegram", True, bool(env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID")), "Private chat on Telegram"),
             ("bluesky", any(bluesky), all(bluesky), "Bluesky account: handle and app password"),
             ("openrouter", True, bool(env.get("OPENROUTER_API_KEY")), "OpenRouter key"),
@@ -310,6 +328,7 @@ class Store:
 
     def save_settings(self, data) -> dict:
         """Returns {setting: what is wrong} and writes nothing when something is. Empty means the default."""
+        import math
         if not isinstance(data, dict):
             raise Refused("Those are not settings.")
         kinds, wrong, changes = {name: type(value) for name, value in self.defaults.items()}, {}, {}
@@ -322,6 +341,17 @@ class Store:
                 wrong[name] = "true or false."
             elif value and kinds[name] in (int, float) and not re.fullmatch(r"\d{1,7}(\.\d{1,4})?" if kinds[name] is float else r"\d{1,7}", value):
                 wrong[name] = "A number, 0 or more."
+            elif value and name == "CHAT_EFFORT" and value not in ("none", "minimal", "low", "medium", "high"):
+                wrong[name] = "One of: none, minimal, low, medium, high."
+            elif value and name == "COMFYUI_URL" and not value.startswith(("http://", "https://")):
+                wrong[name] = "Must start with http:// or https://."
+            elif value and name == "COMFYUI_LORA_STRENGTH":
+                try:
+                    parsed = float(value)
+                    if not math.isfinite(parsed) or not (0.0 <= parsed <= 3.0):
+                        wrong[name] = "A number between 0 and 3."
+                except ValueError:
+                    wrong[name] = "A number between 0 and 3."
             changes[name] = value or None
         if not wrong:
             self._save_env(changes)
@@ -361,6 +391,7 @@ class Store:
     def delete_picture(self, kind, name) -> None:
         path = self._place(kind, name)
         path.unlink(missing_ok=True)
+        path.with_suffix(path.suffix + ".url").unlink(missing_ok=True)
         if kind == "room" and path.parent.is_dir() and not any(path.parent.iterdir()):
             path.parent.rmdir()
 

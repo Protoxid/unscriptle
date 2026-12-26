@@ -212,8 +212,8 @@ class ContentValidator:
 
         # 1. Strip XML tag blocks like <invoke>...</invoke>, <thinking>...</thinking>, <scratchpad>...</scratchpad>
         cleaned = re.sub(r"<([a-zA-Z0-9_\-]+)[^>]*>.*?</\1>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
-        # Strip any remaining stray tags
-        cleaned = re.sub(r"<[^>]+>", "", cleaned)
+        # Strip any remaining stray tags without removing math (< 3) or kaomoji (<3)
+        cleaned = re.sub(r"<[a-zA-Z/][^>]*>", "", cleaned)
         cleaned = cleaned.strip()
 
         # 2. Strip conversational meta-commentary preamble on the first non-empty line,
@@ -243,8 +243,11 @@ class ContentValidator:
             cleaned = re.sub(r"(?<=[^\W\d_]) - (?=[^\W\d_])", ", ", cleaned)
         cleaned = re.sub(r"(?m)[ \t]+$", "", cleaned).strip()
 
-        # 3. Strip enclosing quotes if model hallucinated them
-        if (cleaned.startswith('"') and cleaned.endswith('"')) or (cleaned.startswith("'") and cleaned.endswith("'")):
+        # 3. Strip enclosing quotes if model hallucinated them (never break '"a" and "b"')
+        if len(cleaned) >= 2 and (
+            (cleaned.startswith('"') and cleaned.endswith('"') and cleaned.count('"') == 2)
+            or (cleaned.startswith("'") and cleaned.endswith("'") and cleaned.count("'") == 2)
+        ):
             cleaned = cleaned[1:-1].strip()
 
         if not cleaned:
@@ -257,19 +260,19 @@ class ContentValidator:
             if re.search(pattern, lower):
                 return False, cleaned, f"Robotic assistant jargon detected: '{pattern}'"
 
-        # 5. Strict anti-commercial terms check
-        for term in FORBIDDEN_MARKETING_TERMS if content_type != "post" else ():
+        # 5. Strict anti-commercial terms check (Bluesky replies/DMs only, never private Telegram operator chat)
+        for term in FORBIDDEN_MARKETING_TERMS if content_type in ("reply", "dm") else ():
             if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", lower):
                 return False, cleaned, f"Forbidden promotional term detected: '{term}'"
 
         # 6. Check for cheap engagement bait in replies/DMs; what she writes in her own posts is hers
-        bait_patterns = FEED_SPAM_BAIT_PATTERNS if content_type != "post" else ()
+        bait_patterns = FEED_SPAM_BAIT_PATTERNS if content_type in ("reply", "dm") else ()
         for pattern in bait_patterns:
             if re.search(pattern, lower):
                 return False, cleaned, f"Engagement farming pattern detected: '{pattern}'"
 
-        # 7. Length check (Bluesky post/reply limit is 300 characters; DMs/reports allow up to 3000)
-        max_len = 300 if content_type in ("post", "reply") else 3000
+        # 7. Length check (Bluesky post/reply=300, Bluesky DM=1000 graphemes, operator/reports=3000)
+        max_len = 300 if content_type in ("post", "reply") else 1000 if content_type == "dm" else 3000
         if len(cleaned) > max_len:
             return False, cleaned, f"Content exceeds {max_len}-char limit ({len(cleaned)} chars)"
 

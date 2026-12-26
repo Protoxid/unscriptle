@@ -218,7 +218,7 @@ class PrivateVault:
         except Exception as e:
             self._load_failed = True
             self._load_error = str(e)
-            print(f"[PrivateVault] CRITICAL: Decryption failed for {self.enc_file}: {e}")
+            print(f"[PrivateVault] CRITICAL: Decryption failed for {self.enc_file.name}: {type(e).__name__}")
             return False
 
     def save_vault(self, key_override: Optional[str] = None) -> bool:
@@ -261,18 +261,14 @@ class PrivateVault:
                 bak_file = self.enc_file.with_name(f"{self.enc_file.name}.bak")
                 shutil.copy2(self.enc_file, bak_file)
 
-            # 2. Atomic write using temporary file + replace
-            tmp_file = self.enc_file.with_suffix(".tmp")
-            with open(tmp_file, "wb") as out:
-                out.write(encrypted_bytes)
-                out.flush()
-                os.fsync(out.fileno())  # close() deletes the readable copy because this file holds all of it
-            os.replace(tmp_file, self.enc_file)
+            # 2. Atomic write using temporary file + replace with Windows retry
+            from .storage import atomic_write_bytes
+            atomic_write_bytes(self.enc_file, encrypted_bytes)
             self.digest_file.write_text(digest)
             self._opened = True
             return True
         except Exception as e:
-            print(f"[PrivateVault] Warning: Failed to save/encrypt vault: {e}")
+            print(f"[PrivateVault] Warning: Failed to save/encrypt vault: {type(e).__name__}")
             raise
 
     def snapshot_daily(self, day_str: str, keep_days: int = 7) -> Optional[pathlib.Path]:

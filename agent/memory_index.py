@@ -136,7 +136,7 @@ class MemoryIndex:
 
     def search_private(self, owner, sources, query, limit=10, *, now=None) -> list:
         """Public rows and the private ones of exactly this owner."""
-        if not isinstance(owner, str) or not (owner == "operator" or owner.startswith("private:")):
+        if not isinstance(owner, str) or not (owner == "operator" or (owner.startswith("private:") and len(owner) > 8)):
             raise ValueError("A private search needs its owner")
         return self._search("(docs.scope = 'public' OR (docs.scope = 'private' AND docs.owner = ?))", (owner,), sources, query, limit, now)
 
@@ -509,7 +509,7 @@ def recall_public(query, *, shown="", limit=6, max_chars=2400) -> list:
         found = MemoryIndex(her_life.path.with_name(FILE_NAME)).search_public([_life_source(her_life), _mind_source(mind_store())], query, CANDIDATES)
     except Exception as error:  # the files are fine without it; recall falls back to plain word overlap
         _unavailable(error)
-        found = [{"key": "", "scope": "public", "item": item} for item in her_life.recall(query, limit=limit)]
+        found = [{"key": "", "scope": "public", "item": item} for item in her_life._recall_by_words(query, limit)]
     return _bounded(found, shown, limit, max_chars)
 
 
