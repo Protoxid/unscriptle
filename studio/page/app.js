@@ -452,6 +452,59 @@ function characters(found) {
       el("div", { class: "line" }, el("button", { type: "submit", class: "button main" }, "Create"))))));
 }
 
+// --- Updates ---
+
+const updates = document.getElementById("updates"), news = document.getElementById("update");
+const ZIP = "https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip";
+let update = null;  // what GitHub said; null while nobody asked
+// A browser can forbid a page to remember anything: then it looks each time.
+const looking = () => { try { return localStorage.getItem("updates") !== "off"; } catch { return true; } };
+
+async function look() {
+  try {  // not with ask(): this belongs to no character, and one may be opened meanwhile
+    const answer = await fetch("/api/update", { headers: { "X-Studio-Token": token } });
+    if (!answer.ok) throw new Error();
+    update = await answer.json();
+  } catch { update = { status: "unknown", how: "", changes: [], more: 0 }; }
+  const there = update.status === "new";
+  updates.textContent = there ? "New version available" : "Updates";
+  updates.classList.toggle("news", there);
+  if (news.open) tell();
+}
+
+function howTo(how) {
+  const install = command("pip install -r requirements.txt");
+  const stop = el("li", {}, el("span", {}, "Stop your character with Ctrl+C and wait for “Stopped; everything is saved.” Then close Studio the same way."));
+  const start = el("li", {}, el("span", {}, "Start Studio and your character again."));
+  if (how === "git") return el("ol", { class: "guide" }, stop, el("li", {}, el("div", {}, "In the program's folder, run:", command("git pull"), install)), start);
+  return el("ol", { class: "guide" }, stop,
+    el("li", {}, el("span", {}, el("a", { href: ZIP, target: "_blank", rel: "noopener noreferrer" }, "Download the new version"), " and unpack it into a new folder.")),
+    el("li", {}, el("span", {}, "Move the folder ", el("code", {}, "characters"), " from the old folder into the new one. It holds your characters, their keys and their memory. If the old one also has ", el("code", {}, "persona"), ", ", el("code", {}, "data"), " or ", el("code", {}, ".env"), " of its own, move those too.")),
+    el("li", {}, el("div", {}, "In the new folder, run:", install)), start);
+}
+
+function tell() {
+  const says = !update ? (looking() ? "Looking…" : "Studio does not look for new versions.")
+    : update.status === "new" ? "Your characters, keys and memories stay as they are."
+    : update.status === "latest" ? "You have the newest version."
+    : update.how === "other" ? "This copy cannot be compared with the one on GitHub: it came from somewhere else, or was changed."
+    : "GitHub could not be asked. Try again later.";
+  const fresh = update && update.status === "new";
+  news.replaceChildren(el("h2", { id: "update-title" }, fresh ? "New version available" : "Updates"), el("p", {}, says),
+    ...(fresh ? [el("h3", {}, "What changed"), el("ul", { class: "changes" }, ...update.changes.map((one) => el("li", {}, one)), update.more > 0 && el("li", {}, `and ${update.more} more`)),
+      el("h3", {}, "How to update"), howTo(update.how)] : []),
+    el("label", { class: "tick" }, el("input", { type: "checkbox", checked: looking(), onchange: (event) => {
+      try { localStorage.setItem("updates", event.target.checked ? "on" : "off"); } catch { say("This browser does not let Studio remember that."); }
+      if (event.target.checked && !update) { look(); tell(); }
+    } }), "Look for new versions when Studio opens"),
+    el("p", { class: "help" }, "Studio asks GitHub for the latest changes. It sends nothing about you or your characters."),
+    el("div", { class: "line" }, el("button", { type: "button", class: "button", onclick: () => news.close() }, "Close")));
+}
+
+updates.addEventListener("click", () => { tell(); news.append(note); news.showModal(); });
+news.addEventListener("close", () => document.body.append(note));  // a message under an open window would not be seen
+if (looking()) look();
+
 document.getElementById("all").addEventListener("click", () => { if (leaving()) open("", "all"); });
 window.addEventListener("popstate", arrive);
 window.addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });

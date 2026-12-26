@@ -55,7 +55,8 @@ With several characters, add `--persona NAME` to every command. Studio's last pa
 | --- | --- |
 | Stop the persona | Ctrl+C in its window, then wait for "Stopped; everything is saved." |
 | Change who they are, or a setting | Change it in Studio, or edit the files in `persona/`. Then stop and start the persona |
-| Update the program | Stop the persona, run `git pull` and `pip install -r requirements.txt`, then start it again |
+| Update the program | Studio says when there is a new version. Stop the persona, close Studio, run `git pull` and `pip install -r requirements.txt`, then start again |
+| Update without Git | Unpack the [new ZIP](https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip) into a new folder, move `characters/` from the old one into it, and run `pip install -r requirements.txt` there |
 | See how it is running | Send `/health` to the bot. It is free |
 | See what it feels, and why | Send `/feelings` to the bot. It is free too |
 | Leave it on day and night | Use a small server: [deploy/README_VPS.md](deploy/README_VPS.md) |

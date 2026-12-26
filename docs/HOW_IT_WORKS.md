@@ -38,6 +38,10 @@ Studio shows the usual ones, including role-matched model overrides (`ORCHESTRAT
 
 Before going live, `python agent_runner.py --preflight` checks keys, configured OpenRouter models, and accounts read-only at zero spend. `scripts/eval_live.py` runs isolated offline suites (`privacy`, `cadence`, `world`, `multi_turn`) and opt-in budget-capped live model checks against the synthetic cases in `scripts/eval_fixtures.json`.
 
+## New versions
+
+When Studio's page opens, `studio/updates.py` asks GitHub for the latest changes and compares them on your computer with the copy you have; the question does not say which version that is, or anything about you. If there are newer ones, **Updates** in the side bar becomes **New version available** and shows what changed and what to do. Nothing is installed by itself. The switch for it is in the same window. A copy from another repository, or on a branch of its own, is not compared. A ZIP knows its version from `studio/version.txt`, which GitHub fills in.
+
 ## When something is stuck
 
 | What you see | What to do |

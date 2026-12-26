@@ -26,6 +26,18 @@ aside { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: 
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .count, .local { color: var(--soft); font-size: .85rem; }
 .link.all { margin-top: auto; padding: 0 .75rem; text-align: left; }
+#all:not([hidden]) + #updates { margin-top: 0; }
+#updates:not(.news) { color: var(--soft); font-weight: 400; }
+#update { width: min(36rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 1.5rem; border: 1px solid var(--line); border-radius: 10px; background: var(--ground); color: var(--ink); overflow-y: auto; }
+#update[open] { display: grid; gap: .9rem; }
+#update::backdrop { background: rgb(0 0 0 / .4); }
+#update h2 { font-size: 1.2rem; }
+#update h3 { margin-top: .4rem; font-size: .93rem; font-weight: 600; }
+#update a { color: var(--accent); }
+#update ul, #update ol { margin: -.4rem 0 0; }
+#update .changes { display: grid; gap: .25rem; padding-left: 1.2rem; list-style: disc; overflow-wrap: anywhere; }
+#update .guide li > div { display: grid; gap: .5rem; min-width: 0; }
+#update .help { margin-top: -.6rem; }
 .local { margin-top: -1rem; padding: 0 .75rem; }
 .path { overflow-wrap: anywhere; }
 progress { appearance: none; display: block; width: 100%; height: 4px; margin-top: .55rem; border: 0; border-radius: 2px; overflow: hidden; background: var(--line); }

@@ -15,7 +15,7 @@ from urllib.parse import quote
 from PIL import Image
 
 from agent import sealed
-from studio import accounts, server
+from studio import accounts, server, updates
 from studio.characters import Characters
 from studio.store import SETTINGS, Refused, Store
 
@@ -362,6 +362,16 @@ class TestServer(WithStore):
             (self.root / name).write_text("newer", encoding="utf-8")
         with patch.object(server, "PAGE", self.root):
             self.assertEqual({path: self.ask("GET", path)[1] for path in before}, before)
+
+    def test_the_answer_needs_the_pass_and_does_not_hold_up_other_requests(self):
+        self.assertEqual(self.ask("GET", "/api/update")[0].status, 403)
+        with self.http.lock, patch.object(updates, "look", return_value={"status": "latest"}):  # somebody is saving meanwhile
+            answer, data = self.ask("GET", "/api/update", **self.good())
+        self.assertEqual((answer.status, json.loads(data)), (200, {"status": "latest"}))
+
+    def test_the_page_can_leave_github_alone(self):
+        page = self.ask("GET", "/app.js")[1].decode()
+        self.assertIn('localStorage.getItem("updates") !== "off"', page)
 
     def test_other_websites_cannot_use_it(self):
         body = json.dumps(GOOD).encode()

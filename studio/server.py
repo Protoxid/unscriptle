@@ -3,6 +3,7 @@
 Another website open in the same browser must not be able to read or change anything, so every request has to name this
 address as its host, and everything but the page itself needs the pass that only the page carries.
 """
+import contextlib
 import hmac
 import json
 import pathlib
@@ -12,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from agent import places
-from . import accounts
+from . import accounts, updates
 from .store import BUNDLE_BYTES, Refused
 
 PAGE = pathlib.Path(__file__).resolve().parent / "page"
@@ -81,7 +82,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._answer(404, {"error": "There is no such thing to do."})
         query = {k: v[0] for k, v in parse_qs(where.query).items()}
         try:
-            with self.server.lock:
+            # GitHub may take its time, and what it says has nothing to do with the files here: nobody waits for it.
+            with contextlib.nullcontext() if where.path == "/api/update" else self.server.lock:
                 result = found(query) if body is None else found(query, body)
         except Refused as error:
             return self._answer(400, {"error": str(error)})
@@ -106,6 +108,9 @@ class Handler(BaseHTTPRequestHandler):
     def store(self):
         """The character the page named with this request: two open pages can show two of them."""
         return self.server.characters.open(unquote(self.headers.get("X-Studio-Character") or ""))
+
+    def get_update(self, query):
+        return updates.look()
 
     def get_characters(self, query):
         return {"characters": self.server.characters.list(), "start": self.server.characters.start(), "folder": str(places.shelf())}
