@@ -73,6 +73,12 @@ def _publish_thread(post_text):
     return first, uris
 
 
+def scene_note(scene) -> str:
+    """One photo of a set in short, for the plan of the next: the same moment, so the same clothes."""
+    note = str(scene.get("description") or "").strip()[:160]
+    return f"{note} (wearing {scene['wearing']})" if note and scene.get("wearing") else note
+
+
 def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, image_kind="unspecified",
                              aspect=None, earlier_scenes=(), *, counts_toward_limit: bool = True,
                              ordered: bool = False, purpose: str = "provider completion; estimated tariff",
@@ -228,7 +234,7 @@ def _execute_image_post(outcome, context, is_dry):
         wanted = max(1, min(int(outcome.target_data.get("photos") or 1), 3))
     except (TypeError, ValueError):
         wanted = 1
-    photos, statuses, earlier_scenes, visual_entries = [], [], [], []
+    photos, statuses, earlier_scenes, visual_entries, scenes = [], [], [], [], []
     first_is_selfie = False
     for index in range(wanted):
         if index and not budget_manager.can_generate_image()[0]:
@@ -249,12 +255,12 @@ def _execute_image_post(outcome, context, is_dry):
             last_scene = frame_meta.get("scene") or getattr(generator, "last_scene", {}) or {}
             if index == 0:
                 first_is_selfie = bool(last_scene.get("is_selfie"))
-            scene_note = str(last_scene.get("description") or "").strip()
-            if scene_note:
-                earlier_scenes.append(scene_note[:160])
+            if scene_note(last_scene):
+                earlier_scenes.append(scene_note(last_scene))
             if frame_meta.get("visual_entry"):
                 visual_entries.append(frame_meta["visual_entry"])
             photos.append((img_bytes, alt_text))
+            scenes.append(last_scene)
         elif index == 0 and status == "image_scene_unavailable":
             _log_draft_unavailable(is_dry, status)
             return _EARLY_EXIT  # No justified scene, no fabricated fallback.
@@ -281,6 +287,9 @@ def _execute_image_post(outcome, context, is_dry):
     if executed and not is_dry:
         for entry in visual_entries:
             image_engine.record_visual_entry(entry)
+        from .mind_state import wore
+        for scene in scenes:
+            wore(scene, private=False)
         memory_store.record_recent_post(post_text, topic="image_post", post_id=res["uri"], has_image=True, is_selfie=first_is_selfie)
         from .continuity import learn_interaction
         learn_interaction(res["uri"], "", post_text, "self")

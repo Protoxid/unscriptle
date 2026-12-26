@@ -259,6 +259,8 @@ class TelegramOutreach:
                 sent = self.send_telegram_photo(img_bytes, caption=bubbles[0] if bubbles else proposal["message"], dry_run=False)
                 if sent:
                     sent_photo = True
+                    from .mind_state import wore
+                    wore(scene_meta, private=True)
                     print("[Operator] Spontaneous Telegram photo sent.")
                     if len(bubbles) > 1:
                         self.action_identity = f"outreach:{outreach_key}:follow"

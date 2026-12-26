@@ -131,8 +131,9 @@ class TelegramOrders:
         except (TypeError, ValueError):
             wanted = 1
 
-        from .social_actions import _generate_reviewed_photo
+        from .social_actions import _generate_reviewed_photo, scene_note
         photos = []
+        scenes = []
         earlier_scenes = []
         first_is_selfie = True
         any_scene = False
@@ -169,10 +170,10 @@ class TelegramOrders:
                 scene_meta = frame_meta.get("scene") or {}
                 if index == 0:
                     first_is_selfie = bool(scene_meta.get("is_selfie", True))
-                scene_note = str(scene_meta.get("description") or "").strip()
-                if scene_note:
-                    earlier_scenes.append(scene_note[:160])
+                if scene_note(scene_meta):
+                    earlier_scenes.append(scene_note(scene_meta))
                 photos.append((img_bytes, alt_text))
+                scenes.append(scene_meta)
             elif status == "image_review_rejected":
                 any_review_rejected = True
                 print("[Operator] Generated image rejected by pixel review; skipping frame.")
@@ -192,6 +193,9 @@ class TelegramOrders:
                 result["photos"] = len(photos)
 
                 if not is_dry:
+                    from .mind_state import wore
+                    for scene in scenes:
+                        wore(scene, private=False)
                     memory_store.record_recent_post(post_text, topic="operator_ordered_image", post_id=uri, has_image=True, is_selfie=first_is_selfie)
                     try:
                         from .life import journal
@@ -279,6 +283,7 @@ class TelegramOrders:
     ) -> Dict[str, Any]:
         """Private Telegram-only image order; never touches Bluesky."""
         from .generator import generator
+        from .mind_state import wore
 
         print(f"[Operator Directive: Private Photo] Generating Telegram-only photo coherent with {context.local_time_display}...")
         req_image_kind = directive.get("image_kind", "unspecified")
@@ -325,6 +330,8 @@ class TelegramOrders:
                 if self.send_telegram_photo(img_bytes, dry_run=dry_run):
                     sent_count += 1
                     shown.append(scene_desc)
+                    if not is_dry:
+                        wore(scene_meta, private=True)
                 else:
                     failure = failure or "Telegram did not confirm the photo delivery"
             if budget_blocked:

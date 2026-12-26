@@ -171,6 +171,7 @@ def _collect(direct: bool, ordered: bool) -> Records:
     for moment in [mind["right_now"], *_dicts(mind["recent_stream"])]:
         (r.texts if moment.get("private") else r.public).extend(_strings([moment.get("location"), moment.get("activity"), moment.get("in_short")]))
         r.texts += _strings(moment.get("inner_thought"))
+    (r.texts if mind["wearing"].get("private") else r.public).extend(_strings(mind["wearing"].get("what")))
     for plan in _dicts(mind["active_plans"]):
         told = " ".join(_strings([plan.get("title"), plan.get("place"), [s.get("what") for s in _dicts(plan.get("public_steps"))]]))
         r.texts += _strings(plan.get("private_notes"))

@@ -7,6 +7,7 @@ Starts empty: where she is, what she does, what she plans and what she remembers
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from pathlib import Path
 
@@ -64,6 +65,21 @@ def _plan_horizon(start_date, end_date, today: dt.date) -> str | None:
     return f"day {day_num} of {total}"
 
 
+def have_on(data: dict, *, private: bool) -> dict | None:
+    """What she has on, as ``{what, since}``; None when nobody knows yet, or when this side may not know."""
+    worn = data.get("wearing") or {}
+    return {"what": worn["what"], "since": worn.get("since")} if worn.get("what") and (private or not worn.get("private")) else None
+
+
+def wore(scene, *, private: bool) -> None:
+    """A photo of herself went out: what it shows is what she has on. The photo is out already, so nothing here may fail it."""
+    try:
+        if isinstance(scene, dict) and scene.get("is_selfie"):
+            mind_store().put_on(scene.get("wearing"), private=private)
+    except Exception as exc:
+        print(f"[Photo] What the photo shows her wearing was not remembered: {type(exc).__name__}")
+
+
 class MindStateStore:
     def __init__(self, path=None, checkpoint=None):
         self.checkpoint = checkpoint or (lambda: None)
@@ -83,7 +99,7 @@ class MindStateStore:
             self.path.replace(self.path.with_name("mind_state.corrupt.json"))
             print("[Mind] Stored life state was unreadable; kept a copy and started empty.")
             data = {}
-        for key, empty in (("right_now", {}), ("phone", {}), ("spend", {}), ("recent_stream", []), ("active_plans", []),
+        for key, empty in (("right_now", {}), ("wearing", {}), ("phone", {}), ("spend", {}), ("recent_stream", []), ("active_plans", []),
                            ("public_chapters", []), ("operator_chapters", []), ("hopes", []), ("old_hopes", []),
                            ("people", []), ("old_people", []), ("places", []), ("old_places", []),
                            ("happened", []), ("ripples", [])):
@@ -119,6 +135,16 @@ class MindStateStore:
             **({"with": company} if company is not None else {}), **({"at_home": at_home} if at_home is not None else {}),
             "private": private,  # True keeps where she is out of public posts and photos
             "updated_at": _now().isoformat()}))
+
+    def put_on(self, what, *, private: bool = False) -> None:
+        """She has something else on. ``private`` keeps it out of public photos. The same clothes in other words of case or
+        punctuation, or nothing at all, change nothing. Kept apart from ``right_now``: going somewhere does not undress her."""
+        what = what.strip()[:240] if isinstance(what, str) else ""
+        plain = lambda text: re.findall(r"\w+", str(text).lower())
+        if not plain(what) or plain(what) in (["null"], ["none"]):
+            return
+        self._change(lambda d: False if plain(d["wearing"].get("what", "")) == plain(what) else
+                     d.update(wearing={"what": what, "private": private, "since": _now().isoformat()}))
 
     def set_phone(self, next_check: dt.datetime, seen_uris: list) -> None:
         def change(d):

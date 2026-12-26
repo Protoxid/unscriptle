@@ -82,7 +82,7 @@ HIM = (
     "does not write. he_would_like_to_hear_about_your_day, when it is there, is his standing wish for some time today, at a "
     "moment that suits her. something_he_told_you_about_is means that a day he mentioned is near; what it is comes back to her "
     "when she writes to him. People on Bluesky never hear about him from this: keep him out of "
-    "right_now.location, right_now.activity, thread_notes, hopes, people, places, new_plan, and the impulse of a post, reply or quote. What she feels because of him "
+    "right_now.location, right_now.activity, right_now.wearing, thread_notes, hopes, people, places, new_plan, and the impulse of a post, reply or quote. What she feels because of him "
     "is marked about=him.\n")
 )
 ACTION_FORMAT = (
@@ -106,7 +106,8 @@ FORMAT = (
     worded("\nReturn ONLY one JSON object:\n"
     "{right_now:{location:string, activity:string, inner_thought:string, in_short:string (what is going on, as she would still remember it "
     "tomorrow, in a few plain words), with:[names of those in her own life she is with now or talked to since the last moment; empty when "
-    "nobody], at_home:boolean},\n"
+    "nobody], at_home:boolean, wearing:string|null (only when she has put something else on since then, or `wearing` is null: every piece she has on, "
+    "each with its colour and material, as anyone in the room would see it; null while she still has on what `wearing` says)},\n"
     " feelings:[{feeling:string, level:0..1, because:string under 12 words, about:him|bluesky|world|life, lasts_hours?:number}] "
     "(what she feels now, in plain English words, hers to decide; level is how strong it is now, 0 when one is gone; lasts_hours, "
     "only if she can tell, how long it will stay with her if nothing changes it; empty if nothing moved),\n"
@@ -178,6 +179,15 @@ def _hours_ago(stamp, now):
     from .context_engine import parse_utc
     at = parse_utc(stamp)
     return round(max(0.0, (now - at).total_seconds() / 3600), 1) if at else None
+
+
+def _wearing(state: dict, now):
+    """What she has on, for her day. Clothes from the private side are only said to be there, so she does not dress anew over them."""
+    from .mind_state import have_on
+    worn, shown = have_on(state, private=True), have_on(state, private=False)
+    if not worn:
+        return None
+    return {**({"what": shown["what"]} if shown else {"private": "you know, it is just not written here"}), "since_hours": _hours_ago(worn["since"], now)}
 
 
 def direct_uris(candidates: list) -> list:
@@ -357,6 +367,7 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
         "identity": memory_store.format_identity_prompt(),
         "now": now_block,
         "last_moment": {**right_now, "hours_ago": _hours_ago(raw_now.get("updated_at"), now)} if right_now else None,
+        "wearing": _wearing(state, now),
         "before_that": [{**{k: v for k, v in e.items() if k not in ("at", "private", "in_short")}, "hours_ago": _hours_ago(e.get("at"), now)}
                         for e in (state.get("recent_stream") or [])[-20:] if not e.get("private")],
         "you": {"feelings": state_manager.feelings_text("public") or None,
@@ -532,14 +543,16 @@ def live(decision: dict, context) -> bool:
     thought = now["inner_thought"].strip() if isinstance(now.get("inner_thought"), str) else ""
     in_short = now["in_short"].strip() if isinstance(now.get("in_short"), str) else ""
     company = [str(n).strip()[:60] for n in now["with"] if isinstance(n, str) and n.strip()][:8] if isinstance(now.get("with"), list) else None
+    wearing = now["wearing"].strip() if isinstance(now.get("wearing"), str) else ""
     at_home = now.get("at_home") if isinstance(now.get("at_home"), bool) else None
     from .emotions import with_lasts
     felt = [(str(f.get("feeling") or ""), _number(f.get("level"), 0.0), str(f.get("because") or ""), f.get("about"), f.get("lasts_hours"))
             for f in _rows(decision, "feelings")]
     notes = _rows(decision, "thread_notes")
     life_changes = checked_changes(decision.get("life_changes"))
+    clothes = {"wearing": wearing} if wearing else {}
     safe = generator.is_public_safe({
-        "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [],
+        "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [], **clothes,
         "feelings": [{"feeling": f, "because": because} for f, _, because, about, _ in felt if about != "him"],
         "notes": [[n.get("about"), n.get("note")] for n in notes], "life_changes": [[c["what"], c["now"]] for c in life_changes if not c["private"]],
         "searches": decision.get("curious_about"),
@@ -553,7 +566,7 @@ def live(decision: dict, context) -> bool:
     else:
         # Check the moment, feelings, notes, and life choices separately so one private thought never erases safe public feelings or life decisions.
         moment_safe = generator.is_public_safe({
-            "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [],
+            "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [], **clothes,
             "wants_to_say": _wants_to_say(decision),
         })
         feeling_safety = [
@@ -566,6 +579,7 @@ def live(decision: dict, context) -> bool:
         change_safety = [not c["private"] and (c["remove"] or generator.is_public_safe({"life_change": [c["what"], c["now"]]})) for c in life_changes]
 
     store.set_right_now(location, activity, thought, private=not moment_safe, in_short=in_short, company=company, at_home=at_home)
+    store.put_on(wearing, private=not moment_safe)
     if moment_safe:
         journal().add_moment(context.date_display, context.circadian_phase, f"{activity} ({location})", safe_notes)
     elif safe_notes:

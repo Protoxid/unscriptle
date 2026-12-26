@@ -55,7 +55,7 @@ class HopesInHerWakeupTest(unittest.TestCase):
     def test_the_wakeup_asks_for_her_hopes_and_keeps_him_out_of_them(self):
         from agent import mind
         self.assertIn("hopes:[{id:", mind.FORMAT)
-        self.assertIn("keep him out of right_now.location, right_now.activity, thread_notes, hopes,", " ".join(mind.HIM.split()))
+        self.assertIn("keep him out of right_now.location, right_now.activity, right_now.wearing, thread_notes, hopes,", " ".join(mind.HIM.split()))
 
     def test_only_public_safe_new_hopes_are_kept_and_letting_go_needs_no_check(self):
         from agent import mind

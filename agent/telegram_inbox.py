@@ -327,6 +327,9 @@ class TelegramInbox:
             if isinstance(moment, dict) and moment.get("location") and moment.get("activity"):
                 from .mind_state import mind_store
                 mind_store().set_right_now(moment["location"], moment["activity"], "", private=True)
+            if isinstance(getattr(generator, "last_put_on", None), str):
+                from .mind_state import mind_store
+                mind_store().put_on(generator.last_put_on, private=True)
             changes = getattr(generator, "last_life_changes", None)
             if isinstance(changes, list) and changes:
                 from .life import checked_changes, journal

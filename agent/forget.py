@@ -125,6 +125,8 @@ def moments(store, cutoff) -> int:
                 if _since(person.get("last_contact"), cutoff):
                     person.pop("last_contact")
         d["stream_since_compact"] = max(0, int(d.get("stream_since_compact") or 0) - gone)
+        if _since(d["wearing"].get("since"), cutoff):
+            d["wearing"] = {}
         if _since(d["right_now"].get("updated_at"), cutoff):
             last = kept[-1] if kept else None
             d["right_now"] = {} if last is None else {

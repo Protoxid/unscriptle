@@ -267,7 +267,7 @@ class PrivateWriting:
         She gets her own short note of each moment (``in_short``), not the scene, her thoughts or her posts: whatever is
         written out here comes back in her messages, word for word and whatever he wrote about.
         """
-        from .mind_state import mind_store
+        from .mind_state import have_on, mind_store
         from .her_people import named
         from .life import not_yet_told
         store = mind_store()
@@ -280,8 +280,10 @@ class PrivateWriting:
                 **({"location": right_now["location"]} if right_now.get("location") else {}),
                 "already_mentioned_to_him": True,
             }
+        worn = have_on(data, private=True)
         known = {
             "right_now": right_now,
+            "what_you_have_on_if_it_comes_up": worn and worn["what"],
             "earlier_today": earlier,
             "your_plans": [{k: v for k, v in p.items() if k != "created_at"} for p in store.private_plans()],
             "what_you_hope_for_in_your_life": [h["hope"] for h in data.get("hopes") or [] if isinstance(h, dict) and h.get("hope")],
@@ -372,7 +374,11 @@ class PrivateWriting:
         from .emotions import feeling_name, with_lasts
         from .operator_channel import OperatorChannel, his_today
         self.last_operator_moment, self.last_life_changes, self.last_sense_of_him = None, [], None
-        self.last_own_answer = None
+        self.last_own_answer = self.last_put_on = None
+        wearing_clause = (
+            worded(' Optionally include "wearing": "<every piece you have on now, each with its colour and material>" ONLY if you have put something '
+            "else on than what_you_have_on_if_it_comes_up says, or if that is not there yet and your clothes come up; otherwise omit it.")
+        )
         moment_clause = (
             worded(' Optionally include "now": {"location": "<where>", "activity": "<what you\'re doing>"} ONLY if his message or '
             "this exchange clearly moved you to a different place or activity right now; otherwise omit or set null.")
@@ -415,7 +421,7 @@ class PrivateWriting:
             'Return ONLY JSON {"feelings": {"<feeling>": <0..1>}, "because": "<what he really said or did, no guesses, max 12 words>"}.'
             ' Optionally add "lasts_hours": {"<feeling>": <hours>} for a feeling when you can tell how long it will stay with '
             "you if nothing changes it.")
-            + him_clause + own_clause + moment_clause + life_clause
+            + him_clause + own_clause + moment_clause + wearing_clause + life_clause
         )
         payload = {"message": operator_text, "recent_private_conversation": OperatorChannel().history()[-6:],
                    "still_open": [{k: o[k] for k in ("id", "what")} for o in OperatorChannel().open_between()],
@@ -424,7 +430,7 @@ class PrivateWriting:
                    **_why_she_wrote(OperatorChannel()), **_earlier_thoughts(OperatorChannel())}
         system = self._build_private_system_prompt(context) + instructions
         for _attempt in range(2):  # only an unusable answer is asked again
-            raw, _ = self._call_operator_llm(system, json.dumps(payload, ensure_ascii=False), max_tokens=760, temperature=0.4,
+            raw, _ = self._call_operator_llm(system, json.dumps(payload, ensure_ascii=False), max_tokens=820, temperature=0.4,
                                              **({"model": config.feelings_model} if config.feelings_model and not _attempt else {}))
             try:
                 data = parse_json_object(raw)
@@ -442,6 +448,7 @@ class PrivateWriting:
                 loc, act = now_obj.get("location"), now_obj.get("activity")
                 if isinstance(loc, str) and loc.strip() and isinstance(act, str) and act.strip():
                     self.last_operator_moment = {"location": loc.strip()[:120], "activity": act.strip()[:240]}
+            self.last_put_on = data["wearing"] if isinstance(data.get("wearing"), str) else None
             changes = data.get("life_changes")
             self.last_life_changes = changes if isinstance(changes, list) else []  # checked where they are used
             if not items:

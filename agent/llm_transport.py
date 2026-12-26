@@ -178,6 +178,7 @@ class LLMTransport:
         self.last_call_cost = 0.0
         self.last_orchestrator_cost = 0.0
         self.last_operator_moment: Optional[Dict[str, str]] = None
+        self.last_put_on: Optional[str] = None
         self.last_citations: List[Dict[str, Any]] = []
         self._last_asked: Dict[str, float] = {}
 
