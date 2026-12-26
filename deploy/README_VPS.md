@@ -47,6 +47,8 @@ scp -r FOLDER/data root@YOUR_IP:/opt/persona/app/characters/NAME/
 
 `data` holds the memory. It opens only with the keys in that copy. **Delete the folder `move` right after:** anyone who has it can read your keys.
 
+Then put an empty file called `lives_elsewhere` into `characters/NAME/data` on your own computer. As long as it is there, the copy left behind does not start, neither from Studio nor by hand. Delete it if the persona comes back for good.
+
 Back on the server:
 
 ```bash

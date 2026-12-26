@@ -27,13 +27,21 @@ def main() -> int:
         print(f"Port {args.port} is taken. Studio may be open already, or try: python studio.py --port {args.port + 1}")
         return 1
     address = f"http://localhost:{http.server_address[1]}/?open={http.token}"
-    print(f"Unscriptle Studio is open at {address}  (Ctrl+C closes it)", flush=True)
+    print(f"Unscriptle Studio is open at {address}\n"
+          "Leave this window open while a character runs. Ctrl+C here stops everyone started from Studio, then closes it.", flush=True)
     if not args.no_browser:
         webbrowser.open(address)
     try:
         http.serve_forever()
     except KeyboardInterrupt:
-        print("Closed.")
+        pass
+    try:
+        if http.running.names():
+            print(f"Stopping {', '.join(http.running.names())} and saving. This can take a minute, longer while a photo is being made.", flush=True)
+        http.running.stop_all()
+    except KeyboardInterrupt:
+        print("They finish and save on their own.")
+    print("Closed.")
     return 0
 
 

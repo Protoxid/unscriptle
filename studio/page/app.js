@@ -26,7 +26,7 @@ async function ask(path, body, raw) {
   const asked = chosen, options = { headers: { "X-Studio-Token": token, "X-Studio-Character": encodeURIComponent(asked) } };
   if (body !== undefined) Object.assign(options, { method: "POST", body: raw ? body : JSON.stringify(body) });
   let answer;
-  try { answer = await fetch("/api/" + path, options); } catch { throw new Error("Studio is closed. Start it again: python studio.py"); }
+  try { answer = await fetch("/api/" + path, options); } catch { throw new Error("Studio is closed. Start it again the way you opened it."); }
   if (!answer.ok) throw new Error((await answer.json().catch(() => ({}))).error || "That did not work.");
   if (asked !== chosen) throw new Error("That was still for the character you had open before.");
   return answer.headers.get("Content-Type").startsWith("application/json") ? answer.json() : answer.blob();
@@ -319,6 +319,49 @@ function mark(done, open = "") {
   return el("span", { class: done ? "mark done" : "mark", role: "img", "aria-label": done ? "Done" : "Open" }, done ? "" : open);
 }
 
+/** Start and Stop, and what the character is doing right now. It looks again by itself while it is on the page. */
+function life() {
+  const name = state.exists ? state.persona.full_name : "The character", box = el("div", { class: "life", "aria-live": "polite" });
+  const says = {
+    off: `${name} is not running.`, starting: `Starting ${name}…`, on: `${name} is running.`,
+    stopping: `${name} is finishing and saving. This can take a minute, longer while a photo is being made.`,
+    elsewhere: `${name} is running in another window. Stop it there with Ctrl+C.`,
+    moved: `${name} lives on another computer now, so this copy does not start: two of them would both answer you.`,
+  };
+  let shown = "", timer;
+  const show = (one) => {
+    clearTimeout(timer);
+    timer = setTimeout(look, ["starting", "stopping"].includes(one.now) ? 1000 : 4000);
+    if (shown === one.now + one.said) return;  // left alone while nothing changes, so a button keeps its focus
+    shown = one.now + one.said;
+    box.replaceChildren(el("p", {}, el("span", { class: one.now === "on" ? "dot on" : "dot", "aria-hidden": "true" }), says[one.now]),
+      ...(one.said ? [el("p", { class: "notice care" }, one.said)] : []),
+      ...(one.now === "off" ? [el("button", { type: "button", class: "button main", onclick: press("start") }, "Start")] : []),
+      ...(["starting", "on"].includes(one.now) ? [el("button", { type: "button", class: "button", onclick: press("stop") }, "Stop")] : []));
+  };
+  const press = (what) => async (event) => {
+    event.target.disabled = true;
+    try { show(await ask(what, {})); } catch (error) { shown = ""; say(error.message); look(); }
+  };
+  const look = async () => {
+    try { const one = await ask("running"); if (box.isConnected) show(one); }
+    catch (error) { if (box.isConnected) { shown = ""; box.replaceChildren(el("p", { class: "notice care" }, error.message)); timer = setTimeout(look, 4000); } }
+  };
+  setTimeout(look);  // once it is on the page
+  return box;
+}
+
+/** The key is shown outside the browser. Where Studio can open a window for that, a button does it. */
+function memoryKey(which) {
+  const way = el("div", {}, command("python scripts/maintain.py show-memory-key" + which));
+  ask("running").then((one) => {
+    if (one.window) way.replaceChildren(el("button", { type: "button", class: "button", onclick: async () => {
+      try { await ask("show-key", {}); say("The key is in a new window."); } catch (error) { say(error.message); }
+    } }, "Show the key in a new window"));
+  }).catch(() => {});
+  return way;
+}
+
 function start() {
   const open = state.ready.filter((row) => row.needed && !row.done), memory = state.ready.find((row) => row.id === "memory").done;
   const where = { persona: "who", character: "character", looks: "looks", telegram: "telegram", bluesky: state.persona.handle ? "accounts" : "who", openrouter: "accounts" };
@@ -346,13 +389,15 @@ function start() {
     el("p", { class: "lead" }, open.length ? "Finish the open parts below, then start the persona from here." : "Everything the persona needs is in place."),
     part("Checklist", open.length ? `${open.length} still open.` : "All done.", el("ul", { class: "rows checks" }, ...state.ready.map(row)),
       memory && el("p", { class: "notice care" }, el("strong", {}, "Save the memory key in a password manager. "),
-        "It is the only key to this persona's memories, and nobody can restore it. This command shows it in your own terminal:"),
-      memory && command("python scripts/maintain.py show-memory-key" + which)),
-    !open.length && part("Try it offline", "Shows the state and checks setup without sending anything or spending money.",
+        "It is the only key to this persona's memories, and nobody can restore it. It is never shown on this page."),
+      memory && memoryKey(which)),
+    !open.length && part("Go live", `The persona answers you on Telegram${state.persona.handle ? ", may post on Bluesky," : ""} and spends money within your limits.`, life(),
+      el("p", { class: "help" }, "It lives as long as the Studio window is open and this computer is awake; this page may be closed. What you change in Studio counts from the next start. To leave it on day and night, use a small server: deploy/README_VPS.md shows how.")),
+    !open.length && part("In a terminal", "The same without Studio. The first two send nothing and cost nothing.",
       command("python agent_runner.py --status" + which),
-      command("python agent_runner.py --preflight" + which)),
-    !open.length && part("Go live", `The persona answers you on Telegram${state.persona.handle ? ", may post on Bluesky," : ""} and spends money within your limits.`, command("python agent_runner.py --daemon" + which),
-      el("p", { class: "help" }, "Ctrl+C stops it and saves. It lives only while this runs. To leave it on day and night, use a small server: deploy/README_VPS.md shows how. Never run two copies at once.")),
+      command("python agent_runner.py --preflight" + which),
+      command("python agent_runner.py --daemon" + which),
+      el("p", { class: "help" }, "Ctrl+C stops it and saves. Never run two copies at once.")),
     part("Folder", state.name ? "Everything of this character, apart from the code and from other characters." : "This character lies loose in the program's folder.",
       el("code", { class: "path" }, state.folder), el("p", { class: "help" }, "Who they are, the keys and the memory. Do not move or delete it while the persona runs.")),
     state.exists && part("Export", "One file with who they are, their texts and pictures.",
@@ -473,8 +518,8 @@ async function look() {
 }
 
 function howTo(how) {
-  const install = command("pip install -r requirements.txt");
-  const stop = el("li", {}, el("span", {}, "Stop your character with Ctrl+C and wait for “Stopped; everything is saved.” Then close Studio the same way."));
+  const install = el("div", {}, el("p", { class: "help" }, "Not needed if you open Studio with start-studio.bat: it installs by itself."), command("pip install -r requirements.txt"));
+  const stop = el("li", {}, el("span", {}, "Press Ctrl+C in the Studio window and wait for “Closed.” It stops the characters you started here first. Stop one that runs in a window of its own the same way."));
   const start = el("li", {}, el("span", {}, "Start Studio and your character again."));
   if (how === "git") return el("ol", { class: "guide" }, stop, el("li", {}, el("div", {}, "In the program's folder, run:", command("git pull"), install)), start);
   return el("ol", { class: "guide" }, stop,

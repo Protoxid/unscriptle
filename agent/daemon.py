@@ -13,7 +13,9 @@ import contextlib
 import datetime as dt
 import os
 import signal
+import threading
 import time
+import _thread
 
 from .persona import worded
 from . import runtime, shutdown
@@ -24,7 +26,7 @@ from .generator import generator
 from .git_checkpoint import CheckpointError, prune_old_states, publish_state, state_moved
 from .memory_store import memory_store
 from .notifier import notifier
-from .places import DO_NOT_RESTART
+from .places import DO_NOT_RESTART, ENDS_WITH_STUDIO, MOVED
 from .runner import run_tick
 from .storage import file_lock, LockBusy
 from .vault import vault
@@ -228,6 +230,27 @@ def stop_signals():
             signal.signal(name, handler)
 
 
+@contextlib.contextmanager
+def stop_with_studio(line: int = 0):
+    """Started by Studio, it stops like with Ctrl+C when Studio closes its line, also because Studio itself is gone."""
+    over = threading.Event()
+
+    def listen():
+        try:
+            while os.read(line, 1):
+                pass
+        except OSError:
+            pass
+        if not over.is_set():
+            _thread.interrupt_main(signal.SIGINT)
+    if os.environ.get(ENDS_WITH_STUDIO) == "1":
+        threading.Thread(target=listen, daemon=True).start()
+    try:
+        yield
+    finally:
+        over.set()
+
+
 def _backup_minutes() -> int:
     try:
         minutes = int(os.environ.get("PERSONA_BACKUP_MINUTES", "").strip() or 0)
@@ -241,6 +264,8 @@ def _problem():
     from .runtime import MODE
     if MODE.get() != "live" or config.dry_run:
         return DO_NOT_RESTART, "the always-on mode is live only; use --dry-run or --preview without --daemon to try things"
+    if (DATA_DIR / MOVED).exists():
+        return DO_NOT_RESTART, worded(f"she lives on another computer now, and two copies would both answer; if she came back for good, delete the file ⟦{DATA_DIR / MOVED}⟧")
     if not (os.environ.get("DATA_ENCRYPTION_KEY") or os.environ.get("VAULT_KEY") or "").strip():
         return DO_NOT_RESTART, "DATA_ENCRYPTION_KEY is missing"
     operational, reason = config.is_operational()
@@ -274,7 +299,7 @@ def main() -> int:
             print(f"[Daemon] Started. Backup to the state branch: {f'every {backup} minutes' if backup else 'off'}.")
             if not config.uses_bluesky:
                 print("[Daemon] No Bluesky account: Telegram only.")
-            with stop_signals(), contextlib.closing(vault):  # no readable copy of the memory stays behind
+            with stop_signals(), stop_with_studio(), contextlib.closing(vault):  # no readable copy of the memory stays behind
                 return Daemon(PROJECT_ROOT, backup_minutes=backup).run()
     except LockBusy:
         print("[Daemon] Not started: another process is using this data folder.")

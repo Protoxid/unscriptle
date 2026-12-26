@@ -369,6 +369,12 @@ class TestStart(unittest.TestCase):
         self.refused()
         self.vault.save_vault.assert_not_called()
 
+    def test_a_copy_left_behind_after_a_move_never_starts(self):
+        (self.root / daemon.MOVED).write_text("")
+        self.refused()
+        self.assertIn("another computer", self.out.getvalue())
+        self.vault.load_vault.assert_not_called()
+
     def test_needs_its_own_key_and_live_mode(self):
         self.refused(mode="offline")
         with patch.object(config, "dry_run", True):

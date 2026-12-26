@@ -373,6 +373,26 @@ class TestServer(WithStore):
         page = self.ask("GET", "/app.js")[1].decode()
         self.assertIn('localStorage.getItem("updates") !== "off"', page)
 
+    def test_the_page_starts_and_stops_only_the_character_it_names_and_only_with_its_pass(self):
+        with patch.object(self.http.running, "start") as start, patch.object(self.http.running, "stop") as stop, \
+             patch.object(self.http.running, "state", return_value={"now": "on", "said": ""}):
+            for path in ("/api/start", "/api/stop"):
+                self.assertEqual(self.ask("POST", path, b"")[0].status, 403)
+            start.assert_not_called()
+            answer, data = self.ask("POST", "/api/start", b"", **self.good())
+            self.assertEqual((answer.status, json.loads(data)["now"]), (200, "on"))
+            self.assertEqual(start.call_args.args[0].name, "noa")
+            self.assertEqual(self.ask("POST", "/api/stop", b"", **self.good())[0].status, 200)
+            self.assertEqual(stop.call_args.args[0].name, "noa")
+            self.assertEqual(json.loads(self.ask("GET", "/api/running", **self.good())[1])["now"], "on")
+
+    def test_the_memory_key_is_shown_in_a_window_of_its_own_and_never_on_the_page(self):
+        with patch("studio.running.show_memory_key") as show:
+            self.assertEqual(self.ask("POST", "/api/show-key", b"")[0].status, 403)
+            answer, data = self.ask("POST", "/api/show-key", b"", **self.good())
+        self.assertEqual((answer.status, json.loads(data)), (200, {}))
+        self.assertEqual(show.call_args.args[0].name, "noa")
+
     def test_other_websites_cannot_use_it(self):
         body = json.dumps(GOOD).encode()
         for headers in ({}, {"X_Studio_Token": "wrong"}, self.good(host="evil.example"), self.good(Origin="https://evil.example")):

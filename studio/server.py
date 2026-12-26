@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from agent import places
-from . import accounts, updates
+from . import accounts, running, updates
 from .store import BUNDLE_BYTES, Refused
 
 PAGE = pathlib.Path(__file__).resolve().parent / "page"
@@ -163,6 +163,21 @@ class Handler(BaseHTTPRequestHandler):
     def post_begin(self, query, body):
         return {"says": self.store.begin_life(), "state": self.store.state()}
 
+    def get_running(self, query):
+        return {**self.server.running.state(self.store), "window": running.WINDOWS}
+
+    def post_start(self, query, body):
+        self.server.running.start(self.store)
+        return self.get_running(query)
+
+    def post_stop(self, query, body):
+        self.server.running.stop(self.store)
+        return self.get_running(query)
+
+    def post_show_key(self, query, body):
+        running.show_memory_key(self.store)
+        return {}
+
     def post_check(self, query, body):
         return accounts.check(self.store, self._object(body))
 
@@ -173,6 +188,7 @@ class Handler(BaseHTTPRequestHandler):
 def make(characters, port: int) -> ThreadingHTTPServer:
     http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     http.characters, http.token, http.lock = characters, secrets.token_urlsafe(32), threading.Lock()
+    http.running = running.Running()
     # Read once: after an update, a page from the disk would no longer fit the program that is still running.
     http.page = {name: (PAGE / name).read_bytes() for name, _ in FILES.values()}
     http.page["index.html"] = http.page["index.html"].replace(b"{{TOKEN}}", http.token.encode())

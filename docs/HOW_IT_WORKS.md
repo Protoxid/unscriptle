@@ -39,6 +39,12 @@ Studio shows the usual ones, including role-matched model overrides (`ORCHESTRAT
 
 Before going live, `python agent_runner.py --preflight` checks keys, configured OpenRouter models, and accounts read-only at zero spend. `scripts/eval_live.py` runs isolated offline suites (`privacy`, `cadence`, `world`, `multi_turn`) and opt-in budget-capped live model checks against the synthetic cases in `scripts/eval_fixtures.json`.
 
+## Starting and stopping
+
+**Start** in Studio runs the same command as by hand, `agent_runner.py --daemon`, in the background (`studio/running.py`). The character holds a line to Studio, its standard input. When the line closes it saves and ends by itself: after **Stop**, when Studio closes, and also when Studio crashes. So nobody runs without a window that shows it. What the program printed is in the character's `data/last_run.log`: counts and kinds of errors, no texts. A file called `lives_elsewhere` in the data folder keeps a copy that moved to another computer from starting.
+
+`start-studio.bat` makes a Python environment in `.venv` inside the folder, installs `requirements.txt` there when it changed, and opens Studio. It starts no character.
+
 ## New versions
 
 When Studio's page opens, `studio/updates.py` asks GitHub for the latest changes and compares them on your computer with the copy you have; the question does not say which version that is, or anything about you. If there are newer ones, **Updates** in the side bar becomes **New version available** and shows what changed and what to do. Nothing is installed by itself. The switch for it is in the same window. A copy from another repository, or on a branch of its own, is not compared. A ZIP knows its version from `studio/version.txt`, which GitHub fills in.

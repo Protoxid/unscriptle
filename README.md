@@ -8,9 +8,13 @@ An empty, openly artificial character that lives on its own. Nobody scripts it: 
 
 ## Start
 
-You need Git, Python 3.11 or newer, an [OpenRouter](https://openrouter.ai) key and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and a Bluesky account are optional.
+You need [Python](https://www.python.org/downloads/) 3.11 or newer, an [OpenRouter](https://openrouter.ai) key and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and a Bluesky account are optional.
 
-**1. Install and open Studio**, the local page where you make the persona:
+**1. Open Studio**, the local page where you make the persona.
+
+**On Windows:** [download the ZIP](https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip), unpack it, and double-click `start-studio.bat` in the folder. The first time it installs what is needed, inside that folder. Windows may ask whether you trust the file, because it came from the internet.
+
+**Anywhere, with Git and a terminal:**
 
 ```
 git clone https://github.com/Protoxid/unscriptle.git
@@ -19,7 +23,7 @@ pip install -r requirements.txt
 python studio.py
 ```
 
-It opens in your browser and runs only on your own computer. The address is new each time, so open it from the Studio window, not from a bookmark.
+It opens in your browser and runs only on your own computer. The address is new each time, so open it from the Studio window, not from a bookmark. Leave that window open while a character runs.
 
 **2. Fill in the steps.** Give the character a name; it gets a folder of its own. Then:
 
@@ -31,15 +35,11 @@ It opens in your browser and runs only on your own computer. The address is new 
 | Appearance (optional) | Reference pictures and the Kie key |
 | Accounts | The OpenRouter key, and Bluesky if you use it |
 | Settings (optional) | Spending limits, models, what is allowed |
-| Launch | Creates the memory and shows the commands below |
+| Launch | Creates the memory, then starts and stops the character |
 
-**3. Save the memory key** in a password manager. It is the only key to the persona's memory, and nobody can restore it:
+**3. Save the memory key** in a password manager. It is the only key to the persona's memory, and nobody can restore it. On Windows a button on the Launch page shows it in a window of its own. Elsewhere: `python scripts/maintain.py show-memory-key`.
 
-```
-python scripts/maintain.py show-memory-key
-```
-
-**4. Check, then go live:**
+**4. Go live** with **Start** on the Launch page. From then on the character answers you, may post on Bluesky, and spends money within your limits. The same in a terminal:
 
 ```
 python agent_runner.py --status     # offline: shows the state, sends nothing, costs nothing
@@ -53,15 +53,15 @@ With several characters, add `--persona NAME` to every command. Studio's last pa
 
 | You want to | Do this |
 | --- | --- |
-| Stop the persona | Ctrl+C in its window, then wait for "Stopped; everything is saved." |
+| Stop the persona | **Stop** on the Launch page in Studio, or Ctrl+C in the Studio window: that stops everyone started there and closes Studio. In a terminal of its own: Ctrl+C, then wait for "Stopped; everything is saved." |
 | Change who they are, or a setting | Change it in Studio, or edit the files in `persona/`. Then stop and start the persona |
-| Update the program | Studio says when there is a new version. Stop the persona, close Studio, run `git pull` and `pip install -r requirements.txt`, then start again |
-| Update without Git | Unpack the [new ZIP](https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip) into a new folder, move `characters/` from the old one into it, and run `pip install -r requirements.txt` there |
+| Update the program | Studio says when there is a new version. Stop the persona, close Studio, run `git pull`, then start again. Without `start-studio.bat`, also run `pip install -r requirements.txt` |
+| Update without Git | Unpack the [new ZIP](https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip) into a new folder, and move `characters/` from the old one into it. `start-studio.bat` installs the rest; elsewhere run `pip install -r requirements.txt` there |
 | See how it is running | Send `/health` to the bot. It is free |
 | See what it feels, and why | Send `/feelings` to the bot. It is free too |
 | Leave it on day and night | Use a small server: [deploy/README_VPS.md](deploy/README_VPS.md) |
 
-The persona lives only while `--daemon` runs, and changes count only after a restart. Never run two copies of one persona at once. Different characters can run side by side, each with its own Telegram bot.
+The persona lives only while the Studio window it was started from, or its own `--daemon`, is open and the computer is awake. Changes count only after a restart. Never run two copies of one persona at once. Different characters can run side by side, each with its own Telegram bot.
 
 ## What it does
 

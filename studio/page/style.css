@@ -178,3 +178,7 @@ code { font: .92em Consolas, ui-monospace, monospace; }
   .bar .button { padding: 0 .8rem; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+.life { display: grid; gap: .85rem; justify-items: start; }
+.life p { margin: 0; }
+.dot { display: inline-block; width: .6rem; height: .6rem; margin-right: .55rem; border-radius: 50%; background: var(--line); }
+.dot.on { background: var(--accent); }

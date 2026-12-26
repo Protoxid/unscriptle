@@ -12,6 +12,8 @@ import unicodedata
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DO_NOT_RESTART = 78  # tells the service that a restart cannot fix this (EX_CONFIG)
+MOVED = "lives_elsewhere"  # a file with this name in a data folder: the persona moved to another computer, so this copy never starts
+ENDS_WITH_STUDIO = "UNSCRIPTLE_ENDS_WITH_STUDIO"  # set by studio/running.py: the process ends when its standard input closes
 _WINDOWS_OWN = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10))}
 _BY_HAND = ("PERSONA_DIR", "PERSONA_DATA_DIR")
 
