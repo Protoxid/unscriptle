@@ -40,6 +40,8 @@ def _home_matches_reference_rooms(home: str) -> bool:
 
 
 _LOOK = re.compile(r"how (.+) looks\Z", re.I)
+_EXPLICIT_NO_CLOTHES = frozenset({"none", "nothing", "no clothes"})
+_UNUSABLE_CLOTHES = frozenset({"", "null"})
 LOOKS_IN_A_PHOTO = 6
 LOOK_LENGTH = 200
 PHOTOS_SHE_REMEMBERS = 5  # of each side; how they were taken comes first in each
@@ -235,12 +237,14 @@ class PhotoWriting:
             "not the same one again. It has to be "
             "possible: when one hand holds the phone, only the other is free and it does one thing, so whatever else you were holding stands "
             "or lies somewhere, and no more of you fits in than an arm's length shows; if a pose needs both hands or a wider or back angle, "
-            "set the phone down on a self-timer or use a mirror instead. The description must fit that too. "
+            "set the phone down on a self-timer or use a mirror instead. The description must fit that too: whoever draws the picture draws everything it names, "
+            "so leave out of it whatever this photo does not show, such as your legs or shoes in a selfie from your own hand. "
             "It is a quick picture between other things, not a portrait: seldom centred, level, tidy or well lit, and you are seldom posing. "
             "Write both like the caption of a photo, without I or my, and leave the words of the post or message out of them. "
             "5. What you wear is up to you. `wearing`, if given, is what you still have on, unless you have changed since or the caption or hint asks for "
             "something else. In wearing, give every piece you have on, each with its colour and material, also what the frame cuts off: "
-            "word for word the same as `wearing` while it is the same clothes; null when it is not a photo of you. Do not describe your body proportions, face features, or hair colour (your appearance is already set); "
+            "word for word the same as `wearing` while it is the same clothes; null when it is not a photo of you. "
+            "In wearing_in_frame, give only the pieces of it that this photo shows, in the same words. Do not describe your body proportions, face features, or hair colour (your appearance is already set); "
             "only mention a hairstyle if you specifically want one. "
             "6. Set place to the neighbourhood/city and country (home_place if chosen, or where_she_is_now when travelling or undecided). "
             "available_locations are rooms and places of her own home life; set location to that exact name when inside one, or null for outdoors/elsewhere. ")
@@ -266,7 +270,7 @@ class PhotoWriting:
             "and avoid the word 'selfie' inside description and taken. Never include your face or head in a body-part close-up. "
             "Optional aspect ('3:4', '4:3', '1:1', '9:16', or '16:9') when a framing other than vertical 3:4 fits the shot. "
             "A generated fictional depiction needs no physical phone, camera, completed real-world event, or existing image. "
-            "Return JSON {description:string,is_selfie:boolean,location:string|null,place:string,expression:string|null,taken:string,light?:string,wearing:string|null,"
+            "Return JSON {description:string,is_selfie:boolean,location:string|null,place:string,expression:string|null,taken:string,light?:string,wearing:string|null,wearing_in_frame:string|null,"
             "face_in_photo?:boolean,looks?:{name:look|null},aspect?:string}"
             + (
                 ", or {} only for the cases listed above. "
@@ -315,9 +319,21 @@ class PhotoWriting:
                 expression = scene.get("expression")
                 scene["expression"] = (expression.strip()[:120] if scene["is_selfie"] and scene["face_in_photo"]
                                        and isinstance(expression, str) and expression.strip() else None)
-                wearing = scene.get("wearing")
-                wearing = wearing.strip() if isinstance(wearing, str) and wearing.strip().lower() not in ("", "null", "none") else worn and worn["what"]
+                raw_wearing = scene.get("wearing")
+                if isinstance(raw_wearing, str) and raw_wearing.strip().lower() in _EXPLICIT_NO_CLOTHES:
+                    wearing = None
+                elif isinstance(raw_wearing, str) and raw_wearing.strip().lower() not in _UNUSABLE_CLOTHES:
+                    wearing = raw_wearing.strip()
+                else:
+                    wearing = worn and worn["what"]
                 scene["wearing"] = _short(wearing, 240, ",") if scene["is_selfie"] and wearing else None
+                raw_in_frame = scene.pop("wearing_in_frame", None)
+                explicit_none_in_frame = isinstance(raw_in_frame, str) and raw_in_frame.strip().lower() in _EXPLICIT_NO_CLOTHES
+                in_frame = (
+                    _short(raw_in_frame, 240, ",")
+                    if isinstance(raw_in_frame, str) and raw_in_frame.strip().lower() not in (_UNUSABLE_CLOTHES | _EXPLICIT_NO_CLOTHES)
+                    else None
+                )
                 looks = scene.pop("looks", None)
                 _remember_looks(looks, getattr(context, "date_display", ""), private_only)
                 raw_light = scene.get("light")
@@ -329,7 +345,13 @@ class PhotoWriting:
                 taken = scene.get("taken")
                 if isinstance(taken, str) and taken.strip():
                     description = f"{_short(taken, 240)}, {description}"
-                drawn = _looks_text(looks, saved_looks, scene["wearing"] if scene["face_in_photo"] else None)
+                if not scene["is_selfie"] or explicit_none_in_frame:
+                    drawn_wearing = None
+                elif scene["face_in_photo"]:
+                    drawn_wearing = in_frame or scene["wearing"]
+                else:
+                    drawn_wearing = in_frame
+                drawn = _looks_text(looks, saved_looks, drawn_wearing)
                 return description.rstrip(". ") + drawn if drawn else description
             self.last_scene_error = "missing_fields"
             print("[Photo] Scene unavailable (missing_fields).")

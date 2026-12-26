@@ -121,6 +121,52 @@ class WearingTest(unittest.TestCase):
         self.assertIn(HOODIE, drawn.split(LOOKS)[1])
         self.assertIn(HOODIE, self.photo(None).split(LOOKS)[1])  # left out of the plan: she still has it on
 
+    def test_a_selfie_is_drawn_with_the_clothes_it_shows_and_the_note_keeps_them_all(self):
+        # An image model draws whatever it reads: her socks in the text made a selfie from her own hand a photo from head to toe.
+        everything = HOODIE + ", blue jeans, grey wool socks"
+        drawn = self.photo(everything, wearing_in_frame=HOODIE)
+        self.assertIn(HOODIE, drawn.split(LOOKS)[1])
+        self.assertNotIn("socks", drawn)
+        self.assertEqual(generator.last_scene["wearing"], everything)
+        for unusable in (None, "", "null", 5):
+            self.assertIn("socks", self.photo(everything, wearing_in_frame=unusable))
+
+    def test_explicit_no_clothes_does_not_fall_back_to_earlier_outfit(self):
+        self.store.put_on(HOODIE)
+        for bare in ("none", "nothing", "no clothes", " None "):
+            drawn = self.photo(bare, private=True)
+            self.assertIsNone(generator.last_scene["wearing"], bare)
+            self.assertNotIn(HOODIE, drawn)
+
+    def test_explicit_no_clothes_in_frame_omits_outfit_but_keeps_note(self):
+        everything = HOODIE + ", blue jeans"
+        for bare in ("none", "nothing", "no clothes"):
+            drawn = self.photo(everything, wearing_in_frame=bare, private=True)
+            self.assertEqual(generator.last_scene["wearing"], everything)
+            self.assertNotIn(HOODIE, drawn)
+            self.assertNotIn("blue jeans", drawn)
+
+    def test_headless_closeup_draws_explicit_wearing_in_frame_only(self):
+        self.store.put_on(HOODIE)
+        drawn = self.photo(
+            "black lace bra, blue jeans",
+            private=True,
+            face_in_photo=False,
+            wearing_in_frame="black lace bra",
+            description="close-up of torso and collarbone",
+        )
+        self.assertIn("black lace bra", drawn.split(LOOKS)[1])
+        self.assertNotIn("blue jeans", drawn)
+        self.assertNotIn(HOODIE, drawn)
+
+    def test_the_planner_knows_that_everything_named_is_drawn(self):
+        self.photo(HOODIE)
+        with patch.object(generator, "_call_llm", return_value=("{}", "m")) as call:
+            generator.determine_image_scene("tea", self.ctx, image_kind="selfie")
+        asked = call.call_args.args[0]
+        self.assertIn("draws everything it names", asked)
+        self.assertIn("wearing_in_frame", asked)
+
     def test_a_change_for_a_photo_is_drawn_but_counts_only_once_it_was_sent(self):
         self.store.put_on(HOODIE)
         drawn = self.photo(DRESS)
