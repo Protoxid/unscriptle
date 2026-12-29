@@ -1,5 +1,6 @@
 """Unscriptle Studio: what it writes, what it refuses, and that only its own page can use it."""
 import http.client
+import http.server
 import io
 import json
 import os
@@ -403,6 +404,32 @@ class TestServer(WithStore):
         self.assertEqual(self.ask("POST", "/api/card", b"hello", **self.good())[0].status, 400)
         state = self.store.state()
         self.assertEqual((state["exists"], state["prompts"]), (False, {}))
+
+    def test_a_second_studio_never_shares_the_address_of_the_first(self):
+        """Windows lets two programs listen at one address if both allow it. The first then answers, and refuses the link of the second."""
+        with self.assertRaises(OSError):
+            server.make(self.people, self.port).server_close()
+        older = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)  # as Studio did up to 0.3.0
+        self.addCleanup(older.server_close)
+        with self.assertRaises(OSError):
+            server.make(self.people, older.server_address[1]).server_close()
+
+    def test_studio_opens_again_right_after_it_was_closed(self):
+        self.assertEqual(self.ask("GET", "/app.js")[0].status, 200)
+        self.http.shutdown()
+        self.http.server_close()
+        server.make(self.people, self.port).server_close()
+
+    def test_a_second_start_says_that_studio_is_open(self):
+        import studio as package
+        import runpy
+        said = io.StringIO()
+        at_once = patch("http.server.ThreadingHTTPServer.serve_forever", side_effect=KeyboardInterrupt)  # if it opens after all, it ends at once
+        with patch("sys.argv", ["studio.py", "--no-browser", "--port", str(self.port)]), patch("sys.stdout", said), at_once, self.assertRaises(SystemExit) as end:
+            runpy.run_path(str(pathlib.Path(package.__file__).resolve().parent.parent / "studio.py"), run_name="__main__")
+        self.assertEqual(end.exception.code, 1)
+        self.assertIn("open already", said.getvalue())
+        self.assertIn("Ctrl+C", said.getvalue())
 
     def test_the_folder_can_be_renamed_from_the_page(self):
         answer, data = self.ask("POST", "/api/rename", b'{"name": "New Name"}', **self.good())

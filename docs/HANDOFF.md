@@ -12,7 +12,7 @@ It has been tested live with a real account. The automatic tests use stand-ins a
 | --- | --- |
 | Code | [GitHub](https://github.com/Protoxid/unscriptle), branch `main` |
 | Language | Python: 3.11 in GitHub's check, 3.13 on Windows. Four libraries, versions pinned in `requirements.txt` |
-| Tests | 1,613 in 105 test files (1 skipped), all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
+| Tests | 1,616 in 105 test files (1 skipped), all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
 | Runs on | Windows, Linux or macOS; day and night on a small Linux server |
 | Paid services | OpenRouter (thinking and writing; a local model can do it instead), Kie.ai (photos, optional) |
 | Free services | Telegram, and Bluesky if wanted |

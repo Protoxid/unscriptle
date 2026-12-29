@@ -31,7 +31,8 @@ def main() -> int:
     try:
         http = server.make(Characters(Store.here(), places.folder_name(args.persona)), args.port)
     except OSError:
-        print(f"Port {args.port} is taken. Studio may be open already, or try: python studio.py --port {args.port + 1}")
+        print("Studio is open already. Use the window that is open, or press Ctrl+C in it to close it, then start Studio again.\n"
+              f"No other Studio window? Then another program uses port {args.port}. Try: python studio.py --port {args.port + 1}")
         return 1
     address = f"http://localhost:{http.server_address[1]}/?open={http.token}"
     print(f"Unscriptle Studio is open at {address}\n"

@@ -10,6 +10,7 @@ import hmac
 import json
 import pathlib
 import secrets
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -233,8 +234,19 @@ class Handler(BaseHTTPRequestHandler):
         return {"people": accounts.telegram_people(self.store)}
 
 
+class Alone(ThreadingHTTPServer):
+    """The only one at its address. Windows would let a second Studio listen there too, and the first would refuse the link of the second."""
+    allow_reuse_address, allow_reuse_port = not running.WINDOWS, False  # elsewhere reuse only means: open again right after closing
+
+    def server_bind(self):
+        if running.WINDOWS:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make(characters, port: int) -> ThreadingHTTPServer:
-    http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    """OSError when something listens at this port already."""
+    http = Alone(("127.0.0.1", port), Handler)
     http.characters, http.token, http.lock = characters, secrets.token_urlsafe(32), threading.Lock()
     http.running = running.Running()
     http.chats = chat.TestChats(http.running)

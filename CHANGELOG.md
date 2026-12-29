@@ -4,6 +4,10 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.3.1 - 2026-12-29
+
+- Studio no longer opens a second time while it is open: on Windows, the link of the second one was refused. It now says that Studio is open already
+
 ## 0.3.0 - 2026-12-29
 
 - Local models: text can come from a model on your own computer, through LM Studio, llama.cpp or Ollama, for all steps or only some
