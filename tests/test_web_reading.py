@@ -28,6 +28,7 @@ class WebCase(unittest.TestCase):
 
         class Journal:
             curiosity = lambda _self: self.curious
+            wondering = lambda _self, now=None: []
 
         def call(system, user, **options):
             self.calls.append((json.loads(user), options))

@@ -19,6 +19,8 @@ from .persona import FULL_NAME, worded
 SAID = 6  # what was last said between them, on both sides
 BEFORE = 8  # how things stood between them earlier
 HAPPENED = 6  # and what last happened to her
+MONTH = dt.timedelta(days=31)  # chance looks back this far, so that it does not bring the same thing again
+MONTH_KEPT = 90
 
 
 def _time(value):
@@ -135,7 +137,7 @@ def lines(store, now: dt.datetime | None = None) -> list:
         met = _time(p.get("last_contact"))
         parts = [p.get("between"), "lately: " + p["lately"] if p.get("lately") else None, f"last contact {_span(met, now)} ago" if met else None]
         out.append(p["name"] + (f" ({p['who']})" if p.get("who") else "") + ": " + ("; ".join(x for x in parts if x) or "nothing noted"))
-    out += [f"happened: {h['what']} ({_span(_time(h.get('at')) or now, now)} ago)" for h in store.load()["happened"] if isinstance(h, dict) and h.get("what")]
+    out += [f"happened: {h['what']} ({_span(_time(h.get('at')) or now, now)} ago)" for h in store.load()["happened"][-HAPPENED:] if isinstance(h, dict) and h.get("what")]
     for place in store.places():
         extra = f" ({place['kind']})" if place.get("kind") else ""
         tail = f": {place['lately']}" if place.get("lately") else ""
@@ -157,11 +159,18 @@ def chance(hours: float) -> dict | None:
     return {"luck": round(random.uniform(-1, 1), 2), "size": round(random.random() ** 3, 2)}
 
 
+def past_month(rows: list, now: dt.datetime) -> list:
+    """What chance brought her in the past month, oldest first; at least the latest few, however long ago."""
+    rows = [h for h in rows if isinstance(h, dict) and h.get("what")]
+    recent = [h for h in rows if (at := _time(h.get("at"))) is None or now - at <= MONTH]
+    return max(recent, rows[-HAPPENED:], key=len)[-MONTH_KEPT:]
+
+
 def happenings(store, now: dt.datetime) -> dict:
     """What happened to her by chance: new since her last moment, and what came before."""
     rows = [h for h in store.load()["happened"] if isinstance(h, dict) and h.get("what")]
     new = [h["what"] for h in rows if h.get("new")]
-    before = [{"what": h["what"], "ago": _span(_time(h.get("at")) or now, now)} for h in rows if not h.get("new")]
+    before = [{"what": h["what"], "ago": _span(_time(h.get("at")) or now, now)} for h in rows if not h.get("new")][-HAPPENED:]
     return {**({"just_happened": new} if new else {}), **({"happened_lately": before} if before else {})}
 
 
@@ -177,7 +186,7 @@ _CHANCE = (
     worded("You also play chance. The dice say that something happened to her that she did not choose: `chance.luck` runs from -1 (bad luck) to 1 "
     "(good luck), `chance.size` from 0 (barely worth mentioning) over 0.5 (it changes her day) to 1 (it takes weeks to sort out). Decide "
     "what it was: one concrete thing that could really come up where she is, with what is around her at this hour, of that luck and size, and unlike "
-    "what is in `already_happened`. It may involve things, her body, the place, or people she does or does not know.\n"))
+    "what is in `already_happened`, which is what chance brought her in the past month. It may involve things, her body, the place, or people she does or does not know.\n"))
 
 
 _PLACES = (
@@ -226,7 +235,7 @@ def meanwhile(context, store, generator, now: dt.datetime | None = None) -> None
         if moment.get("location") and not moment.get("private"):
             data["where_she_was_last"] = {"location": moment["location"], "activity": moment.get("activity"),
                                           "ago": _span(_time(moment.get("updated_at")) or now, now)}
-        data["already_happened"] = [h.get("what") for h in state["happened"] if isinstance(h, dict)]
+        data["already_happened"] = [{"what": h["what"], "ago": _span(_time(h.get("at")) or now, now)} for h in past_month(state["happened"], now)]
     system = (
         worded(f"This is about what happens around ⟦{FULL_NAME}⟧, a fictional woman, without her doing.\n")
         + (_THEM if people else "")

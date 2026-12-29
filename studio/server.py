@@ -3,6 +3,8 @@
 Another website open in the same browser must not be able to read or change anything, so every request has to name this
 address as its host, and everything but the page itself needs the pass that only the page carries.
 """
+import base64
+import binascii
 import contextlib
 import hmac
 import json
@@ -12,13 +14,13 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from agent import places
-from . import accounts, running, updates
+from agent import comfy_engine, places, version
+from . import accounts, cards, chat, running, updates
 from .store import BUNDLE_BYTES, Refused
 
 PAGE = pathlib.Path(__file__).resolve().parent / "page"
 FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-         "/style.css": ("style.css", "text/css; charset=utf-8")}
+         "/style.css": ("style.css", "text/css; charset=utf-8"), "/logo.svg": ("logo.svg", "image/svg+xml")}
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; "
           "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
@@ -83,9 +85,9 @@ class Handler(BaseHTTPRequestHandler):
         if not where.path.removeprefix("/api/").replace("-", "").isalpha() or found is None:
             return self._answer(404, {"error": "There is no such thing to do."})
         query = {k: v[0] for k, v in parse_qs(where.query).items()}
-        unlocked = where.path in ("/api/update", "/api/check", "/api/telegram-people", "/api/begin")
+        unlocked = where.path in ("/api/update", "/api/check", "/api/telegram-people", "/api/begin", "/api/local-models", "/api/comfyui", "/api/rename") or where.path.startswith("/api/test")
         try:
-            # Slow network/subprocess endpoints do not hold the global server lock.
+            # Slow network/subprocess endpoints do not hold the global server lock; the test chats have one of their own.
             with contextlib.nullcontext() if unlocked else self.server.lock:
                 result = found(query) if body is None else found(query, body)
         except Refused as error:
@@ -94,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             print(f"[Studio] {where.path} failed: {type(error).__name__}")
             return self._answer(500, {"error": "That did not work. The Studio window names the kind of error."})
         if isinstance(result, bytes):
-            return self._answer(200, result, "image/png" if result[:4] == b"\x89PNG" else "application/zip")
+            return self._answer(200, result, "image/png" if result[:4] == b"\x89PNG" else "image/jpeg" if result[:2] == b"\xff\xd8" else "application/zip")
         self._answer(200, result)
 
     @staticmethod
@@ -120,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def post_new(self, query, body):
         return {"id": self.server.characters.create(self._object(body).get("name"))}
+
+    def post_rename(self, query, body):
+        store, name = self.store, self._object(body).get("name")
+        return {"id": self.server.chats.while_off(store, lambda: self.server.characters.rename(store.name, name))}
 
     def _saved(self, errors=None):
         return {"errors": errors or {}, "state": self.store.state()}
@@ -163,6 +169,9 @@ class Handler(BaseHTTPRequestHandler):
     def post_import(self, query, body):
         return self._saved(self.store.bring_in(body))
 
+    def post_card(self, query, body):
+        return cards.read(body)
+
     def post_begin(self, query, body):
         return {"says": self.store.begin_life(), "state": self.store.state()}
 
@@ -177,12 +186,48 @@ class Handler(BaseHTTPRequestHandler):
         self.server.running.stop(self.store)
         return self.get_running(query)
 
+    def get_test(self, query):
+        return self.server.chats.view(self.store)
+
+    def get_test_photo(self, query):
+        return self.server.chats.photo(self.store, query.get("id"))
+
+    def post_test_start(self, query, body):
+        self.server.chats.start(self.store, self._object(body).get("memory"))
+        return self.get_test(query)
+
+    def post_test_stop(self, query, body):
+        self.server.chats.stop(self.store)
+        return self.get_test(query)
+
+    def post_test_say(self, query, body):
+        said = self._object(body)
+        try:
+            photo = base64.b64decode(said["photo"], validate=True) if said.get("photo") else None
+        except (binascii.Error, TypeError, ValueError):
+            raise Refused("This is not a picture.") from None
+        self.server.chats.say(self.store, said.get("text"), said.get("reply_to"), photo)
+        return self.get_test(query)
+
+    def post_test_edit(self, query, body):
+        said = self._object(body)
+        self.server.chats.edit(self.store, said.get("id"), said.get("text"))
+        return self.get_test(query)
+
     def post_show_key(self, query, body):
         running.show_memory_key(self.store)
         return {}
 
     def post_check(self, query, body):
         return accounts.check(self.store, self._object(body))
+
+    def post_local_models(self, query, body):
+        return {"found": accounts.find_local(self._object(body).get("url"))}
+
+    def post_comfyui(self, query, body):
+        typed = self._object(body)
+        said = [typed[k].strip() if isinstance(typed.get(k), str) else "" for k in ("url", "workflow", "lora")]
+        return {"rows": comfy_engine.check(said[0].rstrip("/"), *said[1:], home=self.store.home.parent)}
 
     def post_telegram_people(self, query, body):
         return {"people": accounts.telegram_people(self.store)}
@@ -192,7 +237,8 @@ def make(characters, port: int) -> ThreadingHTTPServer:
     http = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     http.characters, http.token, http.lock = characters, secrets.token_urlsafe(32), threading.Lock()
     http.running = running.Running()
+    http.chats = chat.TestChats(http.running)
     # Read once: after an update, a page from the disk would no longer fit the program that is still running.
     http.page = {name: (PAGE / name).read_bytes() for name, _ in FILES.values()}
-    http.page["index.html"] = http.page["index.html"].replace(b"{{TOKEN}}", http.token.encode())
+    http.page["index.html"] = http.page["index.html"].replace(b"{{TOKEN}}", http.token.encode()).replace(b"{{VERSION}}", version.current().encode())
     return http

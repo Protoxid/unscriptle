@@ -4,6 +4,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from agent import local_llm
 from agent.config import AgentConfig
 from .store import Refused
 
@@ -42,6 +43,32 @@ def _telegram(env) -> dict:
     return bot
 
 
+def _local(env) -> dict:
+    """Whether the local models that are set are there, see pictures, and are loaded with room for the long prompts."""
+    found = local_llm.look(local_llm.address(env.get("LOCAL_LLM_URL")))
+    if not found:
+        return {"ok": False, "says": "Nothing answers at its address. Start the program and its server first."}
+    says, ok = [], True
+    for name in local_llm.used(env):
+        model = local_llm.called(found["models"], name) or (found["models"][0] if found["app"] == "llama.cpp" else None)
+        if not model:
+            ok = False
+            says.append(f"There is no model called {name} there.")
+            continue
+        small = model["context"] and model["context"] < local_llm.ENOUGH
+        ok = ok and not small
+        says.append(f"{name} is there" + (f", but holds only {model['context']:,} tokens. Load it with a context of {local_llm.ENOUGH:,} or more." if small else "."))
+        sees_for = (env.get("VISION_MODEL") or local_llm.LOCAL + (env.get("LOCAL_LLM_MODEL") or "")) == local_llm.LOCAL + name
+        if sees_for and model["sees"] is False:
+            says.append("It cannot see pictures: photos you send are not understood, and photos for Bluesky are not posted. Another model under Image checks & vision solves that.")
+    return {"ok": ok, "says": " ".join(says)}
+
+
+def find_local(also) -> list:
+    """The local servers that answer now, with their models."""
+    return [{**found, "models": [{**m, "small": bool(m["context"] and m["context"] < local_llm.ENOUGH)} for m in found["models"]]} for found in local_llm.find(also)]
+
+
 def check(store, typed=None) -> dict:
     """{account: {ok, says}} for the accounts of a persona; ok is None for one it does not use. A key typed but not saved yet goes before the saved one."""
     env, settings = {**store.env(), **store.typed_keys(typed or {})}, AgentConfig()
@@ -60,6 +87,10 @@ def check(store, typed=None) -> dict:
     }
     found = {name: _try(question, works, refused) if there else {"ok": False, "says": "Not filled in yet."}
              for name, (there, question, works, refused) in questions.items()}
+    if not env.get("OPENROUTER_API_KEY") and not local_llm.needs_openrouter(env):
+        found["openrouter"] = {"ok": None, "says": "Not needed: every step runs on your local model."}
+    if local_llm.used(env):
+        found["local"] = _local(env)
     if not handle and not env.get("BSKY_APP_PASSWORD"):
         found["bluesky"] = {"ok": None, "says": "Optional, and not used. The persona only talks with you on Telegram."}
     elif not env.get("BSKY_APP_PASSWORD"):

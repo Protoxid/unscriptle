@@ -16,7 +16,7 @@ from .llm_transport import SPONTANEOUS_INBOUND_MARKER, _encode_review_image_data
 from .memory_store import memory_store
 from .private_prompts import NOT_A_TOPIC, private_prompt
 from .public_writing import _current_age
-from .validator import validator
+from .validator import validator, without_markers
 
 
 _PUBLICATION_WORDS = re.compile(
@@ -113,7 +113,7 @@ def _without_her_habits(history) -> list:
         return match.group()
 
     for index, row in reversed(list(enumerate(history))):
-        reply = row.get("reply") or ""
+        reply = without_markers(row.get("reply") or "")
         if index < len(history) - 1 and len(reply) > 160:
             reply = re.split(r"(?<=[.?!…])\s|\n", reply.strip(), maxsplit=1)[0][:160]
         cleaned = {**row, "reply": _CLOSING_PERIOD.sub("", _EMOJI.sub(once, reply).strip() or reply)}
@@ -216,7 +216,8 @@ def _chat_now(history) -> tuple:
         if row.get("spontaneous") or str(row.get("inbound") or "").strip() == SPONTANEOUS_INBOUND_MARKER:
             continue
         did = {k: v for k, v in _as_ordered(row.get("result")).items() if k != "told" and v not in (None, "", [])}
-        earlier.append({"when": row.get("when"), "he_said": str(row.get("inbound") or "")[:300], **({"what_you_did": did} if did else {})})
+        earlier.append({"when": row.get("when"), "he_said": str(row.get("inbound") or "")[:300],
+                        **({"he_edited": row["he_edited"]} if row.get("he_edited") else {}), **({"what_you_did": did} if did else {})})
     return _without_her_habits(history[-keep:]), earlier
 
 
@@ -269,7 +270,8 @@ class PrivateWriting:
         """
         from .mind_state import have_on, mind_store
         from .her_people import named
-        from .life import not_yet_told
+        from .life import journal, not_yet_told
+        from .operator_channel import ago
         store = mind_store()
         data = store.load()
         earlier = [_in_short(e) for e in (data.get("recent_stream") or [])[-8:] if isinstance(e, dict)]
@@ -287,6 +289,10 @@ class PrivateWriting:
             "earlier_today": earlier,
             "your_plans": [{k: v for k, v in p.items() if k != "created_at"} for p in store.private_plans()],
             "what_you_hope_for_in_your_life": [h["hope"] for h in data.get("hopes") or [] if isinstance(h, dict) and h.get("hope")],
+            "questions_you_still_have_from_what_you_read": [q["question"] for q in journal().wondering()] if config.web_search else [],
+            "what_you_looked_into_and_found": [
+                {"question": q["question"], "found": q["found"], "when": ago(q.get("closed_at")), "pages": q.get("pages") or []}
+                for q in journal().found_out()[-3:]],
             "people_in_your_life": named(store),
             "places_in_your_life": [
                 {"name": p["name"], "kind": p.get("kind", ""), "lately": p.get("lately", "")}
@@ -770,8 +776,14 @@ class PrivateWriting:
             if only_emoji:
                 emoji = only_emoji.group(1).replace("\ufe0f", "")
                 return (emoji,model) if is_operational else (emoji,REACTED)
+            words = without_markers(text.strip())
+            marked = words != text.strip()  # a note for the program that she made up: it says a photo is there
+            if marked and not words and directive.get("is_order"):
+                return "",LEFT_UNANSWERED  # what he asked for goes ahead without words
             ok,clean,_=validator.validate_outgoing_text(text,content_type="operator",check_repetition=False)
-            if not (ok and clean):
+            if marked and not words and not put_off and attempt == 0:
+                clean = text.strip()  # nothing to send: she writes it again, below
+            elif not (ok and clean):
                 if put_off:
                     return "",ANSWER_LATER  # the line may not go out, but her choice of when to answer stands
                 break
@@ -783,7 +795,7 @@ class PrivateWriting:
                 system += f"\nYour draft repeated an earlier reply word for word ({clean!r}). Write a different reply."
             elif foreign:
                 system += worded(f"\nYour draft was ⟦{clean!r}⟧. He can't read ⟦{', '.join(foreign)}⟧: say it in letters he can read.")
-            elif not directive.get("is_order") and _sent_a_photo(chat) and self._promises_a_photo(clean):
+            elif not directive.get("is_order") and (marked or _sent_a_photo(chat) and self._promises_a_photo(clean)):
                 system += (worded(f"\nYour draft was ⟦{clean!r}⟧. It sounds as if a photo is coming, but none is being made, and he would wait "
                            "for nothing. Write it without that; if he wants another one, he can ask you for it."))
             else:

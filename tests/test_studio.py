@@ -384,6 +384,50 @@ class TestServer(WithStore):
             answer, data = self.ask("GET", "/api/update", **self.good())
         self.assertEqual((answer.status, json.loads(data)), (200, {"status": "latest"}))
 
+    def test_a_test_chat_that_is_starting_does_not_hold_up_the_rest_of_studio(self):
+        """The page looks at the chat every second, and a start can take a minute: neither may wait for the other's lock."""
+        with self.http.lock, patch.object(self.http.chats, "view", return_value={"now": "off"}), patch.object(self.http.chats, "stop"):
+            self.assertEqual(self.ask("GET", "/api/test", **self.good())[0].status, 200)
+            self.assertEqual(self.ask("POST", "/api/test-stop", b"{}", **self.good())[0].status, 200)
+
+    def test_choosing_a_found_local_model_counts_as_a_change_to_save(self):
+        page = self.ask("GET", "/app.js")[1].decode()
+        use = next(line for line in page.splitlines() if "const use = (server, model)" in line)
+        self.assertIn("changed();", use)
+
+    def test_reading_a_character_card_needs_the_pass_and_writes_nothing(self):
+        card = json.dumps({"name": "Mira Holt", "description": "{{char}} is dry and warm."}).encode()
+        self.assertEqual(self.ask("POST", "/api/card", card)[0].status, 403)
+        answer, data = self.ask("POST", "/api/card", card, X_Studio_Token=self.http.token)  # also before there is any character
+        self.assertEqual((answer.status, json.loads(data)["personality"]), (200, "Mira Holt is dry and warm."))
+        self.assertEqual(self.ask("POST", "/api/card", b"hello", **self.good())[0].status, 400)
+        state = self.store.state()
+        self.assertEqual((state["exists"], state["prompts"]), (False, {}))
+
+    def test_the_folder_can_be_renamed_from_the_page(self):
+        answer, data = self.ask("POST", "/api/rename", b'{"name": "New Name"}', **self.good())
+        self.assertEqual((answer.status, json.loads(data)), (200, {"id": "new-name"}))
+        self.assertEqual([row["id"] for row in self.people.list()], ["new-name"])
+        self.assertIn('ask("rename"', self.ask("GET", "/app.js")[1].decode())
+
+    def test_a_card_only_fills_in_the_form_and_the_birthday_stays_open(self):
+        page = self.ask("GET", "/app.js")[1].decode()
+        for part in ('ask("card", file, true)', ".charx", 'value: state.exists ? p.birthday : ""'):
+            self.assertIn(part, page)
+
+    def test_comfyui_is_tested_with_what_is_typed_and_nothing_is_saved(self):
+        typed = {"url": " http://127.0.0.1:8188/ ", "workflow": "mine", "lora": 5}
+        self.assertEqual(self.ask("POST", "/api/comfyui", json.dumps(typed).encode())[0].status, 403)
+        with patch("agent.comfy_engine.check", return_value=[{"ok": None, "says": "Fine."}]) as check:
+            answer, data = self.ask("POST", "/api/comfyui", json.dumps(typed).encode(), **self.good())
+        self.assertEqual((answer.status, json.loads(data)), (200, {"rows": [{"ok": None, "says": "Fine."}]}))
+        self.assertEqual(check.call_args.args, ("http://127.0.0.1:8188", "mine", ""))
+        self.assertEqual(check.call_args.kwargs, {"home": self.store.home.parent})
+        self.assertNotIn("COMFYUI_URL", self.store.env())
+        page = self.ask("GET", "/app.js")[1].decode()
+        self.assertIn('ask("comfyui"', page)
+        self.assertIn("ComfyUI is off", page)
+
     def test_the_page_can_leave_github_alone(self):
         page = self.ask("GET", "/app.js")[1].decode()
         self.assertIn('localStorage.getItem("updates") !== "off"', page)
@@ -400,6 +444,38 @@ class TestServer(WithStore):
             self.assertEqual(self.ask("POST", "/api/stop", b"", **self.good())[0].status, 200)
             self.assertEqual(stop.call_args.args[0].name, "noa")
             self.assertEqual(json.loads(self.ask("GET", "/api/running", **self.good())[1])["now"], "on")
+
+    def test_the_page_says_which_version_it_is(self):
+        from agent import version
+        page = self.ask("GET", "/?open=" + self.http.token)[1].decode()
+        self.assertIn(f'<meta name="studio-version" content="{version.current()}">', page)
+
+    def test_the_logo_is_shown_and_is_only_a_drawing(self):
+        answer, data = self.ask("GET", "/logo.svg")
+        self.assertEqual((answer.status, answer.getheader("Content-Type")), (200, "image/svg+xml"))
+        self.assertNotRegex(data.decode(), r"(?i)<script|\bon\w+=|href")
+        page = self.ask("GET", "/?open=" + self.http.token)[1].decode()
+        self.assertEqual(page.count('"/logo.svg"'), 2)  # in the tab and beside the name
+
+    def test_the_test_chat_is_for_the_character_the_page_names_and_only_with_its_pass(self):
+        import base64
+        chats = self.http.chats
+        with patch.object(chats, "start") as start, patch.object(chats, "stop") as stop, patch.object(chats, "say") as say, patch.object(chats, "edit") as edit:
+            for path in ("start", "stop", "say", "edit"):
+                self.assertEqual(self.ask("POST", "/api/test-" + path, b"{}")[0].status, 403)
+            for path, body in (("start", {"memory": "fresh"}), ("say", {"text": "hi", "reply_to": 5, "photo": base64.b64encode(b"JPG").decode()}),
+                               ("edit", {"id": 7, "text": "ho"}), ("stop", {})):
+                answer, data = self.ask("POST", "/api/test-" + path, json.dumps(body).encode(), **self.good())
+                self.assertEqual(answer.status, 200, data)
+            self.assertEqual([c.call_args.args[0].name for c in (start, stop, say, edit)], ["noa"] * 4)
+            self.assertEqual((start.call_args.args[1:], say.call_args.args[1:], edit.call_args.args[1:]), (("fresh",), ("hi", 5, b"JPG"), (7, "ho")))
+            self.assertEqual(self.ask("POST", "/api/test-say", b'{"text": "hi", "photo": "%%%"}', **self.good())[0].status, 400)
+        self.assertEqual(self.ask("GET", "/api/test")[0].status, 403)
+        seen = json.loads(self.ask("GET", "/api/test", **self.good())[1])
+        self.assertEqual((seen["now"], seen["messages"], seen["can_copy"]), ("off", [], False))
+        with patch.object(chats, "photo", return_value=picture()):
+            answer, _ = self.ask("GET", "/api/test-photo?id=9", **self.good())
+        self.assertEqual((answer.status, answer.getheader("Content-Type")), (200, "image/jpeg"))
 
     def test_the_memory_key_is_shown_in_a_window_of_its_own_and_never_on_the_page(self):
         with patch("studio.running.show_memory_key") as show:

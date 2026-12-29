@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <title>Unscriptle</title>
+  <rect width="64" height="64" rx="15" fill="#ffce3f"/>
+  <path fill="#17130c" d="M15 13h9a2 2 0 0 1 2 2v16.5a6 6 0 0 0 12 0V15a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v17a19 19 0 0 1-19 19H15a2 2 0 0 1-2-2V15a2 2 0 0 1 2-2z"/>
+</svg>

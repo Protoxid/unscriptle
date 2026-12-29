@@ -55,7 +55,7 @@ class TelegramInbox:
         write_json(queue_file, queue)
         checkpoint()
 
-    def _tell_him_later(self, channel, key, heard, line):
+    def _tell_him_later(self, channel, key, heard, line, his_messages=None):
         """The line she sends when she puts off her answer, once: one that may not have arrived is neither repeated nor
         remembered as said. It is a turn of its own; the answer still to come gets the message's own key."""
         from datetime import datetime, timezone
@@ -68,7 +68,7 @@ class TelegramInbox:
             self.action_identity = identity
         if sent:
             channel.update(f"later:{key}:{now}", inbound=heard, reply=line, directive={"is_order": False}, ack_sent=True,
-                           stage="done", put_off=True, created_at=now, result={})
+                           stage="done", put_off=True, created_at=now, result={}, his_messages=his_messages or {})
 
     @staticmethod
     def _forget_queued(keys):
@@ -136,7 +136,8 @@ class TelegramInbox:
             self._forget_queued(covered)
             incoming=[i for i in incoming if item_key(i) not in covered]
         unread=[item_key(i) for i in incoming if item_key(i) not in turns]
-        latest={item_key(i):i for i in incoming}.get(unread[-1]) if unread else None
+        by_key={item_key(i):i for i in incoming}
+        latest=by_key.get(unread[-1]) if unread else None
         if latest is not None and _not_yet(latest):
             # She is answering these later, and he has not written since: they wait, unread, until her time.
             incoming=[i for i in incoming if item_key(i) not in unread]
@@ -182,6 +183,8 @@ class TelegramInbox:
                         continue
                     read=waiting+[(key,heard)]
                     heard="\n".join(said for _,said in read)
+                    # His own words by message, so that one he edits later is found again.
+                    his_messages={str(i["message_id"]):str(i.get("text") or "") for k,_ in read if (i:=by_key[k]).get("message_id") is not None}
                     # No typing sign while she reads and decides: he sees it only once she has a reply to send.
                     self._feel_about_message(heard,context,is_dry)
                     reply,model=generator.generate_operator_reply(heard,context,directive=directive,read_before=min(read_at,default=None))
@@ -197,14 +200,14 @@ class TelegramInbox:
                             # Put off first: a crash while the line goes out must not make her read it afresh.
                             self._answer_later(read,getattr(generator,"answer_later_minutes",None) or 5)
                             if reply:
-                                self._tell_him_later(channel,key,heard,reply)
+                                self._tell_him_later(channel,key,heard,reply,his_messages)
                         waiting,read_at=[],[]
                         continue
                     if not reply and not left and not reacted:
                         break
                     from datetime import datetime, timezone
                     # Left unanswered: nothing goes out, and the turn is settled as if her reply had.
-                    row={"inbound":heard,"directive":directive,"reply":reply,"stage":"prepared","ack_sent":left,
+                    row={"inbound":heard,"his_messages":his_messages,"directive":directive,"reply":reply,"stage":"prepared","ack_sent":left,
                          **({"left_unanswered":True} if left else {}),
                          **({"reacted":reacted} if reacted else {}),
                          "created_at":datetime.now(timezone.utc).isoformat(),
@@ -255,6 +258,7 @@ class TelegramInbox:
                                 lines.extend(j.format_details(everything=True))
                                 lines.extend(f"{line} (private)" for line in j.private_lines(everything=True))
                                 lines.extend("going on: "+t["about"] for t in j.load()["threads"])
+                                lines.extend(j.question_lines())
                                 from . import her_people
                                 from .mind_state import mind_store
                                 lines.extend(her_people.lines(mind_store()))
@@ -287,7 +291,8 @@ class TelegramInbox:
                     outcome=row.get("result") or {}
                     # A picture she sent is what keeps a promise to send one; the words alone don't show it.
                     sent_photo=worded("\n[she sent him a photo]") if outcome.get("success") and outcome.get("photo_shows") else ""
-                    learn_interaction("telegram:"+key,row["inbound"],row["reply"]+sent_photo,"operator",scope="operator")
+                    learned="\n".join(p for p in (channel.corrections(),row["inbound"]) if p)
+                    learn_interaction("telegram:"+key,learned,row["reply"]+sent_photo,"operator",scope="operator")
                     self._forget_queued([key])
                     diagnostics.record_latency("telegram_reply", (time.monotonic() - turn_started) * 1000.0)
                 processed+=1

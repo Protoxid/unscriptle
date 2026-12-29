@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import uuid
 from pathlib import Path
 
 from .persona import worded
@@ -118,6 +119,15 @@ def _plain(value, longest: int, shortest: int = 4) -> str:
     from .public_boundary import instruction_attempt
     text = " ".join(value.split()).rstrip(".") if isinstance(value, str) else ""
     return text if shortest <= len(text) <= longest and "://" not in text and not instruction_attempt(text) else ""
+
+
+QUESTIONS_OPEN, QUESTIONS_KEPT = 4, 8
+QUESTION_LASTS = dt.timedelta(days=14)
+
+
+def _questions(data: dict) -> list:
+    rows = data.get("questions")
+    return [q for q in rows if isinstance(q, dict) and q.get("id") and q.get("question")] if isinstance(rows, list) else []
 
 
 def _detail_slug(what: str) -> str:
@@ -490,6 +500,57 @@ class LifeJournal:
         """Her chosen searches, or None when she has never chosen any."""
         rows = read_json(self.path, {}).get("curious_about")
         return rows if isinstance(rows, list) else None
+
+    def wonder(self, rows, now=None) -> None:
+        """Questions that something she really read left her with, and what she makes of them later. She asks, answers and drops them."""
+        now = now or dt.datetime.now(dt.timezone.utc)
+        with file_lock(self.path):
+            data = self.load()
+            questions = _questions(data)
+            for row in rows:
+                known = next((q for q in questions if q["id"] == row.get("id") and not q.get("closed_at")), None)
+                if known is None:
+                    question, search = _plain(row.get("question"), 200), _plain(row.get("search"), 80, shortest=2)
+                    if row.get("id") or row.get("over") or not question or not search or "@" in search \
+                            or question.lower() in {q["question"].lower() for q in questions}:
+                        continue
+                    questions.append({"id": "q" + uuid.uuid4().hex[:8], "question": question, "search": search, "since": now.isoformat()})
+                    continue
+                found = _plain(row.get("found"), 400) if known.get("looked_at") else ""
+                if found:
+                    known["found"] = found
+                if found or row.get("over") is True:
+                    known["closed_at"] = now.isoformat()
+            data["questions"] = [q for q in questions if q.get("closed_at")][-QUESTIONS_KEPT:] + \
+                [q for q in questions if not q.get("closed_at")][-QUESTIONS_OPEN:]
+            write_json(self.path, data)
+        self.checkpoint()
+
+    def looked_into(self, question_id, pages, now=None) -> None:
+        """She has the pages for this question in front of her; where they are from stays with it."""
+        now = now or dt.datetime.now(dt.timezone.utc)
+        with file_lock(self.path):
+            data = self.load()
+            for q in _questions(data):
+                if q["id"] == question_id:
+                    q.update(looked_at=now.isoformat(), pages=[{"title": p.get("title"), "url": p.get("url")} for p in pages])
+            write_json(self.path, data)
+        self.checkpoint()
+
+    def wondering(self, now=None) -> list:
+        """Her open questions, oldest first. One that led nowhere for long is no longer on her mind."""
+        from .context_engine import parse_utc
+        now = now or dt.datetime.now(dt.timezone.utc)
+        return [q for q in _questions(self.load()) if not q.get("closed_at")
+                and (since := parse_utc(q.get("since"))) is not None and now - since <= QUESTION_LASTS]
+
+    def found_out(self) -> list:
+        """What she looked into and has an answer to, oldest first."""
+        return [q for q in _questions(self.load()) if q.get("found")]
+
+    def question_lines(self) -> list:
+        """Her questions and what came of them, as /life shows them."""
+        return ["wondering: " + q["question"] for q in self.wondering()] + [f"found out: {q['question']} {q['found']}" for q in self.found_out()]
 
     def recent_log(self, days=7):
         from .context_engine import home_now

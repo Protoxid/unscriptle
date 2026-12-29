@@ -7,10 +7,13 @@ import socket
 import sys
 import tempfile
 
-from . import places
+from . import places, version
 
 
 def main():
+    if sys.argv[1:] == ["--version"]:
+        print("Unscriptle", version.current())
+        return 0
     args = places.choose()
     if "-h" in args or "--help" in args:
         from .runner import main as run

@@ -125,7 +125,7 @@ class TestUnansweredOutreachAndAntiDisclaimers(unittest.TestCase):
             sm.record_feelings({"furious": 0.9}, "what he said", scope="private")
             history = [{"inbound": "hey", "reply": "the kettle is on and my cue cards are out"}]
             with patch("agent.state_manager.state_manager", sm), \
-                 patch("agent.life.journal", return_value=Mock(snapshot=Mock(return_value=snap))), \
+                 patch("agent.life.journal", return_value=Mock(snapshot=Mock(return_value=snap), wondering=Mock(return_value=[]), found_out=Mock(return_value=[]))), \
                  patch("agent.operator_channel.OperatorChannel.history", return_value=history), \
                  patch("agent.continuity.ContinuityStore.context", return_value=""), \
                  patch.object(generator, "_call_operator_llm", return_value=("wow. ok", "m")) as call:

@@ -77,6 +77,20 @@ THOUGHTS_KEPT = 8  # her latest trains of thought about him, so that a new one c
 THOUGHT_DAYS = 14
 
 
+def reworded(row, message_id, text) -> None:
+    """Put these words in the place of what this message of his said in ``row``."""
+    known=row["his_messages"]
+    before, inbound, start = known[message_id], str(row.get("inbound") or ""), 0
+    for other, words in known.items():  # several read together: skip the ones before it
+        if other==message_id:
+            break
+        if words and (at:=inbound.find(words,start))>=0:
+            start=at+len(words)
+    at=inbound.find(before,start) if before else -1
+    row["inbound"]=inbound[:at]+text+inbound[at+len(before):] if at>=0 else "\n".join(p for p in (text,inbound) if p)
+    known[message_id]=text
+
+
 class OperatorChannel:
     def __init__(self, path=None, persist=None):
         if path is None:
@@ -97,10 +111,54 @@ class OperatorChannel:
             write_json(self.path,data)
             self.persist()
             return row
+    def edited(self, message_id, text) -> bool:
+        """He changed a message she has read: the chat shows it as it reads now, with what it first said beside it.
+
+        Only the words change. What was understood from it, an order above all, stays as it was: nothing is carried out,
+        repeated or taken back because of an edit.
+        """
+        from datetime import datetime, timezone
+        from .privacy_guard import his_names
+        message_id, changed = str(message_id), False
+        with file_lock(self.path):
+            data=self.load()
+            for row in data["turns"].values():
+                known=row.get("his_messages") if isinstance(row,dict) else None
+                if not isinstance(known,dict) or known.get(message_id,text)==text or row.get("forgotten"):
+                    continue
+                before=known[message_id]
+                reworded(row,message_id,text)
+                edits=row.setdefault("edits",[])
+                entry=next((e for e in edits if e.get("id")==message_id),None)
+                if entry is None:
+                    edits.append(entry:={"id":message_id,"first":before})
+                entry.update(now=text,at=datetime.now(timezone.utc).isoformat(),learned=False)
+                data["his_names"]=sorted(set(data.get("his_names") or []) | his_names(before))
+                changed=True
+            if changed:
+                write_json(self.path,data)
+                self.persist()
+        return changed
+    def corrections(self) -> str:
+        """What he edited since this was last asked, for her memory; each change is given once."""
+        told={}
+        with file_lock(self.path):
+            data=self.load()
+            for row in data["turns"].values():
+                for e in (row.get("edits") or []) if isinstance(row,dict) else []:
+                    if not e.get("learned"):
+                        e["learned"]=True
+                        told[e["id"]]=worded(f"[He edited an earlier message. It first said: ⟦{e['first']}⟧ It now says: ⟦{e['now']}⟧]")
+            if told:
+                write_json(self.path,data)
+                self.persist()
+        return "\n".join(told.values())
     def history(self, limit: int = 16):
         rows=[v for v in self.load()["turns"].values() if v.get("ack_sent") and not v.get("forgotten")]
         return [{"when":ago(r.get("created_at")), "inbound":r.get("inbound", "")[:1200], "reply":r.get("reply", "")[:1200],
                  "result":r.get("result", {}), "partial":len(r.get("inbound", ""))>1200 or len(r.get("reply", ""))>1200,
+                 **({"he_edited": edits} if (edits := [{"it_first_said": e["first"][:300], "it_now_says": e["now"][:300], "edited": ago(e.get("at"))}
+                                                       for e in r.get("edits") or [] if e["first"] != e["now"]]) else {}),
                  **({"spontaneous": True} if r.get("spontaneous") else {}),
                  **({"left_unanswered": True} if r.get("left_unanswered") else {}),
                  **({"you_put_off_answering": True} if r.get("put_off") else {}),
@@ -325,7 +383,8 @@ class OperatorChannel:
                     row.update(inbound="", reply="", directive={}, forgotten=True)
                     if isinstance(row.get("result"), dict):
                         row["result"] = {k: v for k, v in row["result"].items() if k in ("success", "action_type")}
-                    row.pop("reacted", None)
+                    for words in ("reacted", "his_messages", "edits"):
+                        row.pop(words, None)
                     counts["forgotten_messages"] += 1
             for note in data.get("notes", {}).values():
                 if isinstance(note, dict) and note.get("text"):

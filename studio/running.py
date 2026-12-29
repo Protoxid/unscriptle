@@ -88,10 +88,13 @@ class Running:
         open_parts = [row["label"] for row in saved["ready"] if row["needed"] and not row["done"]]
         if open_parts:
             raise Refused("Still open: " + ", ".join(open_parts) + ".")
+        self.launch(store, self.command(store), surroundings(store))
+
+    def launch(self, store, command, env) -> None:
         with open(self._log(store), "wb") as log:
             # A console of its own (Windows) or a session of its own: Ctrl+C or closing Studio's window must not cut it off before it has saved.
             apart = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {"start_new_session": True}
-            process = subprocess.Popen(self.command(store), cwd=ROOT, env=surroundings(store), stdin=subprocess.PIPE, stdout=log, stderr=log, **apart)
+            process = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, **apart)
         self._mine[store.data] = {"process": process, "stop": False, "name": store.name or "The character"}
 
     def stop(self, store) -> None:

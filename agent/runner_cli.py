@@ -5,6 +5,7 @@ import argparse
 import datetime as dt
 import os
 
+from . import local_llm, version
 from .persona import FULL_NAME, NAME, worded
 from .budget_manager import budget_manager
 from .config import config
@@ -22,6 +23,7 @@ def show_status() -> int:
     now_home = home_now()
     context = build_environment_context()
 
+    print(f"Version:      {version.current()}")
     print(f"Current Time: {context.local_time_display} ({context.day_of_week}, {context.circadian_phase})")
     print(f"Current Weather:    {context.weather.summary()}")
     print(f"Current Season:     {context.season}")
@@ -82,7 +84,9 @@ def show_status() -> int:
     if config.uses_bluesky:
         print(f"  App Password:      {'Configured' if config.bsky_app_password else 'MISSING'}")
     print(f"  Kie API Key:       {'Configured' if config.kie_api_key else 'Missing'}")
-    print(f"  OpenRouter Key:    {'Configured' if config.openrouter_api_key else 'Missing'} (Exclusive Text Provider)")
+    print(f"  OpenRouter Key:    {'Configured' if config.openrouter_api_key else 'Missing'} {'' if local_llm.needs_openrouter(os.environ) else '(not needed)'}")
+    if config.local_llm_url:
+        print(f"  Local Models:      {config.local_llm_url}")
     print(f"  Primary Model:     {config.primary_text_model}")
     print(f"  Fallback Model:    {config.fallback_text_model}")
     print(f"  Operator:            my human ({config.operator_telegram_handle})")
@@ -110,7 +114,22 @@ def run_preflight() -> int:
     ok, reason = config.is_operational()
     say("OK" if ok else "FAIL", "config", reason)
 
-    if not config.openrouter_api_key:
+    models = {role.lower(): getattr(config, role.lower()) for role in local_llm.ROLES}
+    at_home = sorted({local_llm.bare(m) for m in models.values() if local_llm.is_local(m)})
+    if at_home:
+        server = local_llm.look(config.local_llm_url) if config.local_llm_url else None
+        for name in at_home:
+            models_there = (server or {}).get("models") or []
+            row = local_llm.called(models_there, name) or (models_there[0] if models_there and server["app"] == "llama.cpp" else None)
+            if not row:
+                say("FAIL", "local_model", f"{name} not found" if server else "nothing answers at LOCAL_LLM_URL")
+            elif row["context"] and row["context"] < local_llm.ENOUGH:
+                say("FAIL", "local_model", f"{name} holds only {row['context']} tokens; load it with {local_llm.ENOUGH} or more")
+            else:
+                say("OK", "local_model", name)
+    if all(local_llm.is_local(m) for m in models.values() if m):
+        say("OK", "openrouter", "not needed")
+    elif not config.openrouter_api_key:
         say("FAIL", "openrouter", "OPENROUTER_API_KEY is missing")
     else:
         base_or = config.openrouter_base_url.rstrip("/")
@@ -130,18 +149,7 @@ def run_preflight() -> int:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             available = {row["id"] for row in (data.get("data") or []) if isinstance(row, dict) and row.get("id")}
-            configured = {
-                "primary_text_model": config.primary_text_model,
-                "post_text_model": config.post_text_model,
-                "reply_text_model": config.reply_text_model,
-                "fallback_text_model": config.fallback_text_model,
-                "orchestrator_model": config.orchestrator_model,
-                "vision_model": config.vision_model,
-                "operator_text_model": config.operator_text_model,
-                "people_model": config.people_model,
-                "feelings_model": config.feelings_model,
-                "classifier_model": config.classifier_model,
-            }
+            configured = {name: model for name, model in models.items() if not local_llm.is_local(model)}
             missing = []
             checked = 0
             for name, model in configured.items():
@@ -159,7 +167,7 @@ def run_preflight() -> int:
             say("FAIL", "openrouter_models", f"could not read /models ({type(exc).__name__})")
 
     if config.telegram_bot_token:
-        tg_url = f"https://api.telegram.org/bot{config.telegram_bot_token}/getMe"
+        tg_url = f"{config.telegram_api}/bot{config.telegram_bot_token}/getMe"
         try:
             req = urllib.request.Request(tg_url, headers={"User-Agent": "PersonaBase/1.0"})
             with urllib.request.urlopen(req, timeout=15) as resp:
@@ -167,7 +175,7 @@ def run_preflight() -> int:
             if tg_data.get("ok") is True:
                 say("OK", "telegram", "getMe OK")
                 if config.telegram_chat_id:
-                    chat_url = f"https://api.telegram.org/bot{config.telegram_bot_token}/getChat?{urllib.parse.urlencode({'chat_id': config.telegram_chat_id})}"
+                    chat_url = f"{config.telegram_api}/bot{config.telegram_bot_token}/getChat?{urllib.parse.urlencode({'chat_id': config.telegram_chat_id})}"
                     try:
                         with urllib.request.urlopen(urllib.request.Request(chat_url, headers={"User-Agent": "PersonaBase/1.0"}), timeout=15) as cresp:
                             cdata = json.loads(cresp.read().decode("utf-8"))
@@ -192,23 +200,10 @@ def run_preflight() -> int:
 
     say("OK" if config.kie_api_key else "WARN", "kie_ai", "configured" if config.kie_api_key else "not set")
     if config.comfyui_url or config.comfyui_workflow:
-        from .comfy_engine import load_workflow
+        from . import comfy_engine
         comfy_lvl = "FAIL" if config.comfyui_primary else "WARN"
-        wf, _ = load_workflow(config.comfyui_url, config.comfyui_workflow)
-        if not wf:
-            say(comfy_lvl, "comfyui_workflow", "missing or unreadable")
-        else:
-            say("OK", "comfyui_workflow", "workflow loaded")
-        if config.comfyui_url:
-            try:
-                sreq = urllib.request.Request(f"{config.comfyui_url.rstrip('/')}/system_stats", headers={"User-Agent": "PersonaBase/1.0"})
-                with urllib.request.urlopen(sreq, timeout=5) as sresp:
-                    sresp.read(100_000)
-                say("OK", "comfyui", "reachable")
-            except Exception as exc:
-                say(comfy_lvl, "comfyui", f"unreachable ({type(exc).__name__})")
-        else:
-            say(comfy_lvl, "comfyui", "COMFYUI_URL not set")
+        for row in comfy_engine.check(config.comfyui_url, config.comfyui_workflow, config.comfyui_lora):
+            say("OK" if row["ok"] else "WARN" if row["ok"] is None else comfy_lvl, "comfyui", row["says"])
     else:
         say("WARN", "comfyui", "not set")
     from .vault import vault
@@ -227,6 +222,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=NAME + ", an openly AI persona")
     parser.add_argument("--auto", action="store_true", help="Execute single autonomous cognitive tick")
     parser.add_argument("--dry-run", action="store_true", help="Simulate tick without publishing any live content")
+    parser.add_argument("--version", action="version", version=f"Unscriptle {version.current()}")
     parser.add_argument("--status", action="store_true", help="Display agent metrics, memory stats, and environment context")
     parser.add_argument("--preflight", action="store_true", help="Zero-spend read-only check of configured models and accounts")
     parser.add_argument("--force-action", type=str, help="Force a specific ActionType (e.g. PUBLISH_TEXT_POST, NO_ACTION)")

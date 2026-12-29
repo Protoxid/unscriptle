@@ -19,6 +19,18 @@ def _since(value, cutoff) -> bool:
     return when is not None and when >= cutoff
 
 
+def _undo_edits(row, cutoff) -> None:
+    """An older message he edited since then says again what it first said; wordings in between were never kept."""
+    from .operator_channel import reworded
+    edits = [e for e in row.get("edits") or [] if isinstance(e, dict)]
+    later = [e for e in edits if _since(e.get("at"), cutoff)]
+    for edit in later:
+        if edit.get("id") in (row.get("his_messages") or {}):
+            reworded(row, edit["id"], str(edit.get("first") or ""))
+    if later:
+        row["edits"] = [e for e in edits if e not in later]
+
+
 def chat(channel, cutoff) -> dict:
     """The words of their chat since then go; times and flags stay, so nothing is fetched or sent twice."""
     from .privacy_guard import his_names
@@ -27,7 +39,10 @@ def chat(channel, cutoff) -> dict:
         data = channel.load()
         names = set(data.get("his_names") or [])
         for row in data["turns"].values():
-            if not isinstance(row, dict) or not _since(row.get("created_at"), cutoff):
+            if not isinstance(row, dict):
+                continue
+            if not _since(row.get("created_at"), cutoff):
+                _undo_edits(row, cutoff)
                 continue
             if row.get("stage") != "done" or not row.get("ack_sent"):
                 counts["kept_unfinished"] += 1  # an interrupted order or unsent answer keeps its own handling
@@ -39,6 +54,8 @@ def chat(channel, cutoff) -> dict:
                     row["result"] = {k: v for k, v in row["result"].items() if k in ("success", "action_type")}
                 row.pop("left_unanswered", None)
                 row.pop("reacted", None)
+                row.pop("his_messages", None)
+                row.pop("edits", None)
                 counts["forgotten_messages"] += 1
         for item in data.get("outreach", {}).values():
             if isinstance(item, dict) and _since(item.get("sent_at"), cutoff) and (item.get("message") or item.get("photo_scene")):
@@ -179,7 +196,8 @@ def diary(path, cutoff) -> dict:
 
 
 def life(journal, cutoff) -> dict:
-    """Her life journal since then: the moments of her days, and notes, new threads and endings in what runs through it.
+    """Her life journal since then: the moments of her days, notes, new threads and endings in what runs through it,
+    and what she wondered about and found out.
 
     Her life choices (home, work, pets and other details) stay: they are hers, and she can change them again.
     """
@@ -212,6 +230,13 @@ def life(journal, cutoff) -> dict:
             counts["forgotten_thread_changes"] += 1
         data["old_threads"] = old
         data["thread_log"] = [e for e in log if e not in undo]
+        if data.get("questions"):
+            data["questions"] = [q for q in data["questions"] if isinstance(q, dict) and not _since(q.get("since"), cutoff)]
+            for question in data["questions"]:
+                for when, what in (("closed_at", "found"), ("looked_at", "pages")):
+                    if _since(question.get(when), cutoff):
+                        question.pop(when)
+                        question.pop(what, None)
         write_json(journal.path, data)
     return counts
 

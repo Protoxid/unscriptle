@@ -42,14 +42,35 @@ class Characters:
         there = self._all()
         return self.first if self.first in there else there[0] if len(there) == 1 else ""
 
-    def create(self, typed) -> str:
-        """Make the folder of a new character; returns its name."""
+    @staticmethod
+    def _free(typed) -> str:
         name = places.folder_name(typed)
         if not name:
             raise Refused("A name with letters or numbers is needed, at most 40 of them.")
-        folder = places.shelf() / name
-        if folder.exists():
+        if (places.shelf() / name).exists():
             raise Refused(f"There is a folder called {name} already. Choose another name.")
+        return name
+
+    def rename(self, old, typed) -> str:
+        """Give a character's folder another name; returns it. Nothing inside changes. Only for one that does not run."""
+        if old == INSIDE or old not in self._all():
+            raise Refused("Only a character with a folder of its own can be renamed.")
+        if places.folder_name(typed) == old:
+            return old
+        name = self._free(typed)
+        try:
+            (places.shelf() / old).rename(places.shelf() / name)
+        except OSError:
+            raise Refused("The folder could not be renamed. Close it in Explorer or another program that uses it, then try again.") from None
+        self._open.pop(old, None)
+        if self.first == old:
+            self.first = name
+        return name
+
+    def create(self, typed) -> str:
+        """Make the folder of a new character; returns its name."""
+        name = self._free(typed)
+        folder = places.shelf() / name
         folder.mkdir(parents=True)
         sealed.only_me(folder)
         (folder / "persona").mkdir()

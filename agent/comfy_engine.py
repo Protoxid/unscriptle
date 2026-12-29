@@ -251,7 +251,7 @@ def _trace_positive_encode(graph: dict, node_id: str, visited: Optional[set] = N
     inputs = node.get("inputs") or {}
     if ctype == "CLIPTextEncode":
         return node_id
-    for key in ("positive", "conditioning", "guider"):
+    for key in ("positive", "conditioning", "guider", "conditioning_1", "conditioning_to"):
         ref = inputs.get(key)
         if isinstance(ref, list) and ref:
             found = _trace_positive_encode(graph, str(ref[0]), visited)
@@ -261,16 +261,23 @@ def _trace_positive_encode(graph: dict, node_id: str, visited: Optional[set] = N
 
 
 def _positive_encode_id(graph: dict) -> Optional[str]:
+    """The box for the prompt, or None when it cannot be told: a guess could be the negative one, and the old prompt would be drawn."""
+    known = False
     for ctype in ("KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"):
         for node_id, node in graph.items():
             if node.get("class_type") == ctype:
+                known = True
                 found = _trace_positive_encode(graph, str(node_id))
                 if found:
                     return found
+    if known:
+        return None
+    # A sampler of another make: what it calls positive, or the only box there is.
     for node_id, node in graph.items():
-        if node.get("class_type") == "CLIPTextEncode":
-            return node_id
-    return None
+        if isinstance((node.get("inputs") or {}).get("positive"), list):
+            return _trace_positive_encode(graph, str(node_id))
+    boxes = [node_id for node_id, node in graph.items() if node.get("class_type") == "CLIPTextEncode"]
+    return boxes[0] if len(boxes) == 1 else None
 
 
 def _rewrite_link(graph: dict, old_id: str, old_slot: int, new_ref: list) -> None:
@@ -507,13 +514,13 @@ def prepare_comfy_prompt(
     return graph, final_prompt
 
 
-def load_workflow(comfyui_url: str, workflow_ref: str) -> Tuple[Optional[dict], str]:
-    """Load a workflow JSON from a local file path or from ComfyUI's userdata workflow library."""
-    ref = (workflow_ref or "").strip()
+def load_workflow(comfyui_url: str, workflow_ref: str, home: Optional[pathlib.Path] = None) -> Tuple[Optional[dict], str]:
+    """Load a workflow JSON from a local file path or from ComfyUI's userdata workflow library. ``home``: a character's folder, else the one that runs."""
+    ref = (workflow_ref or "").strip().strip('"')  # Windows copies a path with quotes around it
     if not ref:
         return None, ""
 
-    for candidate in (places.home() / ref, pathlib.Path(ref), PROJECT_ROOT / ref):
+    for candidate in ((home or places.home()) / ref, pathlib.Path(ref), PROJECT_ROOT / ref):
         if candidate.is_file():
             try:
                 data = json.loads(candidate.read_text(encoding="utf-8"))
@@ -536,6 +543,106 @@ def load_workflow(comfyui_url: str, workflow_ref: str) -> Tuple[Optional[dict], 
     except Exception as exc:
         print(f"[ComfyUI] Could not fetch workflow: {type(exc).__name__}")
         return None, ""
+
+
+def _get(url: str, timeout: float = 5):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "PersonaBase/1.0"}), timeout=timeout) as answer:
+        return json.loads(answer.read(20_000_000).decode("utf-8"))
+
+
+def _choices(spec) -> Optional[list]:
+    """The values a node offers for one of its fields, in ComfyUI's older or newer way to write them; None when it is no list."""
+    if not isinstance(spec, list) or not spec:
+        return None
+    if isinstance(spec[0], list):
+        return spec[0]
+    options = spec[1].get("options") if spec[0] == "COMBO" and len(spec) > 1 and isinstance(spec[1], dict) else None
+    return options if isinstance(options, list) else None
+
+
+def _lora_name(url: str, lora: str) -> str:
+    """The LoRA as ComfyUI knows it. It lists files below its LoRA folder, so a whole path is refused there."""
+    plain = lambda value: str(value).replace("\\", "/").lower()
+    lora = (lora or "").strip().strip('"')
+    if not re.match(r"[A-Za-z]:|[\\/~]", lora):
+        return lora
+    known = []
+    for loader in sorted(_LORA_TYPES):
+        try:
+            fields = ((_get(f"{url}/object_info/{loader}").get(loader) or {}).get("input") or {}).get("required") or {}
+            known += _choices(fields.get("lora_name")) or []
+        except Exception:
+            continue
+    fits = [name for name in known if plain(lora).endswith("/" + plain(name))]
+    return max(fits, key=len) if fits else re.split(r"[\\/]", lora)[-1]
+
+
+def _misfits(graph: dict, nodes: dict) -> List[str]:
+    """What ComfyUI would refuse in this graph, or what would leave the app without a picture."""
+    unknown = sorted({n["class_type"] for n in graph.values() if not nodes.get(n["class_type"])})
+    if unknown:
+        return ["ComfyUI does not know these nodes: " + ", ".join(unknown[:5]) + ". Install what is missing. If they work in ComfyUI itself, save the workflow with Export (API) and enter that file."]
+    if _positive_encode_id(graph) is None:
+        return ["The app cannot tell where the prompt goes, so this workflow is not used. The sampler's positive input has to come from a CLIP Text Encode node."]
+    if not any(nodes[n["class_type"]].get("output_node") for n in graph.values()):
+        return ["The workflow saves no picture. Add a Save Image node."]
+    lost, missing = set(), set()
+    plain = lambda value: str(value).replace("\\", "/").lower()
+    for node in graph.values():
+        fields, given = nodes[node["class_type"]].get("input") or {}, node.get("inputs") or {}
+        for kind in ("required", "optional"):
+            for name, spec in (fields.get(kind) or {}).items():
+                if kind == "required" and not any(key == name or key.startswith(name + ".") for key in given):
+                    lost.add(node["class_type"])
+                choices = _choices(spec)
+                if choices and isinstance(given.get(name), str) and plain(given[name]) not in map(plain, choices):
+                    missing.add(given[name])
+    said = []
+    if lost:
+        said.append("Settings of these nodes could not be read: " + ", ".join(sorted(lost)[:5]) + ". In ComfyUI, save the workflow with Export (API) and enter that file.")
+    if missing:
+        said.append("ComfyUI does not have: " + ", ".join(sorted(missing)[:5]) + ".")
+    return said
+
+
+def _about_lora(graph: dict, lora: str) -> dict:
+    loras = [str((graph[i].get("inputs") or {}).get("lora_name") or "") for i in _character_lora_ids(graph, lora)]
+    if lora and not loras:
+        return {"ok": None, "says": f"The workflow has no LoRA node, so {lora} is not used and every photo can show a different face."}
+    own = [name for name in loras if name and (lora or not _is_utility_lora(name))]
+    if not own:
+        return {"ok": None, "says": "No LoRA of the character: every photo can show a different face. ComfyUI does not get the pictures under Appearance."}
+    return {"ok": True, "says": f"The LoRA {own[0]} is used for the character."}
+
+
+def check(url: str, workflow: str, lora: str = "", home: Optional[pathlib.Path] = None) -> List[dict]:
+    """Whether photos could be made this way: [{ok, says}], with ok None for a warning. It only asks; nothing is drawn."""
+    url = (url or "").strip().rstrip("/")
+    if not url:
+        return [{"ok": False, "says": "Enter the address first, usually http://127.0.0.1:8188."}]
+    if not url.startswith(("http://", "https://")):
+        return [{"ok": False, "says": "The address must start with http:// or https://."}]
+    try:
+        _get(f"{url}/system_stats")
+    except Exception:
+        return [{"ok": False, "says": f"ComfyUI does not answer at {url}. Start it, then test again."}]
+    rows = [{"ok": True, "says": "ComfyUI answers."}]
+    if not (workflow or "").strip():
+        return rows + [{"ok": False, "says": "Enter a workflow: the name of one saved in ComfyUI, or the path to a JSON file."}]
+    found, _ = load_workflow(url, workflow, home)
+    graph = ui_to_api_prompt(found) if found else {}
+    if not graph:
+        return rows + [{"ok": False, "says": f"There is no workflow called {workflow} in ComfyUI, and no such file."}]
+    lora = _lora_name(url, lora)
+    graph, _ = prepare_comfy_prompt(graph, "test", use_lora=True, lora_override=lora)
+    try:
+        nodes = {name: _get(f"{url}/object_info/{urllib.parse.quote(name, safe='')}").get(name) for name in {n["class_type"] for n in graph.values()}}
+    except Exception:
+        return rows + [{"ok": False, "says": "ComfyUI stopped answering. Test again."}]
+    wrong = _misfits(graph, nodes)
+    rows.append({"ok": False, "says": " ".join(wrong)} if wrong else {"ok": True, "says": "The workflow fits, and its files are there."})
+    about = _about_lora(graph, lora)
+    return rows if wrong and about["ok"] else rows + [about]
 
 
 def _pick_output_image(outputs: dict) -> Optional[dict]:
@@ -585,6 +692,9 @@ def generate_via_comfyui(
         return None, "", "", ""
 
     api_graph = ui_to_api_prompt(raw_wf)
+    if _positive_encode_id(api_graph) is None:
+        print("[ComfyUI] Not used: cannot tell where the prompt goes in this workflow. Studio's ComfyUI test says more.")
+        return None, "", "", ""
     prompt_text = build_comfy_prompt_text(
         scene_description,
         is_selfie=is_selfie,
@@ -602,7 +712,7 @@ def generate_via_comfyui(
         is_selfie=is_selfie,
         face_in_photo=face_in_photo,
         use_lora=use_lora,
-        lora_override=config.comfyui_lora,
+        lora_override=_lora_name(base_url, config.comfyui_lora),
         lora_strength_override=config.comfyui_lora_strength,
         trigger_override=config.comfyui_trigger,
     )
@@ -622,7 +732,7 @@ def generate_via_comfyui(
             print("[ComfyUI] /prompt returned no prompt_id.")
             return None, "", "", ""
     except Exception as exc:
-        print(f"[ComfyUI] Submit failed: {type(exc).__name__}")
+        print(f"[ComfyUI] Submit failed: {type(exc).__name__}. Test ComfyUI in Studio says what does not fit.")
         return None, "", "", ""
 
     model_label = f"comfyui:{wf_label or 'workflow'}"

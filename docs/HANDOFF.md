@@ -1,6 +1,6 @@
 # Handoff
 
-State on 24 December 2026. Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
+State on 29 December 2026. Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
 
 ## In short
 
@@ -12,9 +12,9 @@ It has been tested live with a real account. The automatic tests use stand-ins a
 | --- | --- |
 | Code | [GitHub](https://github.com/Protoxid/unscriptle), branch `main` |
 | Language | Python: 3.11 in GitHub's check, 3.13 on Windows. Four libraries, versions pinned in `requirements.txt` |
-| Tests | 1,374 in 94 test files (1 skipped), all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
+| Tests | 1,613 in 105 test files (1 skipped), all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
 | Runs on | Windows, Linux or macOS; day and night on a small Linux server |
-| Paid services | OpenRouter (thinking and writing), Kie.ai (photos, optional) |
+| Paid services | OpenRouter (thinking and writing; a local model can do it instead), Kie.ai (photos, optional) |
 | Free services | Telegram, and Bluesky if wanted |
 
 ## Try it in ten minutes
@@ -38,8 +38,11 @@ Studio opens in the browser. Its address changes at every start, so a bookmark w
 | Put it on a server | [deploy/README_VPS.md](../deploy/README_VPS.md) |
 | Change the code | [AGENTS.md](../AGENTS.md): the rules, for people and coding agents |
 | Change the web page | `studio/page/` (what you see), `studio/store.py` (what it saves), `studio/server.py` |
+| Change the test chat | `studio/chat.py` (the stand-in for Telegram, and the test's own memory), `tryOut` in `studio/page/app.js`. A new call to Telegram in `agent/telegram_transport.py` needs its `bot_…` method there |
 | Change a decision or a text | `agent/mind.py` decides, `agent/private_writing.py` writes to the owner, `agent/public_writing.py` writes for Bluesky |
+| Change what is taken from a character card | `studio/cards.py` reads it, `fromCard` in `studio/page/app.js` shows it |
 | Change where a character's files lie | `agent/places.py`; `studio/characters.py` makes and lists them |
+| Change how local models are called | `agent/local_llm.py`, and `_query_local` in `agent/llm_transport.py` |
 | Change a default | `agent/config.py`; the ones Studio shows are listed in `studio/settings.json` |
 | Optional local voice notes | `agent/voice_stt.py` (`VOICE_STT=true`, requires `faster-whisper`) |
 | Synthetic evals | `scripts/eval_live.py` and `scripts/eval_fixtures.json` (isolated, budget-capped, zero private data) |
@@ -53,6 +56,14 @@ The prompts say "she" for the persona and "he" for the owner. `worded()` in `age
 - Expanded `/health` metrics: cached tokens, LLM issue counts (`429`/`5xx`/timeout/retry), image issue counts (refusal/fallback/review rejected), and bounded reply/LLM latency percentiles.
 - World-building recall & compaction (`people`, `old_people`, `places`, `old_places`, resolved `ripples` in `memory_index.py` `VERSION = 2`), optional local hybrid semantic recall (`SEMANTIC_MEMORY=true`), Telegram `reply_to_message` context (never passed to order authorization), same-day private selfie continuity, structural cadence habit detection (`habits.py`), and synthetic multi-turn evals (`scripts/eval_live.py`).
 
+## Making a new version
+
+`CHANGELOG.md` is the only place with the version number. While you work, collect what a user will notice under `## Unreleased` at the top, one line each, in plain words: Studio shows them to everybody. When it goes out:
+
+1. Turn that heading into `## 0.4.0 - 2027-01-31`: the next number and the date. The middle number goes up for something new, the last one for repairs only.
+2. Run the tests; they check the list. Commit and push to `main`. From then on Studio tells people about it.
+3. Tag that commit `v0.4.0` and make a GitHub release with the same lines.
+
 ## Decisions to keep
 
 - **Openly an AI, always an adult, no sexual pictures.** Enforced in code and listed in the README under "What is fixed".
@@ -63,10 +74,11 @@ The prompts say "she" for the persona and "he" for the owner. `worded()` in `age
 
 ## Not tried yet
 
-1. **The server guide from start to finish** on a fresh server, including `lock-files` there.
-2. **macOS.** It should work like Linux; nobody has run it.
-3. **Costs.** The limits are $5 a day and $60 a month. What a normal day costs is not measured.
-4. **Languages other than English and Korean.** Some privacy and name checks know those two best.
+1. **Ollama.** Local models were tried with LM Studio. `llama-server` got only single requests, Ollama only made-up answers.
+2. **The server guide from start to finish** on a fresh server, including `lock-files` there.
+3. **macOS.** It should work like Linux; nobody has run it.
+4. **Costs.** The limits are $5 a day and $60 a month. What a normal day costs is not measured.
+5. **Languages other than English and Korean.** Some privacy and name checks know those two best.
 
 ## Known weak spots
 

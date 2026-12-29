@@ -96,6 +96,20 @@ def canon_conflict(text: str, today) -> str:
     return ""
 
 
+# Notes a model makes up for the program, such as [PHOTO_SENT] or [image: ...]: nobody types those on a phone.
+_CODE_MARKER = r"\[[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\]"
+_MEDIA_MARKER = r"(?i:\[(?:photo|image|picture|pic|selfie|video|gif|audio)s?(?:[\s_:|,\-][^\[\]\n]{0,300})?\])"
+_MADE_UP = {private: re.compile(rf"[ \t]*(?:\*\*|__|`)?(?:{_CODE_MARKER + ('|' + _MEDIA_MARKER if private else '')})(?:\*\*|__|`)?") for private in (False, True)}
+
+
+def without_markers(text: str, private: bool = True) -> str:
+    """The text without such notes, and without the empty message one of them leaves behind."""
+    kept = _MADE_UP[private].sub("", text)
+    if kept == text:
+        return text
+    return re.sub(r"\A(?:\s*\|{2,})+|(?:\|{2,}\s*)+\Z", "", re.sub(r"\n{3,}", "\n\n", kept).strip()).strip()
+
+
 class ContentValidator:
     @staticmethod
     def filter_feed_post(
@@ -214,7 +228,7 @@ class ContentValidator:
         cleaned = re.sub(r"<([a-zA-Z0-9_\-]+)[^>]*>.*?</\1>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
         # Strip any remaining stray tags without removing math (< 3) or kaomoji (<3)
         cleaned = re.sub(r"<[a-zA-Z/][^>]*>", "", cleaned)
-        cleaned = cleaned.strip()
+        cleaned = without_markers(cleaned.strip(), private=content_type == "operator")
 
         # 2. Strip conversational meta-commentary preamble on the first non-empty line,
         # while preserving her own single and double line breaks across all surfaces.

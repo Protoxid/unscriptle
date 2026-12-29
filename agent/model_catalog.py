@@ -12,6 +12,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from . import local_llm
 from .config import DATA_DIR, config
 from .context_engine import _is_offline_or_test as offline, parse_utc
 from .storage import write_json
@@ -99,6 +100,8 @@ class ModelCatalog:
     def get(self, model: str) -> Dict[str, Any]:
         """The facts about a model, or {} when nothing is known. Also found without its maker or with a routing suffix."""
         name = str(model or "")
+        if local_llm.is_local(name):
+            return local_llm.facts(name)
         for models in (self._list().get("models") or {}, self._bundled["models"]):
             for wanted in (name, name.split(":", 1)[0]):
                 if wanted in models:

@@ -100,6 +100,13 @@ ACTION_RULES = (
     "because she wants it gone. unfollow, mute and block take the ref of anyone's item on her phone or of someone in "
     "page.some_people_you_follow. Only what `limits` allows is possible.")
 )
+WONDERING_FORMAT = (
+    worded(" wondering:[{id:an id from `wondering`, or null for a new one, question:string|null (new: what something in phone.reading left her "
+    "wanting to know, in her own words), search:string|null (new: a short phrase to look it up with, no names of people she knows), "
+    "found:string|null (what she now knows about it, only from the pages in phone.reading marked `you_were_wondering`, under 50 words; "
+    "null when they do not say), over:boolean (she lets it go)}] (a new one only when something she really read left her with one: she can "
+    "look into it another day; empty when nothing did),\n")
+)
 ONLY_HIM_FORMAT = " actions:[at most 1 of {type:message_him, impulse:string}]"
 ONLY_HIM_RULES = worded("impulse is what made her think of him, a note to herself.")
 FORMAT = (
@@ -153,11 +160,13 @@ ORDER = (
 def _prompts() -> tuple:
     """(system, about him, format) for her own decision, without anything of Bluesky when she has no account there."""
     if config.uses_bluesky:
-        return SYSTEM + ON_BLUESKY, HIM, FORMAT
+        return SYSTEM + ON_BLUESKY, HIM, FORMAT.replace(" private_note:string", WONDERING_FORMAT + " private_note:string") if config.web_search else FORMAT
     form = FORMAT
     for there, here in ((ACTION_FORMAT.replace("{type:", "{type:message_him|", 1), ONLY_HIM_FORMAT), (ACTION_RULES, ONLY_HIM_RULES),
                         ("him|bluesky|world|life", "him|world|life"), ("look up on Bluesky next time", "look up next time")):
         form = form.replace(there, here)
+    if config.web_search:
+        form = form.replace(" private_note:string", WONDERING_FORMAT + " private_note:string")
     him = HIM.replace("People on Bluesky never hear", "Nobody else hears").replace("new_plan, and the impulse of a post, reply or quote", "and new_plan")
     return SYSTEM + WITHOUT_BLUESKY, him, form
 
@@ -323,7 +332,8 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
     reading = []
     for number, source in enumerate(limits.get("reading") or [], start=1):
         refs[f"w{number}"] = [source]
-        reading.append({"ref": f"w{number}", "url": source.get("url"), "title": source.get("title"), "text": source.get("text")})
+        reading.append({"ref": f"w{number}", "url": source.get("url"), "title": source.get("title"), "text": source.get("text"),
+                        **({"you_were_wondering": source["you_were_wondering"]} if source.get("you_were_wondering") else {})})
     recent = memory_store.get_recent_context()
     own_refs = {}
     for prefix, key, uri_key, text_key, limit in (("own", "posts", "post_id", "text", 12), ("re", "replies", "uri", "reply_text", 8)):
@@ -391,6 +401,11 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
         "page": own_page.show(page or {}, refs),
         "limits": {k: v for k, v in limits.items() if k != "reading"},
     }
+    if config.web_search:
+        wondering = [{"id": q["id"], "question": q["question"], "days_ago": int(_hours_ago(q["since"], now) or 0) // 24, "looked_into": bool(q.get("looked_at"))}
+                     for q in journal().wondering(now)]
+        found_out = [{k: q[k] for k in ("question", "found")} for q in journal().found_out()[-5:]]
+        picture.update({k: v for k, v in (("wondering", wondering), ("found_out", found_out)) if v})
     from . import her_people
     picture["her_people"] = her_people.shown(store_mind, now)
     places = her_people.shown_places(store_mind)
@@ -470,7 +485,30 @@ def decide(picture: dict):
             return None
     except (ValueError, TypeError, KeyError):
         return None
+    reading = picture["phone"]["reading"]
+    _only_from_what_she_read(decision, reading)
+    _looked_into(reading)
     return _clean(decision)
+
+
+def _looked_into(reading: list) -> None:
+    """She has seen the pages for her question. Only now: when no decision comes of them, they are gone and she looks again another day."""
+    from .life import journal
+    pages = {}
+    for source in reading:
+        if source.get("you_were_wondering"):
+            pages.setdefault(source["you_were_wondering"]["id"], []).append(source)
+    for question, found in pages.items():
+        journal().looked_into(question, found)
+
+
+def _only_from_what_she_read(decision: dict, reading: list) -> None:
+    """A question comes from something she read just now, and an answer from the pages she looked up for it: neither is made up."""
+    if "wondering" not in decision:
+        return
+    looked_up = [r["you_were_wondering"]["id"] for r in reading if r.get("you_were_wondering")]
+    decision["wondering"] = [row for row in _rows(decision, "wondering")
+                             if (reading if not row.get("id") else isinstance(row["id"], str) and (row["id"] in looked_up or not row.get("found")))]
 
 
 def choose_for_him(order: str, picture: dict, history: list, looked_up=None):
@@ -530,6 +568,10 @@ def _wants_to_say(decision: dict) -> list:
         else [a[k] for k in ("name", "bio", "picture", "banner") if a.get(k)] if a.get("type") == "edit_profile" else [])]
 
 
+def _asked(row: dict) -> list:
+    return [row[k] for k in ("question", "search", "found") if row.get(k)]
+
+
 def live(decision: dict, context) -> bool:
     """Make the decision part of her life. Returns whether its public-facing text may be used publicly.
 
@@ -555,11 +597,13 @@ def live(decision: dict, context) -> bool:
     notes = _rows(decision, "thread_notes")
     life_changes = checked_changes(decision.get("life_changes"))
     clothes = {"wearing": wearing} if wearing else {}
+    wondering = _rows(decision, "wondering") if config.web_search else []
     safe = generator.is_public_safe({
         "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [], **clothes,
         "feelings": [{"feeling": f, "because": because} for f, _, because, about, _ in felt if about != "him"],
         "notes": [[n.get("about"), n.get("note")] for n in notes], "life_changes": [[c["what"], c["now"]] for c in life_changes if not c["private"]],
         "searches": decision.get("curious_about"),
+        **({"wondering": [_asked(row) for row in wondering]} if wondering else {}),
         "wants_to_say": _wants_to_say(decision)})
     if safe:
         moment_safe = True
@@ -578,6 +622,7 @@ def live(decision: dict, context) -> bool:
             for f, _, because, about, _ in felt[:6]
         ]
         safe_notes = [n for n in notes if generator.is_public_safe({"note": [n.get("about"), n.get("note")]})] if notes else []
+        wondering = [row for row in wondering if generator.is_public_safe({"wondering": _asked(row)})]
         raw_searches = decision.get("curious_about")
         safe_searches = raw_searches if (raw_searches and generator.is_public_safe({"searches": raw_searches})) else None
         change_safety = [not c["private"] and (c["remove"] or generator.is_public_safe({"life_change": [c["what"], c["now"]]})) for c in life_changes]
@@ -598,6 +643,8 @@ def live(decision: dict, context) -> bool:
         )
     if safe_searches:
         journal().set_curiosity(safe_searches)
+    if wondering:
+        journal().wonder(wondering)
     for (feeling, level, because, _about, lasts), is_pub in zip(felt[:6], feeling_safety):
         state_manager.record_feelings({feeling: with_lasts(level, lasts)}, because, scope="public" if is_pub else "private")
     for update in _rows(decision, "plan_updates"):

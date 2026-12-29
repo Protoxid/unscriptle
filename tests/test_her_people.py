@@ -223,6 +223,28 @@ class TestChance(WithStore):
         self.assertEqual(picture["just_happened"], ["the lift stopped"])
         self.assertIn("just_happened", mind.SYSTEM)
 
+    def test_chance_knows_the_past_month_and_she_is_shown_only_the_latest(self):
+        for day in range(40, 0, -1):
+            self.store.take_news([], NOW - dt.timedelta(days=day), f"event {day}")
+        self.store.heard()
+        gen = self.play({"news": []}, roll=self.ROLL)
+        known = json.loads(gen._call_llm.call_args.args[1])["already_happened"]
+        self.assertEqual(known[0], {"what": "event 31", "ago": "31 days"})
+        self.assertEqual((len(known), known[-1]["what"]), (31, "event 1"))
+        lately = her_people.happenings(self.store, NOW)["happened_lately"]
+        self.assertEqual([h["what"] for h in lately], [f"event {day}" for day in range(6, 0, -1)])
+        self.assertEqual(sum(line.startswith("happened: ") for line in her_people.lines(self.store, NOW)), 6)
+
+    def test_what_happened_long_ago_stays_when_little_happens(self):
+        self.store.take_news([], NOW - dt.timedelta(days=90), "the flood")
+        self.store.take_news([], NOW, "a new neighbour")
+        self.assertEqual([h["what"] for h in self.store.load()["happened"]], ["the flood", "a new neighbour"])
+
+    def test_everything_new_is_shown_even_when_much_happened_at_once(self):
+        for n in range(9):
+            self.store.take_news([], NOW, f"new {n}")
+        self.assertEqual(len(her_people.happenings(self.store, NOW)["just_happened"]), 9)
+
     def test_a_fresh_start_takes_them_along(self):
         from agent import forget
         known = self.friend()

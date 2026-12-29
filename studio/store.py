@@ -10,7 +10,7 @@ import sys
 import zipfile
 from importlib import resources
 
-from agent import places, sealed
+from agent import local_llm, places, sealed
 from agent.languages import LANGUAGES
 from agent.persona import DEFAULTS, HOME, OPERATOR, PRONOUNS, complete, problems
 from agent.private_prompts import KEYS as PROMPTS
@@ -215,12 +215,13 @@ class Store:
         saved, env = self._read("persona.json"), self.env()
         persona = complete(_known(saved))
         portraits = {slot: (self.pictures / "portraits" / f"{slot}.png").is_file() for slot in PORTRAITS}
+        everywhere = local_llm.bare(env.get("LOCAL_LLM_MODEL", ""))
         return {
             "name": self.name, "folder": str(self.home.parent),
             "persona": persona, "exists": bool(saved), "problems": problems(_known(saved)) if saved else {},
             "prompts": {k: v for k, v in self._read("prompts.json").items() if k in PROMPTS and isinstance(v, str)},
             "keys": {name: bool(env.get(name)) for name in (*KEYS, MEMORY_KEY)},
-            "settings": [{**s, "value": env.get(s["name"], ""), "default": self.defaults[s["name"]],
+            "settings": [{**s, **({"placeholder": local_llm.LOCAL + everywhere} if everywhere and s["name"] in local_llm.ROLES else {}), "value": env.get(s["name"], ""), "default": self.defaults[s["name"]],
                           "kind": type(self.defaults[s["name"]]).__name__} for s in SETTINGS],
             "pictures": {"portraits": portraits, "needed": list(NEEDED_PORTRAITS), "rooms": self.rooms()},
             "ready": self.ready(saved, env, portraits),
@@ -250,7 +251,7 @@ class Store:
             ("looks", False, all(portraits[slot] for slot in NEEDED_PORTRAITS) and (bool(env.get("KIE_API_KEY")) or comfy_primary_ready), "Appearance: pictures and an image backend"),
             ("telegram", True, bool(env.get("TELEGRAM_BOT_TOKEN") and env.get("TELEGRAM_CHAT_ID")), "Private chat on Telegram"),
             ("bluesky", any(bluesky), all(bluesky), "Bluesky account: handle and app password"),
-            ("openrouter", True, bool(env.get("OPENROUTER_API_KEY")), "OpenRouter key"),
+            ("openrouter", local_llm.needs_openrouter(env), bool(env.get("OPENROUTER_API_KEY")), "OpenRouter key"),
             ("memory", True, (self.data / "vault.enc").exists() and bool(env.get(MEMORY_KEY)), "Empty, encrypted memory"),
         )
         return [{"id": i, "needed": n, "done": d, "label": label} for i, n, d, label in rows]
@@ -352,7 +353,14 @@ class Store:
                         wrong[name] = "A number between 0 and 3."
                 except ValueError:
                     wrong[name] = "A number between 0 and 3."
+            elif value and name == "LOCAL_LLM_URL":
+                value = local_llm.address(value)
+                if not value:
+                    wrong[name] = "An address on this computer or in your own network, such as http://127.0.0.1:1234."
             changes[name] = value or None
+        after = {**self.env(), **{name: value or "" for name, value in changes.items()}}
+        if "LOCAL_LLM_URL" not in wrong and local_llm.used(after) and not local_llm.address(after.get("LOCAL_LLM_URL")):
+            wrong["LOCAL_LLM_URL"] = "A local model is chosen, so its address is needed."
         if not wrong:
             self._save_env(changes)
         return wrong
@@ -462,7 +470,10 @@ class Store:
         if not key:
             raise Refused(f"There is a memory already, but its key ({MEMORY_KEY}) is missing from .env. Only that key opens it.")
         self._close(self.data)
-        env = {**os.environ, "PERSONA_DIR": str(self.home), "PERSONA_DATA_DIR": str(self.data), MEMORY_KEY: key, "PERSONA_MODE": "offline",
+        return self._new_life(self.data, key)
+
+    def _new_life(self, data: pathlib.Path, key: str) -> str:
+        env = {**os.environ, "PERSONA_DIR": str(self.home), "PERSONA_DATA_DIR": str(data), MEMORY_KEY: key, "PERSONA_MODE": "offline",
                "PERSONA_GIT_CHECKPOINT": "0", "PYTHONUTF8": "1"}
         done = subprocess.run([sys.executable, str(ROOT / "scripts" / "maintain.py"), "new-life"], cwd=ROOT, env=env, capture_output=True,
                               text=True, encoding="utf-8", timeout=60)

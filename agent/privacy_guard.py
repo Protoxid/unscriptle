@@ -197,7 +197,7 @@ def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
         r.keep_names(his_names(str(turn.get("inbound") or "")))
     for turn in turns[:-ORDER_TURNS] if ordered else turns:
         res = turn.get("result") or {}
-        r.texts += _strings([turn.get("inbound"), turn.get("reply"), res.get("told"), res.get("photo_shows")])
+        r.texts += _strings([turn.get("inbound"), [e.get("first") for e in _dicts(turn.get("edits") or [])], turn.get("reply"), res.get("told"), res.get("photo_shows")])
     r.texts += _strings([channel.get("outreach"), channel.get("notes"), (channel.get("him_now") or {}).get("sense")])
     for coming in _dicts(channel.get("his_dates") or []):
         r.texts.append(str(coming.get("what") or ""))

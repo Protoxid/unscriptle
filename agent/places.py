@@ -14,8 +14,17 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DO_NOT_RESTART = 78  # tells the service that a restart cannot fix this (EX_CONFIG)
 MOVED = "lives_elsewhere"  # a file with this name in a data folder: the persona moved to another computer, so this copy never starts
 ENDS_WITH_STUDIO = "UNSCRIPTLE_ENDS_WITH_STUDIO"  # set by studio/running.py: the process ends when its standard input closes
+TEST_CHAT = "UNSCRIPTLE_TEST_CHAT"  # set by studio/chat.py: the address on this computer that stands in for Telegram during a test
 _WINDOWS_OWN = {"con", "prn", "aux", "nul", *(f"{port}{n}" for port in ("com", "lpt") for n in range(1, 10))}
 _BY_HAND = ("PERSONA_DIR", "PERSONA_DATA_DIR")
+
+
+def test_chat() -> str:
+    """The stand-in for Telegram while Studio tries a character out, or "". Anything that is not on this computer stops the program."""
+    address = os.environ.get(TEST_CHAT, "").strip()
+    if address and not re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}", address):
+        raise SystemExit(f"{TEST_CHAT} can only be an address on this computer.")
+    return address
 
 
 def shelf() -> pathlib.Path:

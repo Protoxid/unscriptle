@@ -120,6 +120,24 @@ def _reply_context(msg: Dict[str, Any]) -> str:
     return worded(f"[Replying to {label}: ⟦{snippet}⟧]")
 
 
+def _edit_queued(queue: Dict[str, Any], message_id, text: str) -> bool:
+    """He changed a message that still waits for her answer: it is answered as it reads now. Had she read it already, she knows what it first said."""
+    changed = False
+    for item in queue.values():
+        if item.get("message_id") != message_id or item.get("text") == text:
+            continue
+        before = str(item.get("text") or "")
+        if item.get("heard"):
+            first = item.setdefault("first_text", before)
+            plain = str(item.get("heard_plain") or item["heard"])
+            plain = plain.replace(before, text, 1) if before and before in plain else f"{text}\n{plain}"
+            item["heard_plain"] = plain
+            item["heard"] = plain + worded(f"\n[He edited this after you first read it. It first said: ⟦{first}⟧]")
+        item["text"] = text
+        changed = True
+    return changed
+
+
 def _never_left(exc: BaseException) -> bool:
     """True only when no connection was made at all, so nothing can have arrived. A timeout may have."""
     import errno
@@ -240,7 +258,7 @@ class TelegramTransport:
         from .delivery import NOT_SENT
         token = config.telegram_bot_token or self.bot_token
         try:
-            req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=json.dumps(body).encode("utf-8"),
+            req = urllib.request.Request(f"{config.telegram_api}/bot{token}/{method}", data=json.dumps(body).encode("utf-8"),
                 headers={"Content-Type": "application/json"}, method="POST")
             with urllib.request.urlopen(req, timeout=12) as response:
                 answer = json.loads(response.read().decode("utf-8"))
@@ -347,7 +365,7 @@ class TelegramTransport:
         if not token or not chat_id:
             return
         try:
-            url = f"https://api.telegram.org/bot{token}/sendChatAction"
+            url = f"{config.telegram_api}/bot{token}/sendChatAction"
             body = json.dumps({"chat_id": chat_id, "action": "typing"}).encode("utf-8")
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
             with urllib.request.urlopen(req, timeout=3):
@@ -484,7 +502,7 @@ class TelegramTransport:
             print("[Telegram] Photo could not be prepared as JPEG under size limit.")
             return False
 
-        telegram_url = f"https://api.telegram.org/bot{token}/sendPhoto"
+        telegram_url = f"{config.telegram_api}/bot{token}/sendPhoto"
         from .delivery import NOT_SENT, Outbox, action_key
         identity = getattr(self, "action_identity", "") or (home_now().date().isoformat() + ":" + digest)
         key = action_key("telegram.sendPhoto", f"{identity}:{digest}")
@@ -533,7 +551,7 @@ class TelegramTransport:
         last_update_id = memory_store.get_telegram_last_update_id()
         if last_update_id > 0:
             params["offset"] = last_update_id + 1
-        request = urllib.request.Request(f"https://api.telegram.org/bot{token}/getUpdates?{urllib.parse.urlencode(params)}",
+        request = urllib.request.Request(f"{config.telegram_api}/bot{token}/getUpdates?{urllib.parse.urlencode(params)}",
                                          headers={"User-Agent": "PersonaBase/1.0"})
         try:
             with urllib.request.urlopen(request, timeout=seconds + 10) as resp:
@@ -565,12 +583,13 @@ class TelegramTransport:
             params["offset"] = last_update_id + 1
 
         query = urllib.parse.urlencode(params)
-        url = f"https://api.telegram.org/bot{token}/getUpdates?{query}"
+        url = f"{config.telegram_api}/bot{token}/getUpdates?{query}"
 
         operator_clean_handle = self.operator_handle.lower().lstrip("@")
         operator_chat_id = str(config.telegram_chat_id or self.chat_id or "").strip()
 
         messages: list[Dict[str, Any]] = []
+        edits: list[tuple] = []
         highest_seen = 0
         ignored = 0
         try:
@@ -581,7 +600,8 @@ class TelegramTransport:
                     up_id = update.get("update_id")
                     if isinstance(up_id, int):
                         highest_seen = max(highest_seen, up_id)
-                    msg = update.get("message", {})
+                    changed = update.get("edited_message")
+                    msg = changed or update.get("message", {})
                     sender = msg.get("from", {})
                     sender_username = (sender.get("username") or "").lower().lstrip("@")
                     sender_id = str(sender.get("id", "")).strip()
@@ -600,7 +620,10 @@ class TelegramTransport:
                         bool(operator_chat_id) and sender_id == operator_chat_id and chat_id == operator_chat_id
                     )
 
-                    if is_operator:
+                    if is_operator and changed:
+                        if text:
+                            edits.append((msg.get("message_id"), text))
+                    elif is_operator:
                         messages.append({
                             "update_id": up_id,
                             "message_id": msg.get("message_id"),
@@ -629,9 +652,14 @@ class TelegramTransport:
         queue = read_json(queue_file, {})
         for item in messages:
             queue.setdefault(str(item["update_id"]), item)
-        if messages:
+        requeued = [_edit_queued(queue, message_id, text) for message_id, text in edits]
+        if messages or any(requeued):
             write_json(queue_file, queue)
             checkpoint()
+        if edits:
+            from .operator_channel import OperatorChannel
+            for message_id, text in edits:
+                OperatorChannel().edited(message_id, text)
         # Acknowledge every fetched update (operator messages are durably queued above), so ignored
         # updates from other senders are not fetched again on every wakeup.
         if highest_seen > last_update_id:
@@ -676,11 +704,11 @@ class TelegramTransport:
         if not token or not file_id:
             return None
         try:
-            info = requests.get(f"https://api.telegram.org/bot{token}/getFile", params={"file_id": file_id}, timeout=15).json()
+            info = requests.get(f"{config.telegram_api}/bot{token}/getFile", params={"file_id": file_id}, timeout=15).json()
             path = (info.get("result") or {}).get("file_path")
             if not info.get("ok") or not path:
                 return None
-            resp = requests.get(f"https://api.telegram.org/file/bot{token}/{path}", timeout=30)
+            resp = requests.get(f"{config.telegram_api}/file/bot{token}/{path}", timeout=30)
             if resp.status_code != 200 or len(resp.content) > _MAX_PHOTO_BYTES:
                 return None
             return resp.content
@@ -698,7 +726,7 @@ class TelegramTransport:
         """
         query = urllib.parse.urlencode({"offset": highest_seen + 1, "limit": 1, "timeout": 0})
         try:
-            req = urllib.request.Request(f"https://api.telegram.org/bot{token}/getUpdates?{query}",
+            req = urllib.request.Request(f"{config.telegram_api}/bot{token}/getUpdates?{query}",
                                          headers={"User-Agent": "PersonaBase/1.0"})
             with urllib.request.urlopen(req, timeout=8):
                 pass

@@ -166,6 +166,30 @@ class TestCharacters(WithFolders):
                     self.people.create(name)
         self.assertEqual(self.ids(), ["noa", "x"])
 
+    def test_a_folder_gets_another_name_with_everything_in_it(self):
+        store = self.people.open(self.people.create("Old Name"))
+        store.save_persona(GOOD)
+        store.save_keys({"KIE_API_KEY": "k"})
+        self.people.first = "old-name"
+        self.assertEqual(self.people.rename("old-name", "Noa Lind"), "noa-lind")
+        self.assertEqual((self.ids(), self.people.first), (["noa-lind"], "noa-lind"))
+        moved = self.people.open("noa-lind")
+        self.assertEqual((moved.env()["KIE_API_KEY"], moved.state()["persona"]["full_name"], moved.name), ("k", "Noa Lind", "noa-lind"))
+        with self.assertRaises(Refused):
+            self.people.open("old-name")
+        self.assertEqual(self.people.rename("noa-lind", " noa lind "), "noa-lind")
+
+    def test_a_name_that_cannot_be_used_changes_nothing(self):
+        self.people.create("Noa")
+        self.people.create("Mira")
+        for old, new in (("noa", "Mira"), ("noa", "..."), ("noa", None), ("gone", "Ida"), ("../noa", "Ida"), (".", "Ida")):
+            with self.subTest(old=old, new=new), self.assertRaises(Refused):
+                self.people.rename(old, new)
+        with patch("pathlib.Path.rename", side_effect=PermissionError), self.assertRaises(Refused) as why:
+            self.people.rename("noa", "Ida")
+        self.assertIn("another program", str(why.exception))
+        self.assertEqual(self.ids(), ["mira", "noa"])
+
     def test_names_in_other_scripts_work(self):
         self.assertEqual(self.people.create("미라"), "미라")
         self.assertEqual(self.ids(), ["미라"])

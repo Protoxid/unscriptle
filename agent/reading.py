@@ -11,10 +11,12 @@ import hashlib
 import json
 from urllib.parse import urlsplit
 
+from . import local_llm
 from .persona import worded
 from .public_boundary import instruction_attempt, public_data
 
 RESULTS = 3
+SEARCHER = "deepseek/deepseek-v4.1-flash"  # only when the usual models are local
 SEARCH_AGAIN_AFTER = dt.timedelta(hours=24)
 TASK = (
     "Look up `look_up` on the web. Reply with one short line; the links found are what matters. "
@@ -70,9 +72,12 @@ def search(query: str, *, private: bool = False, now=None) -> list:
     if not config.web_search or MODE.get() != "live":
         return []
     now = now or dt.datetime.now(dt.timezone.utc)
+    model = config.primary_text_model if private else config.fallback_text_model
+    if local_llm.is_local(model):  # the search is OpenRouter's; its model only passes the pages on
+        model = SEARCHER
     generator.last_citations = []  # a call refused by the budget must not return the previous search
     generator._call_llm(TASK, json.dumps({"look_up": query}, ensure_ascii=False), max_tokens=60,
-                        model_override=config.primary_text_model if private else config.fallback_text_model, web_search=RESULTS,
+                        model_override=model, web_search=RESULTS,
                         **({"private": True} if private else {}))
     quarantined = set(ReferenceLibrary().load().get("quarantined_urls", []))
     found = []
@@ -118,14 +123,23 @@ def web_reading(*, now=None) -> list:
         last = lib.searched_at(query)
         return last is None or now - last >= SEARCH_AGAIN_AFTER
 
-    query = next((q for q in journal().curiosity() or [] if isinstance(q, str) and q.strip() and due(q)), None)
-    if not query or privacy_guard.find(query):
+    from .context_engine import home_timezone, parse_utc
+
+    def day(at):
+        return at.astimezone(home_timezone()).date()
+
+    # A question that something she read left her with comes first, on another day than the one she asked it.
+    questions = [(q["search"], q) for q in journal().wondering(now) if not q.get("looked_at") and day(parse_utc(q["since"])) < day(now)]
+    wanted = questions + [(q, None) for q in journal().curiosity() or [] if isinstance(q, str) and q.strip()]
+    query, question = next(((q, asked) for q, asked in wanted if due(q) and not privacy_guard.find(q)), (None, None))
+    if not query:
         return []
     lib.note_search(query, now)  # before the call: a failed or uncertain search is not repeated on every wake
     found = search(query, now=now)
     for source in found:
         lib.save_source(source)
-    return [public_data({**s, "text": s["text"][:1800]}) for s in found]
+    why = {"you_were_wondering": {"id": question["id"], "question": question["question"]}} if question else {}
+    return [public_data({**s, "text": s["text"][:1800], **why}) for s in found]
 
 
 def gather_reading(feed_items, *, include_web: bool = True) -> list:

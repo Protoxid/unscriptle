@@ -46,6 +46,7 @@ def main() -> int:
         if http.running.names():
             print(f"Stopping {', '.join(http.running.names())} and saving. This can take a minute, longer while a photo is being made.", flush=True)
         http.running.stop_all()
+        http.chats.end()
     except KeyboardInterrupt:
         print("They finish and save on their own.")
     print("Closed.")

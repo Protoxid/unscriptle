@@ -1,4 +1,4 @@
-"""OpenRouter calls: every attempt is reserved and billed on its own, with retries and a fallback model."""
+"""Model calls. At OpenRouter every attempt is reserved and billed on its own, with retries and a fallback model."""
 from __future__ import annotations
 
 import errno
@@ -15,7 +15,7 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from .persona import NAME, worded
-from . import diagnostics
+from . import diagnostics, local_llm
 from .budget_manager import budget_manager
 from .config import config
 from .model_catalog import catalog
@@ -125,6 +125,7 @@ def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List
     turns: List[Dict[str, str]] = []
     results: List[Dict[str, Any]] = []
     earlier_sent: List[Dict[str, Any]] = []
+    edited: List[Dict[str, Any]] = []
     for row in data.pop("recent_private_conversation", None) or []:
         if not isinstance(row, dict):
             continue
@@ -143,6 +144,8 @@ def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List
                 turns[-1]["content"] = turns[-1]["content"] + "\n\n" + reply
             else:
                 turns.append({"role": "assistant", "content": reply})
+        for change in row.get("he_edited") or []:
+            edited.append({"when_he_wrote_it": row.get("when"), **change})
         if row.get("left_unanswered"):
             results.append({"when": row.get("when"), "you_left_this_unanswered": True})
         if row.get("you_put_off_answering"):
@@ -156,6 +159,8 @@ def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List
     now = str(data.pop("now", None) or "").strip()
     if earlier_sent:
         data["your_earlier_messages_to_him"] = earlier_sent
+    if edited:
+        data["messages_he_edited"] = edited
     if results:
         data["results_of_what_you_did"] = results
     label = "this reply" if is_reply else "this moment"
@@ -311,6 +316,66 @@ class LLMTransport:
                 return None
         return None
 
+    def _query_local(self, model: str, system_prompt: str, user_prompt: Any, max_tokens: int, temperature: Optional[float] = None,
+                     *, reasoning_effort: Optional[str] = None, turns: Optional[List[Dict[str, str]]] = None, web_search: int = 0,
+                     **_only_for_openrouter) -> Optional[str]:
+        """Asks a model on the owner's own computer. Nothing is reserved or booked: it costs nothing."""
+        self.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
+        self.last_citations = []
+        if web_search or not config.local_llm_url:
+            return None
+        if isinstance(user_prompt, list) and not catalog.get(model)["sees"]:
+            user_prompt = "\n".join(p.get("text", "") for p in user_prompt if isinstance(p, dict) and p.get("type") == "text")
+        messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+        for turn in [*(turns or []), {"role": "user", "content": user_prompt}]:
+            before = messages[-1]
+            if before["role"] == turn["role"] and isinstance(before["content"], str) and isinstance(turn["content"], str):
+                messages[-1] = {"role": turn["role"], "content": before["content"] + "\n\n" + turn["content"]}  # many templates need them to alternate
+            else:
+                messages.append({"role": turn["role"], "content": turn["content"]})
+        payload: Dict[str, Any] = {"model": local_llm.bare(model), "messages": messages, "temperature": 0.72 if temperature is None else float(temperature),
+                                   "max_tokens": _room(max_tokens, "low"), "stream": False}
+        if not config.local_llm_thinking or reasoning_effort == "none":
+            switch: Dict[str, Any] = {"reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}}
+        else:
+            switch = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
+        length = sum(len(m["content"]) for m in messages if isinstance(m["content"], str))
+        started = time.perf_counter()
+        for extra in ([switch, {}] if switch else [{}]):
+            request = urllib.request.Request(config.local_llm_url + "/chat/completions", data=json.dumps({**payload, **extra}).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=max(0, config.local_llm_timeout) or None) as answer:
+                    found = json.loads(answer.read().decode("utf-8"))
+            except urllib.error.HTTPError as error:
+                room = local_llm.too_long(model, length)
+                if room:
+                    print(f"[Generator] The local model holds {room:,} tokens, too few for this step. Load it with a longer context.")
+                    return None
+                if error.code == 400 and extra:
+                    continue  # not every server knows the switch for thinking
+                print(f"[Generator] The local model refused (HTTP {error.code}).")
+                return None
+            except Exception as error:
+                late = isinstance(getattr(error, "reason", error), TimeoutError)
+                if late:
+                    diagnostics.count("llm_timeout")
+                print("[Generator] The local model took too long." if late else "[Generator] The local model did not answer. Is its program running?")
+                return None
+            diagnostics.record_latency("llm", (time.perf_counter() - started) * 1000.0)
+            usage, choice = found.get("usage") or {}, next(iter(found.get("choices") or []), {})
+            self.last_usage = {"prompt_tokens": usage.get("prompt_tokens", 0), "completion_tokens": usage.get("completion_tokens", 0),
+                               "cached_tokens": _extract_cached_tokens(usage), "cost": 0.0}
+            room = local_llm.too_long(model, length)
+            if room:
+                print(f"[Generator] Answer discarded: the local model holds {room:,} tokens and saw only a part of the prompt. Load it with a longer context.")
+                return None
+            if choice.get("finish_reason") == "length":
+                print("[Generator] Answer of the local model discarded (finish_reason=length).")
+                return None
+            return local_llm.without_thoughts((choice.get("message") or {}).get("content") or "") or None
+        return None
+
     def _kept(self, system_prompt: str, model: str, keep: str, volatile: str = ""):
         """The instructions, marked to be kept for an hour when the last such call was less than an hour ago.
 
@@ -330,7 +395,7 @@ class LLMTransport:
     def _call_llm(self, system_prompt: str, user_prompt: str, max_tokens: int = 150, model_override=None, temperature: Optional[float] = None,
                   **request_options) -> Tuple[Optional[str], str]:
         """
-        Calls text generation exclusively via OpenRouter:
+        Calls text generation via OpenRouter, or a local model for a name that starts with "local/" (free, not in the ledger):
           1. Primary model: config.primary_text_model (anthropic/claude-haiku-5.5)
           2. Fallback model: config.fallback_text_model (deepseek-v4.1-flash on OpenRouter)
         Enforces atomic pre-flight budget checks and reconciles actual provider token usage.
@@ -344,8 +409,13 @@ class LLMTransport:
             part.get("text", "") if part.get("type") == "text" else " " * 5000 for part in user_prompt)
         prompt_text += "".join(str(t.get("content", "")) for t in request_options.get("turns") or [])
         saw_budget_exceeded = False
-        for model in dict.fromkeys([model_override] if model_override else [config.primary_text_model, config.fallback_text_model]):
-            if not model:
+        for model in local_llm.in_turn([model_override] if model_override else [config.primary_text_model, config.fallback_text_model]):
+            if local_llm.is_local(model):
+                text = self._query_local(model, system_prompt, user_prompt, max_tokens, temperature, **request_options)
+                if os.environ.get("PERSONA_CALL_TRACE") == "1":
+                    print(f"[CallTrace] {model} prompt={self.last_usage['prompt_tokens']} completion={self.last_usage['completion_tokens']} cost=0 :: {purpose}")
+                if text:
+                    return text, model
                 continue
             search_fee = WEB_SEARCH_FEE if request_options.get("web_search") else 0.0
             room = _room(max_tokens, catalog.thinking(model, request_options.get("reasoning_effort")))
@@ -465,7 +535,8 @@ class LLMTransport:
                 extra["turns"] = turns
         if temperature is not None:
             extra["temperature"] = temperature
-        for candidate in dict.fromkeys(m for m in (model, config.operator_text_model) if m):
+        order = local_llm.in_turn((model, config.operator_text_model))
+        for candidate in order:
             effort = catalog.thinking(candidate, reasoning_effort)
             need_tokens = max(max_tokens, OPERATOR_MODEL_MIN_TOKENS) if effort else max_tokens
             text, used = self._call_llm(system_prompt, user_prompt, max_tokens=need_tokens,
@@ -473,16 +544,22 @@ class LLMTransport:
             if text or used == "offline":
                 return text, used
         # Also when the budget left is too small for that model: he still gets an answer.
-        return self._call_llm(system_prompt, user_prompt, max_tokens=max_tokens, **extra)
+        if not any(local_llm.is_local(m) for m in order):
+            return self._call_llm(system_prompt, user_prompt, max_tokens=max_tokens, **extra)
+        text, used = None, "failed"
+        for candidate in local_llm.in_turn((*order, config.primary_text_model, config.fallback_text_model)):
+            if candidate not in order:
+                text, used = self._call_llm(system_prompt, user_prompt, max_tokens=max_tokens, model_override=candidate, **extra)
+                if text:
+                    break
+        return text, used
 
     def call_orchestrator_llm(self, system_prompt: str, user_prompt: str, *, allow_premium: bool = True) -> Tuple[Optional[str], str]:
         """One decision about her own wakeup: the strongest affordable model, then cheaper ones."""
         premium = [config.orchestrator_model, config.post_text_model] if allow_premium else []
         self.last_orchestrator_cost = 0.0
         model = "failed"
-        for candidate in dict.fromkeys(premium + [config.primary_text_model, config.fallback_text_model]):
-            if not candidate:
-                continue
+        for candidate in local_llm.in_turn(premium + [config.primary_text_model, config.fallback_text_model]):
             self.last_call_cost = 0.0
             text, model = self._call_llm(system_prompt, user_prompt, max_tokens=4000, model_override=candidate,
                                          reasoning_effort=config.mind_effort, timeout=90, keep="mind", private=True)

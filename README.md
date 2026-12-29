@@ -1,3 +1,5 @@
+<img src="studio/page/logo.svg" alt="" width="72" height="72">
+
 # Unscriptle
 
 An empty, openly artificial character that lives on its own. Nobody scripts it: it talks with you privately on Telegram, posts on Bluesky if you want it to, remembers, has moods, and decides for itself what to do. This repository has no character in it. You make one.
@@ -8,7 +10,7 @@ An empty, openly artificial character that lives on its own. Nobody scripts it: 
 
 ## Start
 
-You need [Python](https://www.python.org/downloads/) 3.11 or newer, an [OpenRouter](https://openrouter.ai) key and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and a Bluesky account are optional.
+You need [Python](https://www.python.org/downloads/) 3.11 or newer, an [OpenRouter](https://openrouter.ai) key or a [model on your own computer](#a-model-on-your-own-computer), and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and a Bluesky account are optional.
 
 **1. Open Studio**, the local page where you make the persona.
 
@@ -25,7 +27,7 @@ python studio.py
 
 It opens in your browser and runs only on your own computer. The address is new each time, so open it from the Studio window, not from a bookmark. Leave that window open while a character runs.
 
-**2. Fill in the steps.** Give the character a name; it gets a folder of its own. Then:
+**2. Fill in the steps.** Give the character a name; it gets a folder of its own. Or press **Create from a character card** and pick a card from SillyTavern or a similar program (PNG, JSON or CHARX): Studio fills in what the card says, and you check it and add a birthday. Then:
 
 | Step | What you do there |
 | --- | --- |
@@ -33,8 +35,9 @@ It opens in your browser and runs only on your own computer. The address is new 
 | Character | What they are like, in your own words |
 | Private chat | Who you are to them, and the Telegram bot |
 | Appearance (optional) | Reference pictures and the Kie key |
-| Accounts | The OpenRouter key, and Bluesky if you use it |
-| Settings (optional) | Spending limits, models, what is allowed |
+| Accounts | The OpenRouter key if a model runs there, and Bluesky if you use it |
+| Settings (optional) | Spending limits, models, a local model, what is allowed |
+| Test chat (optional) | Try the character out in the browser, before or without Telegram |
 | Launch | Creates the memory, then starts and stops the character |
 
 **3. Save the memory key** in a password manager. It is the only key to the persona's memory, and nobody can restore it. On Windows a button on the Launch page shows it in a window of its own. Elsewhere: `python scripts/maintain.py show-memory-key`.
@@ -55,8 +58,9 @@ With several characters, add `--persona NAME` to every command. Studio's last pa
 | --- | --- |
 | Stop the persona | **Stop** on the Launch page in Studio, or Ctrl+C in the Studio window: that stops everyone started there and closes Studio. In a terminal of its own: Ctrl+C, then wait for "Stopped; everything is saved." |
 | Change who they are, or a setting | Change it in Studio, or edit the files in `persona/`. Then stop and start the persona |
-| Update the program | Studio says when there is a new version. Stop the persona, close Studio, run `git pull`, then start again. Without `start-studio.bat`, also run `pip install -r requirements.txt` |
+| Update the program | Studio says when there is a new version and shows what is in the [changelog](CHANGELOG.md). Stop the persona, close Studio, run `git pull`, then start again. Without `start-studio.bat`, also run `pip install -r requirements.txt` |
 | Update without Git | Unpack the [new ZIP](https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip) into a new folder, and move `characters/` from the old one into it. `start-studio.bat` installs the rest; elsewhere run `pip install -r requirements.txt` there |
+| Try something out | **Test chat** in Studio works like the chat on Telegram, with a memory of its own that is deleted afterwards. It uses the same models as the real chat and costs the same |
 | See how it is running | Send `/health` to the bot. It is free |
 | See what it feels, and why | Send `/feelings` to the bot. It is free too |
 | Leave it on day and night | Use a small server: [deploy/README_VPS.md](deploy/README_VPS.md) |
@@ -69,7 +73,7 @@ The persona lives only while the Studio window it was started from, or its own `
 - **Bluesky, if you want it.** Posts, replies, quotes, likes, follows and direct messages, each decided in the moment, with a second model checking a text before it goes out.
 - **A life.** Home, work, friends and past start undecided. The persona chooses them, keeps them consistent, meets fictional people who know each other and have lives of their own, returns to recurring places, experiences delayed consequences from earlier events, and has things happen to it by chance.
 - **Real time and weather.** Both come from the place it lives in. Until its home names a town, they come from the city of its time zone. Studio suggests the time zone of your computer; choose another if the persona lives elsewhere.
-- **Photos.** Made by Kie.ai from your reference pictures, with optional local ComfyUI fallback and Seedream 5.5 fallback if GPT Image refuses; see below.
+- **Photos.** Made by Kie.ai from your reference pictures, with optional local ComfyUI fallback and Seedream 5.5 fallback if GPT Image refuses; see below. [docs/COMFYUI.md](docs/COMFYUI.md) explains how to use your own ComfyUI.
 - **An encrypted memory.** One file, `data/vault.enc`, opened only by your memory key, with rolling encrypted daily snapshots under `data/snapshots/` created during nightly consolidation. Search uses disposable local SQLite FTS5 (`memory_index.db`), with optional local multilingual vector recall when `SEMANTIC_MEMORY=true`.
 
 ## Photos
@@ -85,6 +89,18 @@ Without reference pictures the persona takes no selfies. Two are needed: the **f
 ## What it costs
 
 You pay the services directly: OpenRouter for thinking and writing, Kie.ai a few cents per photo. The limits are $5 a day and $60 a month unless you change them in Studio, and everything paid stops when one is reached.
+
+### A model on your own computer
+
+Text can also come from [LM Studio](https://lmstudio.ai), [llama.cpp](https://github.com/ggml-org/llama.cpp) or [Ollama](https://ollama.com). That is free, and what it reads stays with you. Start the server in that program, then press **Find local models** under Settings in Studio.
+
+- **For everything:** fill in "Model for everything". Then no OpenRouter key is needed, unless web search is on.
+- **For some steps:** leave that empty and write `local/NAME` at the steps you want, such as the private chat.
+- **Load it with room for 32,768 tokens or more.** LM Studio calls this the context length, `llama-server` has `-c 32768`, and Ollama reads `OLLAMA_CONTEXT_LENGTH`. Ollama often starts with much less, and then the character forgets what stood at the beginning.
+- **To see pictures,** the model has to be made for that. Otherwise give "Looking at pictures" another one.
+- **Nothing moves to the cloud by itself.** If the local model does not answer, the character waits and tries again later.
+
+Small models write less well and keep to a character less closely than the large ones online. The computer with the model has to stay on. Photos still come from Kie.ai or ComfyUI.
 
 ## What is fixed
 

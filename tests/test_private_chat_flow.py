@@ -353,6 +353,45 @@ class TestAnsweringLater(TestWaitingMessages):
         self.assertEqual(read_json(self.queue, {}), {})
 
 
+class TestMadeUpMarkers(unittest.TestCase):
+    """A local model ended a text with [PHOTO_SENT] when a photo was due (operator, 2026-12-29). Nobody types that."""
+
+    def drafts(self, *texts, directive=None):
+        with patch.object(OperatorChannel, "history", return_value=[]), \
+             patch.object(generator, "_build_private_system_prompt", return_value="SYS"), \
+             patch("agent.continuity.ContinuityStore.context", return_value=[]), \
+             patch.object(generator, "_call_operator_llm", side_effect=[(t, "m") for t in texts]) as call:
+            return generator.generate_operator_reply("send me one", build_environment_context(), directive or dict(CHAT)), call
+
+    ORDER = {**CHAT, "is_order": True, "action_type": "SEND_PRIVATE_PHOTO", "topic_hint": "x"}
+
+    def test_the_marker_never_goes_out(self):
+        for marker in ("[PHOTO_SENT]", "[Photo sent]", "[image: her on the sofa]", "**[SELFIE_ATTACHED]**", "[SEND_PRIVATE_PHOTO]", "[selfie]"):
+            for between in ("\n\n", " ", "\n||\n"):
+                with self.subTest(marker=marker, between=between):
+                    (text, _), _ = self.drafts(f"One second...{between}{marker}", directive=self.ORDER)
+                    self.assertEqual(text, "One second...")
+
+    def test_brackets_she_types_herself_stay(self):
+        for text in ("[edit: typo]", "he said [quote] and left", "it's [OK]", "arr[0] is wrong", "i took a photo [badly]", "[] <3"):
+            self.assertEqual(self.drafts(text)[0][0], text)
+
+    def test_only_a_marker_for_a_photo_that_is_due_means_no_words(self):
+        from agent.private_writing import LEFT_UNANSWERED
+        self.assertEqual(self.drafts("[PHOTO_SENT]", directive=self.ORDER)[0], ("", LEFT_UNANSWERED))
+
+    def test_without_a_photo_coming_she_writes_it_again(self):
+        (text, _), call = self.drafts("here you go\n\n[PHOTO_SENT]", "not now, i look terrible")
+        self.assertEqual(text, "not now, i look terrible")
+        self.assertIn("none is being made", call.call_args.args[0])
+        self.assertEqual(self.drafts("[PHOTO_SENT]", "nah")[0][0], "nah")
+
+    def test_one_that_went_out_before_is_not_shown_to_her_again(self):
+        from agent.private_writing import _without_her_habits
+        rows = [{"inbound": "a", "reply": "One second...\n\n[PHOTO_SENT]"}, {"inbound": "b", "reply": "[PHOTO_SENT]"}]
+        self.assertEqual([r["reply"] for r in _without_her_habits(rows)], ["One second...", ""])
+
+
 class TestHerChoiceNotToAnswer(unittest.TestCase):
     def draft(self, text, directive=None):
         with patch.object(OperatorChannel, "history", return_value=[]), \

@@ -13,7 +13,7 @@ import pathlib
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-from . import places, safe_http, sealed
+from . import local_llm, places, safe_http, sealed
 from .persona import EXISTS, PERSONA, problems
 
 safe_http.install()
@@ -80,6 +80,12 @@ def _get_float(key: str, default: float) -> float:
         return default
 
 
+def _text_model(key: str, default: str) -> str:
+    """The model for one step: the one set for it, else the local one for everything, else the usual one at OpenRouter."""
+    everywhere = local_llm.bare(_get_str("LOCAL_LLM_MODEL", ""))
+    return _get_str(key, local_llm.LOCAL + everywhere if everywhere else default)
+
+
 def _default_custom_feeds() -> List[str]:
     raw = os.environ.get("BSKY_CUSTOM_FEEDS", "").strip()
     if raw:
@@ -108,14 +114,20 @@ class AgentConfig:
     monthly_ai_budget: float = field(default_factory=lambda: _get_float("MONTHLY_AI_BUDGET", 60.00))
 
     # --- Model Configuration ---
-    # Text generation runs EXCLUSIVELY via OpenRouter API
+    # Text runs at OpenRouter, or on the owner's own computer for a model called "local/NAME" (agent/local_llm.py).
+    # LOCAL_LLM_MODEL does every step that has no model of its own set.
+    local_llm_url: str = field(default_factory=lambda: local_llm.address(os.environ.get("LOCAL_LLM_URL")))
+    local_llm_model: str = field(default_factory=lambda: local_llm.bare(_get_str("LOCAL_LLM_MODEL", "")))
+    # Off: a model that can think first is asked not to. One message takes several steps, and thinking at home is slow.
+    local_llm_thinking: bool = field(default_factory=lambda: _get_bool("LOCAL_LLM_THINKING", False))
+    local_llm_timeout: int = field(default_factory=lambda: _get_int("LOCAL_LLM_TIMEOUT", 300))  # seconds for one answer; 0 waits as long as it takes
     # Anthropic Claude Haiku 5.5 for nuanced, intelligent persona writing at 20x lower cost than Sonnet 5.5
     primary_text_model: str = field(
-        default_factory=lambda: _get_str("PRIMARY_TEXT_MODEL", "anthropic/claude-haiku-5.5")
+        default_factory=lambda: _text_model("PRIMARY_TEXT_MODEL", "anthropic/claude-haiku-5.5")
     )
     # Her own posts are few, so they can use a stronger writer than high-volume replies.
     post_text_model: str = field(
-        default_factory=lambda: _get_str("POST_TEXT_MODEL", "anthropic/claude-sonnet-5.6")
+        default_factory=lambda: _text_model("POST_TEXT_MODEL", "anthropic/claude-sonnet-5.6")
     )
     # Optional override for direct replies/quotes/DMs (empty defaults to primary_text_model).
     reply_text_model: str = field(
@@ -128,16 +140,16 @@ class AgentConfig:
     # How long her mind thinks about one moment.
     mind_effort: str = field(default_factory=lambda: _get_str("MIND_EFFORT", "low"))
     # OpenRouter model that plays the fictional people, places, ripples, and chance in her life (cross-family for separation).
-    people_model: str = field(default_factory=lambda: _get_str("PEOPLE_MODEL", "x-ai/grok-4.20"))
+    people_model: str = field(default_factory=lambda: _text_model("PEOPLE_MODEL", "x-ai/grok-4.20"))
     people_every_hours: float = field(default_factory=lambda: _get_float("PEOPLE_EVERY_HOURS", 1.0))
     # How many things happen to her by chance in a day, on average; 0 turns chance off.
     chance_events_per_day: float = field(default_factory=lambda: _get_float("CHANCE_EVENTS_PER_DAY", 2.0))
     # How often a feeling comes over her that nothing brought on, in a day, on average; 0 turns this off.
     unprompted_feelings_per_day: float = field(default_factory=lambda: _get_float("UNPROMPTED_FEELINGS_PER_DAY", 1.0))
     # OpenRouter model for emotional appraisal and subtext before replying.
-    feelings_model: str = field(default_factory=lambda: _get_str("FEELINGS_MODEL", "moonshotai/kimi-k3.1-pro"))
+    feelings_model: str = field(default_factory=lambda: _text_model("FEELINGS_MODEL", "moonshotai/kimi-k3.1-pro"))
     # OpenRouter model for narrow JSON classifiers (directive parsing, photo-promise check).
-    classifier_model: str = field(default_factory=lambda: _get_str("CLASSIFIER_MODEL", "anthropic/claude-haiku-5.5"))
+    classifier_model: str = field(default_factory=lambda: _text_model("CLASSIFIER_MODEL", "anthropic/claude-haiku-5.5"))
     # Optional local voice-note transcription via faster-whisper (off by default).
     voice_stt: bool = field(default_factory=lambda: _get_bool("VOICE_STT", False))
     voice_stt_model: str = field(default_factory=lambda: _get_str("VOICE_STT_MODEL", "small"))
@@ -149,7 +161,7 @@ class AgentConfig:
     # OpenRouter model for everything written to the operator on Telegram (private side)
     # and for private photo scenes. Bluesky never uses it.
     operator_text_model: str = field(
-        default_factory=lambda: _get_str("OPERATOR_TEXT_MODEL", "moonshotai/kimi-k3.1-pro")
+        default_factory=lambda: _text_model("OPERATOR_TEXT_MODEL", "moonshotai/kimi-k3.1-pro")
     )
     # OpenRouter API Endpoint (supports https://openrouter.ai/api/v1 or https://eu.openrouter.ai/api/v1)
     openrouter_base_url: str = field(
@@ -157,7 +169,7 @@ class AgentConfig:
     )
     # Secondary resilient fallback on OpenRouter
     fallback_text_model: str = field(
-        default_factory=lambda: _get_str("FALLBACK_TEXT_MODEL", "deepseek/deepseek-v4.1-flash")
+        default_factory=lambda: _text_model("FALLBACK_TEXT_MODEL", "deepseek/deepseek-v4.1-flash")
     )
     # Image generator models via Kie.ai API (GPT Image 2.6 Sunburst)
     kie_image_model: str = field(
@@ -186,7 +198,7 @@ class AgentConfig:
     # --- the mind: one decision per wakeup; false pauses her own wakeups (Telegram and forced actions keep working) ---
     enable_wakeups: bool = field(default_factory=lambda: _get_bool("ENABLE_WAKEUPS", True))
     orchestrator_model: str = field(
-        default_factory=lambda: _get_str("ORCHESTRATOR_MODEL", "anthropic/claude-opus-5.6")
+        default_factory=lambda: _text_model("ORCHESTRATOR_MODEL", "anthropic/claude-opus-5.6")
     )
     # Her own wakeups switch to the cheaper models past this, so they never use up what is needed to answer him.
     wakeup_daily_budget: float = field(default_factory=lambda: _get_float("WAKEUP_DAILY_BUDGET", 1.50))
@@ -200,14 +212,16 @@ class AgentConfig:
     wakeup_max_telegram_per_day: int = field(default_factory=lambda: _get_int("WAKEUP_MAX_TELEGRAM_PER_DAY", 0))
     wakeup_max_telegram_photos_per_day: int = field(default_factory=lambda: _get_int("WAKEUP_MAX_TELEGRAM_PHOTOS_PER_DAY", 0))
     enable_continuity: bool = field(default_factory=lambda: _get_bool("ENABLE_CONTINUITY", True))
-    vision_model: str = field(default_factory=lambda: _get_str("VISION_MODEL", "anthropic/claude-haiku-5.5"))
+    vision_model: str = field(default_factory=lambda: _text_model("VISION_MODEL", "anthropic/claude-haiku-5.5"))
 
     # --- Bluesky Credentials ---
+    # While Studio tries the persona out (studio/chat.py) there is no Bluesky, and Telegram is a stand-in on this computer.
+    test_chat: str = field(default_factory=places.test_chat)
     bsky_handle: str = field(
-        default_factory=lambda: _get_str("BSKY_HANDLE", PERSONA["handle"])
+        default_factory=lambda: "" if places.test_chat() else _get_str("BSKY_HANDLE", PERSONA["handle"])
     )
     bsky_app_password: str = field(
-        default_factory=lambda: os.environ.get("BSKY_APP_PASSWORD", "")
+        default_factory=lambda: "" if places.test_chat() else os.environ.get("BSKY_APP_PASSWORD", "")
     )
     bsky_xrpc_base: str = field(
         default_factory=lambda: _get_str("BSKY_XRPC_BASE", "https://bsky.social/xrpc")
@@ -289,6 +303,10 @@ class AgentConfig:
         return self.wakeup_max_images_per_day or math.inf
 
     @property
+    def telegram_api(self) -> str:
+        return self.test_chat or "https://api.telegram.org"
+
+    @property
     def uses_bluesky(self) -> bool:
         """Whether there is a Bluesky account. Half of one counts: is_operational() then refuses to start, so a lost
         password never turns into a life without the account. Offline no password is loaded and the handle decides."""
@@ -307,6 +325,8 @@ class AgentConfig:
         wrong = problems(PERSONA)
         if wrong:
             return False, "persona.json needs attention: " + "; ".join(f"{k}: {v}" for k, v in wrong.items())
+        if not self.local_llm_url and any(local_llm.is_local(getattr(self, role.lower())) for role in local_llm.ROLES):
+            return False, "A local model is chosen, but LOCAL_LLM_URL is not an address on this computer or in your own network."
         if self.uses_bluesky and not (self.bsky_handle and self.bsky_app_password):
             return False, "The Bluesky account needs both its handle and its app password, or neither (BSKY_HANDLE / BSKY_APP_PASSWORD)."
         if not self.uses_bluesky and not (self.telegram_bot_token and self.telegram_chat_id):

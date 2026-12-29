@@ -302,11 +302,11 @@ class MindStateStore:
     def take_news(self, news: list, at: dt.datetime, happened: str = "", *,
                   place_news: list = (), new_ripples: list = (), resolved_ripples: list = ()) -> None:
         """What happened in their own lives, what they said to her, place updates, ripples, and what chance brought her."""
-        from .her_people import HAPPENED
+        from .her_people import past_month
 
         def change(d):
             if happened:
-                d["happened"] = (d["happened"] + [{"what": happened[:300], "at": at.isoformat(), "new": True}])[-HAPPENED:]
+                d["happened"] = past_month(d["happened"] + [{"what": happened[:300], "at": at.isoformat(), "new": True}], at)
             valid_ids = {p["id"] for p in d["people"] if isinstance(p, dict) and p.get("id")}
             for row in news:
                 for p in d["people"]:

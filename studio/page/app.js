@@ -3,7 +3,7 @@
 const token = document.querySelector("meta[name=studio-token]").content;
 const main = document.getElementById("main"), note = document.getElementById("note");
 // The address names the character and the step, so a reload or a second tab stays with the same one.
-let state, chosen = "", step = "", dirty = false, noteTimer;
+let state, chosen = "", step = "", dirty = false, card = null, noteTimer;  // card: one that was read and is not saved yet
 
 function el(tag, attrs = {}, ...inside) {
   const node = document.createElement(tag);
@@ -168,28 +168,60 @@ function form(title, lead, save, ...parts) {
 
 const persona = (changes) => ask("persona", { ...state.persona, ...changes });
 
+/** Reads a character card. It only fills in the form: nothing is saved before Save is pressed. */
+const readCard = (then) => {
+  const pick = el("input", { type: "file", accept: ".png,.json,.charx", hidden: true, onchange: async () => {
+    const file = pick.files[0];
+    pick.value = "";
+    if (file) try { await then(await ask("card", file, true)); } catch (error) { say(error.message); }
+  } });
+  return pick;
+};
+
+/** What the card says about the character, to change before it is kept, and what else is in it. */
+function fromCard() {
+  const box = area("personality", "Character", "Shapes every decision and the private chat. Shorten it to what makes them who they are.", card.personality, { class: "tall" });
+  const add = (one, row) => { const to = box.querySelector("textarea"); to.value = [to.value.trim(), one.text].filter(Boolean).join("\n\n"); row.remove(); changed(); say("Added to the text above."); };
+  return part("From the card", "Greetings, example lines and instructions for the model stay out: this character speaks for itself.", box,
+    card.more.length > 0 && el("details", { class: "more" }, el("summary", {}, `Also in the card (${card.more.length})`),
+      el("p", { class: "help" }, "A scene or facts about their world. Characters here choose their own home, work and friends, so add only what has to be true from the start."),
+      el("ul", { class: "rows" }, ...card.more.map((one) => {
+        const row = el("li", {}, el("div", {}, el("strong", {}, one.title), el("p", { class: "help said" }, one.text)), el("button", { type: "button", class: "button small", "aria-label": `Add: ${one.title}`, onclick: () => add(one, row) }, "Add"));
+        return row;
+      }))));
+}
+
 function who() {
-  const p = state.persona, picked = new Set(p.languages);
+  const fresh = !state.exists && card, p = fresh ? { ...state.persona, full_name: card.name, given_name: card.given_name, pronouns: card.pronouns || state.persona.pronouns } : state.persona, picked = new Set(p.languages);
   const languages = el("fieldset", { "data-group": "languages" }, el("legend", { class: "skip" }, "Languages"),
     el("div", { class: "picks" }, ...Object.entries(state.options.languages).map(([code, name]) =>
       el("label", { class: "tick" }, el("input", { type: "checkbox", value: code, checked: picked.has(code) }), name))));
   const bundle = el("input", { type: "file", accept: ".zip", hidden: true, onchange: (e) => e.target.files[0] && act(() => ask("import", e.target.files[0], true), "Imported.") });
-  form("Identity", "The facts on paper. Home, work, friends and the past are left open: the persona decides those while living.", () => {
+  const cards = readCard((found) => { card = found; draw(); });
+  form("Identity", "The facts on paper. Home, work, friends and the past are left open: the persona decides those while living.", async () => {
     const v = values();
     const spoken = [...languages.querySelectorAll("input:checked")].map((box) => box.value);
     // The first language stays first: it is the one used when nothing else decides.
     spoken.sort((a, b) => (p.languages.indexOf(a) + 1 || 99) - (p.languages.indexOf(b) + 1 || 99));
-    return persona({ ...v, handle: v.handle.trim().replace(/^@/, ""), languages: spoken });
+    const { personality, ...facts } = v;
+    if (fresh) state = (await prompts({ personality })).state;
+    const saved = await persona({ ...facts, handle: v.handle.trim().replace(/^@/, ""), languages: spoken });
+    if (fresh && !Object.keys(saved.errors).length) card = null;
+    return saved;
   },
-  state.exists ? null : el("p", { class: "notice" }, "Already have a persona file? ", el("button", { type: "button", class: "link", onclick: () => bundle.click() }, "Import it"), bundle),
+  state.exists ? null : fresh ? el("p", { class: "notice" }, "Filled in from the card. Check it, add a birthday, then save. ", el("button", { type: "button", class: "link", onclick: () => { card = null; dirty = false; draw(); say(`The folder is still called ${state.name}. You can rename it under Launch.`); } }, "Start without it"))
+    : el("p", { class: "notice" }, "Already have a character? ", el("button", { type: "button", class: "link", onclick: () => cards.click() }, "Import a character card"), " (PNG, JSON or CHARX) or ",
+      el("button", { type: "button", class: "link", onclick: () => bundle.click() }, "a file exported from Studio"), ".", bundle, cards),
+  fresh && fromCard(),
   part("Name", "How the persona is called, in full and every day.",
-    el("div", { class: "pair" }, text("full_name", "Full name", "", state.exists ? p.full_name : ""), text("given_name", "Everyday name", "", state.exists ? p.given_name : ""),
+    el("div", { class: "pair" }, text("full_name", "Full name", "", state.exists || fresh ? p.full_name : ""), text("given_name", "Everyday name", "", state.exists || fresh ? p.given_name : ""),
       text("native_name", "Name in another script", "Optional, such as 하미라.", p.native_name), choice("pronouns", "Pronouns", "", p.pronouns, state.options.pronouns.map((o) => [o, o])))),
   part("Age and place", "",
-    el("div", { class: "pair" }, field("birthday", "Birthday", "Has to be 18 or older.", el("input", { type: "date", value: state.exists ? p.birthday : "" })),
+    el("div", { class: "pair" }, field("birthday", "Birthday", fresh && card.age ? `Has to be 18 or older. The card says ${card.age}.` : "Has to be 18 or older.", el("input", { type: "date", value: state.exists ? p.birthday : "" })),
       zone("home_timezone", "Time zone at the start", "The nearest city in their country. Gives their clock and weather until their home names a town.", state.exists ? p.home_timezone : hereZone() || p.home_timezone))),
   part("Bluesky", "Optional: a public account made for this persona. Without one they only talk with you on Telegram.", text("handle", "Handle", "Empty for none, or such as name.bsky.social. Letters, digits and hyphens only.", p.handle)),
   part("Languages", "What they read and write in public. Posts in other languages are passed over.", languages));
+  if (fresh) changed();
 }
 
 const prompts = (changes) => ask("prompts", { ...state.prompts, ...changes });
@@ -284,7 +316,7 @@ function looks() {
 
 function accountsStep() {
   const results = el("ul", { class: "rows checks", hidden: true });
-  const names = { bluesky: "Bluesky", openrouter: "OpenRouter", telegram: "Telegram" };
+  const names = { bluesky: "Bluesky", openrouter: "OpenRouter", local: "Local model", telegram: "Telegram" };
   const check = async (event) => {
     const button = event.target;
     button.disabled = true;
@@ -297,14 +329,15 @@ function accountsStep() {
   };
   form("Accounts", "Keys are stored encrypted on this computer, and only your account on it can open them. Studio never shows them again and sends them only to the service they belong to.",
     () => ask("keys", values()),
-    part("OpenRouter", "Pays for thinking and writing.", secret("OPENROUTER_API_KEY", "API key", "From openrouter.ai, under Keys.")),
+    part("OpenRouter", "Pays for thinking and writing.", secret("OPENROUTER_API_KEY", "API key", "From openrouter.ai, under Keys."),
+      el("p", { class: "help" }, "Or use a model on your own computer, free and without a key: under Settings, Local model.")),
     part("Bluesky", "Optional. Leave it empty if you only want to chat on Telegram. The persona labels this account as a bot by itself. Say in the profile that it is an AI.",
       secret("BSKY_APP_PASSWORD", "App password", "In Bluesky: Settings, Privacy and security, App passwords. Allow direct messages. Never use your real password.")),
     part("Connection test", "Asks each service once. It is free, and nothing is posted or sent.",
       el("div", { class: "line" }, el("button", { type: "button", class: "button", onclick: check }, "Test the accounts"), el("span", { class: "help" }, "Tests what is typed above, or else what is saved.")), results));
 }
 
-const GROUPS = { Spending: "How much the persona may spend.", Models: "OpenRouter model names. Empty keeps the one shown.", "What is allowed": "What the persona may do without asking.", "Local extras": "Optional features that run on this computer. Off by default.", Life: "" };
+const GROUPS = { Spending: "How much the persona may spend.", "Local model": "Optional. Text from a model on your own computer, through LM Studio, llama.cpp or Ollama. It is free, and what it reads stays with you.", Models: "OpenRouter model names, or local/NAME for a local one. Empty keeps the one shown.", "What is allowed": "What the persona may do without asking.", "Local extras": "Optional features that run on this computer. Off by default.", Life: "" };
 
 function limits() {
   const groups = new Map();
@@ -314,7 +347,48 @@ function limits() {
     // A switch left as the program has it is not written down, like an empty field.
     for (const s of state.settings) if (s.kind === "bool") v[s.name] = v[s.name] === s.default ? "" : String(v[s.name]);
     return ask("settings", v);
-  }, ...[...groups].map(([name, rows]) => part(name, GROUPS[name], el("div", { class: "rows" }, ...rows.map(setting)))));
+  }, ...[...groups].map(([name, rows]) => part(name, GROUPS[name], name === "Local model" && findLocal(), name === "Local extras" && testComfy(), el("div", { class: "rows" }, ...rows.map(setting)))));
+}
+
+/** Asks the local programs what they have. "Use" only fills in the two fields; Save keeps them. */
+/** Asks ComfyUI whether the workflow typed below would work. No picture is made. */
+function testComfy() {
+  const results = el("ul", { class: "rows checks", hidden: true }), typed = (name) => main.querySelector(`[data-name="${name}"]`).value;
+  const off = el("p", { class: "notice care", hidden: true }, el("strong", {}, "ComfyUI is off. "), "The URL is empty, so the workflow and LoRA below are not used. Usually it is http://127.0.0.1:8188.");
+  const told = () => { if (off.isConnected) off.hidden = Boolean(typed("COMFYUI_URL").trim()) || !(typed("COMFYUI_WORKFLOW").trim() || typed("COMFYUI_LORA").trim()); };
+  setTimeout(() => { told(); off.closest(".part")?.addEventListener("input", told); });
+  const test = async (event) => {
+    const button = event.target;
+    button.disabled = true;
+    try {
+      const { rows } = await ask("comfyui", { url: typed("COMFYUI_URL"), workflow: typed("COMFYUI_WORKFLOW"), lora: typed("COMFYUI_LORA") });
+      results.hidden = false;
+      results.replaceChildren(...rows.map((one) => el("li", {}, mark(one.ok, "!"), el("div", {}, one.says))));
+    } catch (error) { say(error.message); }
+    button.disabled = false;
+  };
+  return el("div", { class: "found" }, el("div", { class: "line" }, el("button", { type: "button", class: "button", onclick: test }, "Test ComfyUI"),
+    el("span", { class: "help" }, "Tests what is typed below. No picture is made.")), off, results);
+}
+
+function findLocal() {
+  const list = el("ul", { class: "rows checks", hidden: true }), field = (name) => main.querySelector(`[data-name="${name}"]`);
+  const use = (server, model) => () => { field("LOCAL_LLM_URL").value = server.url; field("LOCAL_LLM_MODEL").value = model.id; changed(); say("Filled in. Save to keep it."); };
+  const about = (server, model) => [server.app || server.url, model.sees === false && "cannot see pictures",
+    model.context ? `holds ${model.context.toLocaleString("en")} tokens${model.small ? ", too few: load it with 32,768 or more" : ""}` : "not loaded now"].filter(Boolean).join(" · ");
+  const look = async (event) => {
+    const button = event.target;
+    button.disabled = true;
+    try {
+      const { found } = await ask("local-models", { url: field("LOCAL_LLM_URL").value });
+      const rows = found.flatMap((server) => server.models.map((model) => el("li", {}, mark(!model.small, "!"),
+        el("div", {}, model.id.split(/[\\/]/).pop(), el("span", { class: "soft" }, about(server, model))), el("button", { type: "button", class: "button small", onclick: use(server, model) }, "Use"))));
+      list.hidden = false;
+      list.replaceChildren(...(rows.length ? rows : [el("li", {}, mark(false, "!"), el("div", {}, "Nothing found", el("span", { class: "soft" }, "Start LM Studio's server, llama-server or Ollama, then look again.")))]));
+    } catch (error) { say(error.message); }
+    button.disabled = false;
+  };
+  return el("div", { class: "found" }, el("button", { type: "button", class: "button", onclick: look }, "Find local models"), list);
 }
 
 function mark(done, open = "") {
@@ -401,17 +475,153 @@ function start() {
       command("python agent_runner.py --daemon" + which),
       el("p", { class: "help" }, "Ctrl+C stops it and saves. Never run two copies at once.")),
     part("Folder", state.name ? "Everything of this character, apart from the code and from other characters." : "This character lies loose in the program's folder.",
-      el("code", { class: "path" }, state.folder), el("p", { class: "help" }, "Who they are, the keys and the memory. Do not move or delete it while the persona runs.")),
+      el("code", { class: "path" }, state.folder), el("p", { class: "help" }, "Who they are, the keys and the memory. Do not move or delete it while the persona runs."), state.name && renaming()),
     state.exists && part("Export", "One file with who they are, their texts and pictures.",
       el("p", { class: "help" }, "Keys, chats and memories are not in it. The texts about you are, and the file is not encrypted: share it with care."),
       el("div", { class: "line" }, el("button", { type: "button", class: "button", onclick: save }, "Export the persona")))), bar()));
+}
+
+/** Another name for the folder. What the character is called is under Identity. */
+function renaming() {
+  const rename = async (event) => {
+    const button = event.target;
+    button.disabled = true;
+    try {
+      const { id } = await ask("rename", { name: name.value });
+      history.replaceState(null, "", address(id, step));
+      arrive();
+      say("Renamed.");
+    } catch (error) { say(error.message); button.disabled = false; }
+  };
+  const name = el("input", { type: "text", value: state.name, maxLength: 40, autocomplete: "off", "aria-label": "Name of the folder" });
+  return el("div", { class: "field" }, el("div", { class: "line" }, name, el("button", { type: "button", class: "button", onclick: rename }, "Rename the folder")),
+    el("span", { class: "help" }, "Nothing in it changes. Commands with --persona need the new name."));
+}
+
+// --- Test chat ---
+
+const clock = (at) => new Date(at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const inBase64 = (file) => new Promise((done, failed) => {
+  const reader = new FileReader();
+  reader.onload = () => done(reader.result.split(",")[1] || "");
+  reader.onerror = () => failed(new Error("This picture could not be read."));
+  reader.readAsDataURL(file);
+});
+
+/** A chat like the one on Telegram. The character's own program answers, with a memory made for the test. */
+function tryOut() {
+  const name = state.exists ? state.persona.full_name : "The character", photos = new Map();
+  const status = el("span", { class: "help" }), list = el("ol", { class: "talk", "aria-label": "Messages" }), end = el("button", { type: "button", class: "button small", onclick: () => press("test-stop", {}) }, "End test");
+  const said = el("div", { class: "notice care", hidden: true }), hint = el("div", { class: "hint" }), about = el("div", { class: "about-message", hidden: true });
+  const pick = el("input", { type: "file", accept: "image/png,image/jpeg,image/webp", hidden: true, onchange: () => { photo = pick.files[0] || null; editing = null; telling(); words.focus(); } });
+  const words = el("textarea", { rows: "1", maxLength: 4096, "aria-label": "Message", placeholder: "Message", ...PRIVATE, oninput: grow, onkeydown: (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+    if (event.key === "Escape" && (editing || replying || photo)) { clear(); }
+  } });
+  const attach = el("button", { type: "button", class: "button", onclick: () => pick.click() }, "Photo"), go = el("button", { type: "submit", class: "button main" }, "Send");
+  const composer = el("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); send(); } }, about, el("div", { class: "write" }, attach, pick, words, go));
+  let timer, version = -1, now = "", replying = null, editing = null, photo = null, busy = false;
+
+  function grow() { words.style.height = "auto"; const tall = words.scrollHeight + 2; words.style.height = Math.min(tall, 160) + "px"; words.style.overflowY = tall > 160 ? "auto" : "hidden"; }
+  function clear(gone = editing) { replying = editing = photo = null; pick.value = ""; if (gone) words.value = ""; telling(); grow(); }
+  /** What the next message answers, changes or carries. */
+  function telling() {
+    const on = editing || replying;
+    about.hidden = !on && !photo;
+    about.replaceChildren(el("span", {}, editing ? "Edit message" : photo ? `Photo: ${photo.name}` : "Reply", on && el("small", {}, on.text || "Photo")),
+      el("button", { type: "button", class: "link", onclick: () => { clear(); words.focus(); } }, "Cancel"));
+    go.textContent = editing ? "Save" : "Send";
+  }
+  async function press(what, body) {
+    try { show(await ask(what, body)); return true; } catch (error) { say(error.message); return false; }
+  }
+  async function send() {
+    if (busy || (!words.value.trim() && !photo)) return;
+    busy = go.disabled = true;
+    try {
+      const sent = editing ? await press("test-edit", { id: editing.id, text: words.value })
+        : await press("test-say", { text: words.value, reply_to: replying && replying.id, photo: photo && await inBase64(photo) });
+      if (sent) { words.value = ""; clear(null); }
+    } catch (error) { say(error.message); }
+    busy = false;
+    go.disabled = now !== "on" && now !== "starting";
+    words.focus();
+  }
+  function picture(one) {
+    const img = el("img", { alt: one.mine ? "Photo you sent" : `Photo from ${name}` });
+    if (!photos.has(one.id)) photos.set(one.id, ask("test-photo?id=" + one.id).then((data) => URL.createObjectURL(data)));
+    photos.get(one.id).then((url) => { img.src = url; }).catch(() => photos.delete(one.id));
+    img.addEventListener("load", down);
+    return img;
+  }
+  let atEnd = true;
+  function down() { if (atEnd) list.scrollTop = list.scrollHeight; }
+  list.addEventListener("scroll", () => { atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 60; });
+  function bubble(one, all) {
+    const answered = one.reply_to && all.find((other) => other.id === one.reply_to);
+    return el("li", { class: one.mine ? "mine" : "theirs" },
+      el("div", { class: "bubble" }, answered && el("p", { class: "quoted" }, answered.text || "Photo"), one.photo && picture(one), one.text && el("p", { class: "text" }, one.text),
+        el("span", { class: "meta" }, one.edited && "edited ", clock(one.at), one.mine && el("span", { class: "ticks", role: "img", "aria-label": one.read ? "Arrived" : "Sent" }, one.read ? " ✓✓" : " ✓")),
+        one.reaction && el("span", { class: "reaction", role: "img", "aria-label": `${name} reacted with ${one.reaction}` }, one.reaction)),
+      ["on", "starting"].includes(now) && el("span", { class: "do" }, el("button", { type: "button", class: "link", onclick: () => { clear(); replying = one; telling(); words.focus(); } }, "Reply"),
+        one.mine && el("button", { type: "button", class: "link", onclick: () => { clear(); editing = one; words.value = one.text; telling(); grow(); words.focus(); } }, "Edit")));
+  }
+  function show(one) {
+    clearTimeout(timer);
+    timer = setTimeout(look, 1000);
+    const running = ["starting", "on"].includes(one.now);
+    status.textContent = one.typing ? "typing…" : { off: "not running", starting: "starting…", on: "test chat, running", stopping: "ending…", elsewhere: "in use" }[one.now];
+    status.classList.toggle("live", one.typing);
+    end.hidden = !running;
+    composer.hidden = !running;
+    said.hidden = !one.said;
+    said.textContent = one.said;
+    if (one.version === version && one.now === now && !(one.now === "off" && hint.dataset.missing !== one.missing.join())) return;  // a chat that did not change keeps its place and focus
+    if (one.messages.length && version > one.version) atEnd = true;
+    [version, now] = [one.version, one.now];
+    go.disabled = busy || !running;
+    list.replaceChildren(...one.messages.map((message) => bubble(message, one.messages)));
+    hint.dataset.missing = one.missing.join();
+    hint.replaceChildren(...(one.now === "off" ? before(one) : one.now === "stopping" ? [el("p", {}, "The test is ending. This can take a minute.")]
+      : one.messages.length ? [] : [el("p", {}, one.now === "starting" ? "Starting. You can write already." : "Say something, or wait: the character may write first."),
+        el("p", { class: "help" }, "Commands work as on Telegram: /feelings, /life, and /health, which also shows what the test has cost.")]));
+    hint.hidden = !hint.childElementCount;
+    down();
+  }
+  /** What is shown while no test runs. */
+  function before(one) {
+    if (one.missing.length) return [el("h2", {}, "Not ready for a test yet"), el("p", {}, `Still open: ${one.missing.join(", ")}.`), el("p", { class: "help" }, "Telegram, Bluesky and pictures are not needed for this.")];
+    const start = (memory) => async (event) => {
+      event.target.disabled = true;
+      photos.clear();
+      version = -1;
+      if (!await press("test-start", { memory })) event.target.disabled = false; else words.focus();
+    };
+    const again = one.messages.length > 0;  // the chat stays readable above, so this is short then
+    return [el("h2", {}, again ? "The test has ended" : `Try ${name} out`),
+      again && el("p", { class: "help" }, "Its memory is deleted. The chat above stays until you start again or close Studio."),
+      !again && el("p", {}, "It works like the chat on Telegram: one message or several, reactions, answers that come later, or none. Nothing goes to Telegram or Bluesky."),
+      !again && el("p", {}, "The test has a memory of its own, deleted when it ends. The real character never learns of it and can keep running."),
+      !again && el("p", { class: "help" }, "It uses the same models as the real chat and costs the same. Your daily and monthly limits count from zero in a test with an empty memory."),
+      el("div", { class: "line" }, el("button", { type: "button", class: "button main", onclick: start("fresh") }, "Start with an empty memory"),
+        one.can_copy && el("button", { type: "button", class: "button", onclick: start("copy") }, "Start with today's memory"))].filter(Boolean);
+  }
+  const look = async () => {
+    if (!list.isConnected) return leave();
+    try { const one = await ask("test"); if (list.isConnected) show(one); }
+    catch (error) { if (list.isConnected) { version = -1; status.textContent = error.message; timer = setTimeout(look, 4000); } }
+  };
+  function leave() { clearTimeout(timer); for (const url of photos.values()) url.then(URL.revokeObjectURL).catch(() => {}); photos.clear(); }
+  main.replaceChildren(el("div", { class: "chat" }, el("header", {}, el("div", {}, el("h1", {}, name), status), end), said, el("div", { class: "middle" }, list, hint), composer));
+  telling();
+  setTimeout(look);
 }
 
 const steps = [
   { id: "who", label: "Identity", needs: ["persona"], draw: who }, { id: "character", label: "Character", needs: ["character"], draw: character },
   { id: "telegram", label: "Private chat", needs: ["telegram"], draw: telegram }, { id: "looks", label: "Appearance", needs: ["looks"], optional: true, draw: looks },
   { id: "accounts", label: "Accounts", needs: ["bluesky", "openrouter"], draw: accountsStep }, { id: "limits", label: "Settings", needs: [], optional: true, draw: limits },
-  { id: "start", label: "Launch", needs: ["memory"], draw: start }];
+  { id: "try", label: "Test chat", needs: [], optional: true, draw: tryOut }, { id: "start", label: "Launch", needs: ["memory"], draw: start }];
 
 function draw() {
   const done = (one) => one.needs.length > 0 && one.needs.map((id) => state.ready.find((row) => row.id === id)).every((row) => row.done || (!one.optional && !row.needed));
@@ -448,6 +658,7 @@ let visit = 0;
 async function arrive() {
   const [who, at] = location.hash.slice(1).split("/");
   const same = state && chosen && who === encodeURIComponent(chosen);
+  if (!same && state) card = null;  // it was for the character that was open
   const mine = ++visit;
   dirty = false;
   step = at || "";
@@ -489,20 +700,29 @@ function characters(found) {
     event.preventDefault();
     try { open((await ask("new", values())).id, "who"); } catch (error) { showErrors({ name: error.message }); }
   };
+  const cards = readCard(async (found) => {
+    try {
+      const made = await ask("new", { name: values().name.trim() || found.name.slice(0, 40) });
+      card = found;
+      open(made.id, "who");
+    } catch (error) { showErrors({ name: error.message }); }
+  });
   main.replaceChildren(el("div", { class: "content" }, el("h1", {}, "Characters"),
     el("p", { class: "lead" }, "Each character has a folder of its own, apart from the code: who they are, the keys and the memory."),
-    found.characters.length > 0 && part("Open", "The ones on this computer.", el("ul", { class: "rows" }, ...found.characters.map((one) =>
-      el("li", {}, el("div", {}, el("strong", {}, one.name), el("span", { class: "help path" }, one.folder)),
-        el("button", { type: "button", class: "button small", "aria-label": `Open ${one.name}`, onclick: () => open(one.id) }, "Open"))))),
+    found.characters.length > 0 && el("ul", { class: "people" }, ...found.characters.map((one) => el("li", {}, el("button", { type: "button", onclick: () => open(one.id) },
+      el("span", { class: "initial", "aria-hidden": "true" }, [...one.name][0] || "?"), el("span", {}, el("strong", {}, one.name), el("span", { class: "help path" }, one.folder)))))),
     part("New character", "Makes an empty folder, then you fill in the rest.", el("form", { class: "body", noValidate: true, onsubmit: create },
       text("name", "Name", `The folder gets this name, in ${found.folder}. What the character is called comes next and can be different.`, "", { maxLength: 40 }),
-      el("div", { class: "line" }, el("button", { type: "submit", class: "button main" }, "Create"))))));
+      el("div", { class: "line" }, el("button", { type: "submit", class: "button main" }, "Create"),
+        el("button", { type: "button", class: "button", onclick: () => cards.click() }, "Create from a character card"), cards),
+      el("p", { class: "help" }, "Cards from SillyTavern and similar programs: PNG, JSON or CHARX. Without a name above, the folder gets the one on the card.")))));
 }
 
 // --- Updates ---
 
 const updates = document.getElementById("updates"), news = document.getElementById("update");
-const ZIP = "https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip";
+const ZIP = "https://github.com/Protoxid/unscriptle/archive/refs/heads/main.zip", CHANGELOG = "https://github.com/Protoxid/unscriptle/blob/main/CHANGELOG.md";
+const version = document.querySelector('meta[name="studio-version"]').content, usual = version ? `Version ${version}` : "Updates";
 let update = null;  // what GitHub said; null while nobody asked
 // A browser can forbid a page to remember anything: then it looks each time.
 const looking = () => { try { return localStorage.getItem("updates") !== "off"; } catch { return true; } };
@@ -512,9 +732,9 @@ async function look() {
     const answer = await fetch("/api/update", { headers: { "X-Studio-Token": token } });
     if (!answer.ok) throw new Error();
     update = await answer.json();
-  } catch { update = { status: "unknown", how: "", changes: [], more: 0 }; }
+  } catch { update = { status: "unknown", how: "", releases: [] }; }
   const there = update.status === "new";
-  updates.textContent = there ? "New version available" : "Updates";
+  updates.textContent = there ? "New version available" : usual;
   updates.classList.toggle("news", there);
   if (news.open) tell();
 }
@@ -523,6 +743,7 @@ function howTo(how) {
   const install = el("div", {}, el("p", { class: "help" }, "Not needed if you open Studio with start-studio.bat: it installs by itself."), command("pip install -r requirements.txt"));
   const stop = el("li", {}, el("span", {}, "Press Ctrl+C in the Studio window and wait for “Closed.” It stops the characters you started here first. Stop one that runs in a window of its own the same way."));
   const start = el("li", {}, el("span", {}, "Start Studio and your character again."));
+  if (how === "other") return el("p", {}, "This copy came from somewhere else or has changes of its own. Update it the way you got it.");
   if (how === "git") return el("ol", { class: "guide" }, stop, el("li", {}, el("div", {}, "In the program's folder, run:", command("git pull"), install)), start);
   return el("ol", { class: "guide" }, stop,
     el("li", {}, el("span", {}, el("a", { href: ZIP, target: "_blank", rel: "noopener noreferrer" }, "Download the new version"), " and unpack it into a new folder.")),
@@ -534,22 +755,23 @@ function tell() {
   const says = !update ? (looking() ? "Looking…" : "Studio does not look for new versions.")
     : update.status === "new" ? "Your characters, keys and memories stay as they are."
     : update.status === "latest" ? "You have the newest version."
-    : update.how === "other" ? "This copy cannot be compared with the one on GitHub: it came from somewhere else, or was changed."
     : "GitHub could not be asked. Try again later.";
   const fresh = update && update.status === "new";
-  news.replaceChildren(el("h2", { id: "update-title" }, fresh ? "New version available" : "Updates"), el("p", {}, says),
-    ...(fresh ? [el("h3", {}, "What changed"), el("ul", { class: "changes" }, ...update.changes.map((one) => el("li", {}, one)), update.more > 0 && el("li", {}, `and ${update.more} more`)),
+  news.replaceChildren(el("h2", { id: "update-title" }, fresh ? "New version available" : usual), el("p", {}, fresh ? `You have ${update.version}. ${says}` : says),
+    ...(fresh ? [...update.releases.flatMap((one) => [el("h3", {}, `${one.version}, ${new Date(one.date + "T00:00").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}`),
+        el("ul", { class: "changes" }, ...one.changes.map((change) => el("li", {}, change)))]),
       el("h3", {}, "How to update"), howTo(update.how)] : []),
     el("label", { class: "tick" }, el("input", { type: "checkbox", checked: looking(), onchange: (event) => {
       try { localStorage.setItem("updates", event.target.checked ? "on" : "off"); } catch { say("This browser does not let Studio remember that."); }
       if (event.target.checked && !update) { look(); tell(); }
     } }), "Look for new versions when Studio opens"),
-    el("p", { class: "help" }, "Studio asks GitHub for the latest changes. It sends nothing about you or your characters."),
+    el("p", { class: "help" }, "Studio asks GitHub for the ", el("a", { href: CHANGELOG, target: "_blank", rel: "noopener noreferrer" }, "changelog"), ". It sends nothing about you or your characters."),
     el("div", { class: "line" }, el("button", { type: "button", class: "button", onclick: () => news.close() }, "Close")));
 }
 
 updates.addEventListener("click", () => { tell(); news.append(note); news.showModal(); });
 news.addEventListener("close", () => document.body.append(note));  // a message under an open window would not be seen
+updates.textContent = usual;
 if (looking()) look();
 
 document.getElementById("all").addEventListener("click", () => { if (leaving()) open("", "all"); });
