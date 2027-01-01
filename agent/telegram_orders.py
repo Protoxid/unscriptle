@@ -52,8 +52,9 @@ class TelegramOrders:
             return self._directive_cancel_plan(directive, context, is_dry, dry_run, topic_hint, result)
         if action_type == "LOOK_UP":
             return self._directive_look_up(context, is_dry, dry_run, topic_hint, result)
-        if action_type == "PUBLISH_FANVUE_POST":
-            return self._directive_fanvue_post(directive, context, is_dry, dry_run, topic_hint, result)
+        if action_type == "DO_ON_FANVUE":
+            from .fanvue_orders import carry_out_fanvue_order
+            return carry_out_fanvue_order(self, topic_hint, context, dry_run)
 
         from .bsky_client import bsky_client
 
@@ -99,70 +100,6 @@ class TelegramOrders:
             return {**result, "needs_answer": True}
         sent = self.send_telegram_bubbles(answer, dry_run=dry_run)
         return {**result, "success": bool(sent), "did": ["looked up: " + q for q in looked], **({"told": answer[:800]} if sent else {})}
-
-    def _directive_fanvue_post(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                               topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
-        """Operator order to post from the local Fanvue photo queue without touching Bluesky."""
-        if not config.uses_fanvue:
-            self._tell_not_done(context, "The Fanvue post", "Fanvue is not enabled", dry_run)
-            return result
-        from .fanvue_queue import choose_photo_for_order, mind_snapshot, publish_chosen_post
-        from .generator import generator
-
-        snap = mind_snapshot(limit=20)
-        if snap.get("pending_uncertain"):
-            self._tell_not_done(
-                context,
-                "The Fanvue post",
-                "an earlier Fanvue upload had an uncertain outcome and needs to be checked first",
-                dry_run,
-            )
-            return result
-        upcoming = snap.get("upcoming_photos") or []
-        if not upcoming:
-            self._tell_not_done(context, "The Fanvue post", "the Fanvue photo queue is empty", dry_run)
-            return result
-
-        choice = choose_photo_for_order(upcoming, topic_hint, context, gen=generator)
-        res = publish_chosen_post(
-            context,
-            filename=choice.get("file"),
-            audience=choice.get("audience"),
-            price_cents=choice.get("price"),
-            impulse=topic_hint,
-            dry_run=is_dry,
-        )
-        status = res.get("status")
-        if is_dry and status == "dry_run":
-            print(f"[DRY-RUN] Would publish Fanvue post {res.get('file')} (audience={res.get('audience')}).")
-            return {**result, "success": True, "file": res.get("file"), "audience": res.get("audience")}
-        if status == "posted":
-            result.update({
-                "success": True,
-                "file": res.get("file"),
-                "post_uuid": res.get("post_uuid", ""),
-                "caption": res.get("caption", ""),
-                "remaining": res.get("remaining", 0),
-            })
-            self.report_to_operator(
-                context,
-                f"The ordered post is published on Fanvue ({res.get('file')}, {res.get('remaining', 0)} queued photos left). Caption: {res.get('caption', '')}",
-                f"done. posted to fanvue ({res.get('remaining', 0)} queued photos left).",
-                dry_run=dry_run,
-            )
-            return result
-
-        reasons = {
-            "upload_failed": "uploading the photo to Fanvue failed",
-            "post_failed": "Fanvue rejected the post",
-            "post_uncertain": "the Fanvue post outcome was uncertain so it will not be retried automatically",
-            "caption_unavailable": "its caption could not be written",
-            "held_back": worded("its caption contained something from her private records"),
-            "empty_queue": "the Fanvue photo queue is empty",
-            "pending_uncertain": "an earlier Fanvue upload had an uncertain outcome and needs to be checked first",
-        }
-        self._tell_not_done(context, "The Fanvue post", reasons.get(status, f"status was {status}"), dry_run)
-        return result
 
     def _directive_image_post(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
                 topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:

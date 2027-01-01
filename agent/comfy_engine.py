@@ -828,6 +828,25 @@ def _is_conn_refused(exc: BaseException) -> bool:
     return isinstance(reason, ConnectionRefusedError)
 
 
+def is_comfyui_available(
+    *,
+    base_url: Optional[str] = None,
+    wf_ref: Optional[str] = None,
+    timeout: float = 2.0,
+) -> bool:
+    """Return True when ComfyUI URL/workflow are configured and /system_stats responds HTTP 200."""
+    url = (config.comfyui_url if base_url is None else base_url or "").strip().rstrip("/")
+    wf = (config.comfyui_workflow if wf_ref is None else wf_ref or "").strip()
+    if not url or not wf:
+        return False
+    req = urllib.request.Request(f"{url}/system_stats", headers={"User-Agent": "PersonaBase/1.0"}, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return int(getattr(resp, "status", 0) or 0) == 200
+    except Exception:
+        return False
+
+
 def generate_via_comfyui(
     scene_description: str,
     *,

@@ -244,6 +244,10 @@ def _run_fanvue_post(action, context, executed_notes) -> bool:
         res = publish_chosen_post(
             context,
             filename=fv.get("file"),
+            photos=fv.get("photos", 1),
+            scene_idea=fv.get("scene_idea") or "",
+            text_only=bool(fv.get("text_only")),
+            publish_at=fv.get("publish_at"),
             audience=fv.get("audience"),
             price_cents=fv.get("price"),
             impulse=action.get("impulse", ""),

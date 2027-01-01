@@ -461,7 +461,15 @@ class TestMindFanvueIntegration(unittest.TestCase):
             chosen = mind.valid_actions(decision, {}, limits, bond)
             self.assertEqual(len(chosen), 1)
             self.assertEqual(chosen[0]["type"], "post_fanvue")
-            self.assertEqual(chosen[0]["fanvue"], {"file": "02_evening_robe.png", "audience": "followers-and-subscribers", "price": 500})
+            self.assertEqual(chosen[0]["fanvue"], {
+                "file": "02_evening_robe.png",
+                "photos": 1,
+                "scene_idea": "",
+                "text_only": False,
+                "audience": "followers-and-subscribers",
+                "price": 500,
+                "publish_at": None,
+            })
             self.assertIn("late night tease", mind._wants_to_say(decision))
 
             # Reject invalid audience, price < 300, unlisted file, prompt injection, or can_fanvue=False
@@ -588,97 +596,278 @@ class TestMindFanvueIntegration(unittest.TestCase):
             self.assertEqual([p.name for p in queued_items(qdir, state["posted_files"])], ["01_morning_lace.png"])
 
 
-class TestFanvueOperatorOrders(unittest.TestCase):
-    def test_capabilities_include_fanvue_only_when_enabled_and_not_bluesky_action(self):
+class TestFanvueComfyAndOrders(unittest.TestCase):
+    def _make_queue(self, tmp: str):
+        qdir = pathlib.Path(tmp) / "fanvue_queue"
+        qdir.mkdir()
+        (qdir / "01_morning_lace.png").write_bytes(b"png1")
+        (qdir / "02_evening_robe.png").write_bytes(b"png2")
+        state_path = pathlib.Path(tmp) / "fanvue_state.json"
+        return qdir, state_path
+
+    def test_is_comfyui_available_probe(self):
+        from agent.comfy_engine import is_comfyui_available
+
+        self.assertFalse(is_comfyui_available(base_url="", wf_ref="wf.json"))
+        self.assertFalse(is_comfyui_available(base_url="http://127.0.0.1:8188", wf_ref=""))
+
+        with patch("agent.comfy_engine.urllib.request.urlopen", return_value=_mock_resp({"system": {}}, status=200)) as m:
+            self.assertTrue(is_comfyui_available(base_url="http://127.0.0.1:8188/", wf_ref="wf.json"))
+            self.assertEqual(m.call_args.args[0].full_url, "http://127.0.0.1:8188/system_stats")
+
+        with patch("agent.comfy_engine.urllib.request.urlopen", return_value=_mock_resp({}, status=503)):
+            self.assertFalse(is_comfyui_available(base_url="http://127.0.0.1:8188", wf_ref="wf.json"))
+
+        with patch("agent.comfy_engine.urllib.request.urlopen", side_effect=urllib.error.URLError("refused")):
+            self.assertFalse(is_comfyui_available(base_url="http://127.0.0.1:8188", wf_ref="wf.json"))
+
+    def test_mind_snapshot_reflects_comfyui_availability_even_with_empty_queue(self):
+        from agent.fanvue_queue import mind_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            empty_q = pathlib.Path(tmp) / "empty_q"
+            empty_q.mkdir()
+            state_path = pathlib.Path(tmp) / "state.json"
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"):
+                s_on = mind_snapshot(queue_dir=empty_q, state_path=state_path, comfy_available=True)
+                self.assertTrue(s_on["comfyui_available"])
+                self.assertTrue(s_on["can_post"])
+                self.assertEqual(s_on["queued_count"], 0)
+
+                s_off = mind_snapshot(queue_dir=empty_q, state_path=state_path, comfy_available=False)
+                self.assertFalse(s_off["comfyui_available"])
+                self.assertFalse(s_off["can_post"])
+
+                qdir, sp2 = self._make_queue(tmp)
+                s_pool = mind_snapshot(queue_dir=qdir, state_path=sp2, comfy_available=False)
+                self.assertFalse(s_pool["comfyui_available"])
+                self.assertTrue(s_pool["can_post"])
+                self.assertEqual(s_pool["queued_count"], 2)
+
+    def test_coherent_3_photo_comfy_set_carries_scene_and_never_touches_queue(self):
+        from agent.fanvue_queue import publish_chosen_post
+
+        ctx = build_environment_context()
+        ctx.circadian_phase = "evening"
+        seen_hints = []
+        frame_counter = {"n": 0}
+
+        def fake_determine(post_text, context, hint="", image_kind="unspecified"):
+            seen_hints.append(hint)
+            frame_counter["n"] += 1
+            n = frame_counter["n"]
+            fake_gen.last_scene = {
+                "is_selfie": True,
+                "description": f"frame {n} on sofa",
+                "wearing": "ivory silk camisole",
+                "place": "dim apartment bedroom",
+                "expression": "soft smile",
+                "light": "warm bedside lamp",
+                "aspect": "3:4",
+                "face_in_photo": True,
+            }
+            return f"scene description {n}"
+
+        fake_gen = MagicMock()
+        fake_gen.determine_image_scene.side_effect = fake_determine
+        fake_gen.review_image.return_value = (True, "reviewed frame")
+        fake_gen._call_llm.return_value = ("quiet night in, three quick ones", "mock")
+
+        comfy_calls = []
+
+        def fake_comfy(scene_desc, **kwargs):
+            comfy_calls.append((scene_desc, kwargs))
+            return (f"img-{len(comfy_calls)}".encode("utf-8"), scene_desc, f"pid-{len(comfy_calls)}", "comfyui:wf")
+
+        fake_client = MagicMock()
+        fake_client.upload_media.side_effect = ["m-1", "m-2", "m-3"]
+        fake_client.create_post.return_value = {"uuid": "post-3"}
+        fake_client.last_outcome = "completed"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir, state_path = self._make_queue(tmp)
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"), \
+                 patch("agent.privacy_guard.screen", return_value=""):
+                res = publish_chosen_post(
+                    ctx,
+                    photos=3,
+                    scene_idea="cozy ivory silk camisole night on sofa",
+                    audience="subscribers",
+                    impulse="three quick ones tonight",
+                    client=fake_client,
+                    gen=fake_gen,
+                    note=MagicMock(),
+                    queue_dir=qdir,
+                    state_path=state_path,
+                    comfy_available=True,
+                    comfy_fn=fake_comfy,
+                )
+
+            self.assertEqual(res["status"], "posted")
+            self.assertEqual(res["source"], "comfyui")
+            self.assertEqual(res["photo_count"], 3)
+            self.assertEqual(len(comfy_calls), 3)
+            self.assertEqual(fake_gen.review_image.call_count, 3)
+            self.assertIn("Earlier frame(s) in this same post:", seen_hints[1])
+            self.assertIn("ivory silk camisole", seen_hints[1])
+            self.assertIn("frame 1 on sofa", seen_hints[2])
+            self.assertIn("frame 2 on sofa", seen_hints[2])
+            fake_client.create_post.assert_called_once()
+            self.assertEqual(fake_client.create_post.call_args.args[1], ["m-1", "m-2", "m-3"])
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            self.assertEqual(state["posted_files"], [])
+            self.assertEqual(state["posts_history"][-1]["source"], "comfyui")
+            self.assertEqual(state["posts_history"][-1]["photo_count"], 3)
+
+    def test_single_photo_comfy_failure_falls_back_to_queue_and_multiphoto_offline_fails_closed(self):
+        from agent.fanvue_queue import publish_chosen_post
+
+        ctx = build_environment_context()
+        fake_gen = MagicMock()
+        fake_gen.determine_image_scene.return_value = "cozy mirror selfie"
+        fake_gen.last_scene = {"is_selfie": True, "description": "mirror", "aspect": "3:4", "face_in_photo": True}
+        fake_gen._call_llm.return_value = ("quick night check", "mock")
+        fake_client = MagicMock()
+        fake_client.upload_media.return_value = "m-pool"
+        fake_client.create_post.return_value = {"uuid": "p-pool"}
+        fake_client.last_outcome = "completed"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir, state_path = self._make_queue(tmp)
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"), \
+                 patch("agent.privacy_guard.screen", return_value=""):
+                # 1-photo Comfy failure falls back to queue
+                res1 = publish_chosen_post(
+                    ctx,
+                    photos=1,
+                    scene_idea="mirror selfie",
+                    client=fake_client,
+                    gen=fake_gen,
+                    note=MagicMock(),
+                    queue_dir=qdir,
+                    state_path=state_path,
+                    comfy_available=True,
+                    comfy_fn=lambda *a, **k: (None, "", "", ""),
+                )
+                self.assertEqual(res1["status"], "posted")
+                self.assertEqual(res1["source"], "queue")
+                self.assertEqual(res1["file"], "01_morning_lace.png")
+
+                # 3-photo request with Comfy offline MUST fail closed (never stitch unrelated pool files)
+                res3 = publish_chosen_post(
+                    ctx,
+                    photos=3,
+                    scene_idea="three matching shots",
+                    client=fake_client,
+                    gen=fake_gen,
+                    note=MagicMock(),
+                    queue_dir=qdir,
+                    state_path=state_path,
+                    comfy_available=False,
+                )
+                self.assertEqual(res3["status"], "comfyui_unavailable_for_multiphoto")
+
+                # text_only post works with no media and no price
+                res_txt = publish_chosen_post(
+                    ctx,
+                    text_only=True,
+                    price_cents=900,
+                    impulse="just saying goodnight",
+                    client=fake_client,
+                    gen=fake_gen,
+                    note=MagicMock(),
+                    queue_dir=qdir,
+                    state_path=state_path,
+                    comfy_available=False,
+                )
+                self.assertEqual(res_txt["status"], "posted")
+                self.assertEqual(res_txt["source"], "text")
+                self.assertEqual(fake_client.create_post.call_args.args[1], [])
+                self.assertIsNone(fake_client.create_post.call_args.kwargs["price_cents"])
+
+    def test_capabilities_and_read_order_use_open_ended_do_on_fanvue_without_regex_hardcoding(self):
+        from agent.generator import generator
         from agent.operator_channel import BLUESKY_ACTIONS, capabilities
 
-        self.assertNotIn("PUBLISH_FANVUE_POST", BLUESKY_ACTIONS)
+        self.assertNotIn("DO_ON_FANVUE", BLUESKY_ACTIONS)
         with patch.object(config, "fanvue_enabled", False):
-            self.assertNotIn("PUBLISH_FANVUE_POST", capabilities())
+            self.assertNotIn("DO_ON_FANVUE", capabilities())
         with patch.object(config, "fanvue_enabled", True), \
              patch.object(config, "fanvue_client_id", "c"), \
              patch.object(config, "fanvue_client_secret", "s"), \
              patch.object(config, "fanvue_refresh_token", "r"):
             caps = capabilities()
-            self.assertIn("PUBLISH_FANVUE_POST", caps)
+            self.assertIn("DO_ON_FANVUE", caps)
+            self.assertNotIn("PUBLISH_FANVUE_POST", caps)
 
-    def test_read_order_routes_fanvue_command_and_natural_language(self):
-        from agent.generator import generator
-
-        with patch.object(config, "fanvue_enabled", True), \
-             patch.object(config, "fanvue_client_id", "c"), \
-             patch.object(config, "fanvue_client_secret", "s"), \
-             patch.object(config, "fanvue_refresh_token", "r"):
-            cmd = generator._read_order("/fanvue cozy night teaser")
+            cmd = generator._read_order("/fanvue make a 3 photo set")
             self.assertTrue(cmd["is_order"])
-            self.assertEqual(cmd["action_type"], "PUBLISH_FANVUE_POST")
+            self.assertEqual(cmd["action_type"], "DO_ON_FANVUE")
 
-            # Deterministic remap when LLM mistakenly classifies a Fanvue-only ask as PUBLISH_IMAGE_POST
-            wrong_llm = json.dumps({
+            # LLM returning DO_ON_FANVUE is accepted cleanly
+            ok_llm = json.dumps({
                 "mode": "execute",
-                "action_type": "PUBLISH_IMAGE_POST",
+                "action_type": "DO_ON_FANVUE",
                 "confidence": 0.99,
                 "authorization_quote": "Can you make one?",
                 "image_kind": "unspecified",
             })
-            with patch.object(generator, "_call_llm", return_value=(wrong_llm, "mock")), \
+            with patch.object(generator, "_call_llm", return_value=(ok_llm, "mock")), \
                  patch("agent.operator_channel.OperatorChannel.pending_request", return_value=None), \
                  patch("agent.operator_channel.OperatorChannel.history", return_value=[]):
                 nl = generator._read_order("I saw your fanvue page has no posts. Can you make one?")
             self.assertTrue(nl["is_order"])
-            self.assertEqual(nl["action_type"], "PUBLISH_FANVUE_POST")
+            self.assertEqual(nl["action_type"], "DO_ON_FANVUE")
 
-    def test_choose_photo_for_order_validates_and_falls_back(self):
-        from agent.fanvue_queue import choose_photo_for_order
+            # NO hardcoded keyword remap overriding LLM output
+            other_llm = json.dumps({
+                "mode": "execute",
+                "action_type": "PUBLISH_IMAGE_POST",
+                "confidence": 0.99,
+                "authorization_quote": "post it on bluesky",
+                "image_kind": "selfie",
+            })
+            with patch.object(generator, "_call_llm", return_value=(other_llm, "mock")), \
+                 patch("agent.operator_channel.OperatorChannel.pending_request", return_value=None), \
+                 patch("agent.operator_channel.OperatorChannel.history", return_value=[]):
+                untouched = generator._read_order("mention fanvue and post it on bluesky")
+            self.assertEqual(untouched["action_type"], "PUBLISH_IMAGE_POST")
 
-        upcoming = [
-            {"file": "01_morning_lace.png", "cue": "morning lace", "audience": "subscribers", "price": None},
-            {"file": "02_evening_robe.png", "cue": "evening robe", "audience": "subscribers", "price": None},
-        ]
-        ctx = build_environment_context()
-
-        good_gen = MagicMock()
-        good_gen._call_llm.return_value = (json.dumps({
-            "file": "02_evening_robe.png",
-            "audience": "followers-and-subscribers",
-            "price": 500,
-        }), "mock")
-        self.assertEqual(
-            choose_photo_for_order(upcoming, "cozy night teaser", ctx, gen=good_gen),
-            {"file": "02_evening_robe.png", "audience": "followers-and-subscribers", "price": 500},
-        )
-
-        bad_gen = MagicMock()
-        bad_gen._call_llm.return_value = (json.dumps({
-            "file": "nonexistent.png",
-            "audience": "everyone",
-            "price": 50,
-        }), "mock")
-        self.assertEqual(
-            choose_photo_for_order(upcoming, "cozy night teaser", ctx, gen=bad_gen),
-            {"file": "01_morning_lace.png", "audience": None, "price": None},
-        )
-
-        boom_gen = MagicMock()
-        boom_gen._call_llm.side_effect = RuntimeError("timeout")
-        self.assertEqual(
-            choose_photo_for_order(upcoming, "cozy night teaser", ctx, gen=boom_gen),
-            {"file": "01_morning_lace.png", "audience": None, "price": None},
-        )
-
-        self.assertEqual(
-            choose_photo_for_order([], "anything", ctx, gen=good_gen),
-            {"file": None, "audience": None, "price": None},
-        )
-
-    def test_execute_operator_directive_publishes_fanvue_without_touching_bluesky(self):
-        from agent import fanvue_queue
+    def test_carry_out_fanvue_order_and_telegram_routing(self):
+        from agent import fanvue_orders, fanvue_queue, mind
         from agent.notifier import notifier
 
         ctx = build_environment_context()
         snap = {
+            "can_post": True,
+            "comfyui_available": True,
             "pending_uncertain": False,
-            "upcoming_photos": [{"file": "02_evening_robe.png", "cue": "evening robe", "audience": "subscribers", "price": None}],
+            "queued_count": 2,
+            "upcoming_photos": [{"file": "01_morning_lace.png", "cue": "morning lace", "audience": "subscribers", "price": None}],
+            "recent_posts": [],
+        }
+        chosen = {
+            "actions": [{
+                "type": "post_fanvue",
+                "photos": 3,
+                "scene_idea": "soft bedroom lace set",
+                "file": None,
+                "text_only": False,
+                "audience": "subscribers",
+                "price": None,
+                "publish_at": None,
+                "impulse": "three matching shots tonight",
+            }],
+            "not_done": None,
         }
         with patch.object(config, "fanvue_enabled", True), \
              patch.object(config, "fanvue_client_id", "c"), \
@@ -686,38 +875,37 @@ class TestFanvueOperatorOrders(unittest.TestCase):
              patch.object(config, "fanvue_refresh_token", "r"), \
              patch("agent.runtime.may_publish", return_value=True), \
              patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
-             patch.object(fanvue_queue, "choose_photo_for_order", return_value={"file": "02_evening_robe.png", "audience": "subscribers", "price": None}), \
-             patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "file": "02_evening_robe.png", "post_uuid": "p-9", "caption": "cozy tonight", "remaining": 19}) as pub, \
+             patch.object(mind, "choose_for_fanvue", return_value=chosen), \
+             patch("agent.generator.generator.is_public_safe", return_value=True), \
+             patch("agent.operator_channel.OperatorChannel.history", return_value=[]), \
+             patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "source": "comfyui", "photo_count": 3, "caption": "cozy night", "remaining": 2}) as pub, \
              patch.object(notifier, "report_to_operator") as report, \
-             patch.object(notifier, "_tell_not_done") as not_done, \
              patch("agent.bsky_client.bsky_client") as bsky:
             res = notifier.execute_operator_directive(
-                {"action_type": "PUBLISH_FANVUE_POST", "topic_hint": "make a fanvue post"},
+                {"action_type": "DO_ON_FANVUE", "topic_hint": "post a 3 photo set on fanvue"},
                 ctx,
                 dry_run=False,
             )
         self.assertTrue(res["success"])
-        self.assertEqual(res["file"], "02_evening_robe.png")
-        pub.assert_called_once()
+        self.assertEqual(pub.call_args.kwargs["photos"], 3)
+        self.assertEqual(pub.call_args.kwargs["scene_idea"], "soft bedroom lace set")
         bsky.ensure_session.assert_not_called()
         report.assert_called_once()
-        not_done.assert_not_called()
 
-        # Empty queue reports failure cleanly
+        # Unsupported ask returns needs_answer=True and reports not_done honestly
+        unsupported = {"actions": [], "not_done": "Fanvue DMs are not available through this API yet."}
         with patch.object(config, "fanvue_enabled", True), \
              patch.object(config, "fanvue_client_id", "c"), \
              patch.object(config, "fanvue_client_secret", "s"), \
              patch.object(config, "fanvue_refresh_token", "r"), \
-             patch("agent.runtime.may_publish", return_value=True), \
-             patch.object(fanvue_queue, "mind_snapshot", return_value={"pending_uncertain": False, "upcoming_photos": []}), \
-             patch.object(notifier, "_tell_not_done") as not_done2:
-            res2 = notifier.execute_operator_directive(
-                {"action_type": "PUBLISH_FANVUE_POST", "topic_hint": "make a fanvue post"},
-                ctx,
-                dry_run=False,
-            )
+             patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
+             patch.object(mind, "choose_for_fanvue", return_value=unsupported), \
+             patch("agent.operator_channel.OperatorChannel.history", return_value=[]), \
+             patch.object(notifier, "report_to_operator") as report2:
+            res2 = fanvue_orders.carry_out_fanvue_order(notifier, "reply to my fanvue DMs", ctx, dry_run=False)
         self.assertFalse(res2["success"])
-        not_done2.assert_called_once()
+        self.assertTrue(res2.get("needs_answer"))
+        report2.assert_called_once()
 
 
 if __name__ == "__main__":

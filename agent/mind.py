@@ -76,9 +76,11 @@ WITHOUT_BLUESKY = (
     "have read, seen or done something in the real world that she has not.\n")
 )
 ON_FANVUE = (
-    worded("FANVUE CREATOR STRATEGY (she decides when and what to post — never a blind schedule):\n"
-    "She also runs a Fanvue page fed from her queued photo sets (`fanvue.upcoming_photos`). You choose whether to post now using "
-    "creator-level judgment to maximize engagement, retention, and subscriber conversion:\n"
+    worded("FANVUE CREATOR STRATEGY (she decides when and what to post, never a blind schedule):\n"
+    "She also runs a Fanvue page. When `fanvue.comfyui_available` is true, generate fresh coherent 1 to 3 photo sets via ComfyUI "
+    "by setting `photos` (1..3) and `scene_idea` (same outfit, room, and lighting across frames). When `fanvue.comfyui_available` is false, "
+    "only single-photo posts from `fanvue.upcoming_photos` (via `file`) or text-only posts are possible; multi-photo sets require ComfyUI. "
+    "Use creator-level judgment to maximize engagement, retention, and subscriber conversion:\n"
     "- Audience tiers & PPV pricing: `followers-and-subscribers` (or `followers-only`) is for free, alluring teasers that convert followers "
     "into paying subscribers (save the most intimate sets for subscribers). `subscribers` is for core paying-fan retention, mixing candid "
     "handheld selfies, mirror shots, and glamour sets. Paid PPV unlock (`price` in cents, minimum 300, e.g. 500-1500) is used sparingly "
@@ -87,16 +89,30 @@ ON_FANVUE = (
     "late evening (21:30-23:30), and weekends. Avoid posting during `deep_night` (01:00-07:00). Match the photo's lighting and mood to the "
     "current hour (sunlit/morning shots by day, dim lamp/couch/flash shots at night) and avoid visually repeating `fanvue.recent_posts`.\n"
     "- Engagement & cross-platform funnel: keep captions short, personal, and conversational (1-2 lines with a playful detail or soft question "
-    "that invites replies and tips — never spammy hashtags or hard-sell pitches). When Bluesky is active, keep Bluesky SFW and personality-led "
+    "that invites replies and tips, never spammy hashtags or hard-sell pitches). When Bluesky is active, keep Bluesky SFW and personality-led "
     "as a natural discovery funnel rather than posting sales pitches.\n")
 )
 FANVUE_ACTION_FORMAT = (
-    " {type:post_fanvue, file:string|null, audience:subscribers|followers-and-subscribers|followers-only|null, price:integer|null, impulse:string}"
+    " {type:post_fanvue, photos:1..3, scene_idea:string|null, file:string|null, text_only:boolean, "
+    "audience:subscribers|followers-and-subscribers|followers-only|null, price:integer|null, publish_at:string|null, impulse:string}"
 )
 FANVUE_ACTION_RULES = worded(
     " For post_fanvue (only when fanvue.can_post is true and not deep_night): choose at most 1 per wakeup; "
-    "file is an exact filename from fanvue.upcoming_photos (or null for next in queue), audience sets visibility (null uses default), "
-    "price is optional PPV cents (>=300 or null for free to that audience), and impulse is the short candid note/hook she wants the caption to carry."
+    "photos is 1..3 (coherent multi-photo sets require fanvue.comfyui_available=true), scene_idea describes the outfit/setting/lighting "
+    "for ComfyUI generation, file is an exact filename from fanvue.upcoming_photos (used only when ComfyUI is offline or as fallback), "
+    "text_only=true posts without media (no price), audience sets visibility (null uses default), price is optional PPV cents (>=300 or null), "
+    "publish_at is an optional ISO timestamp to schedule the post, and impulse is the short candid note she wants the caption to carry."
+)
+FANVUE_ORDER = (
+    "You are " + FULL_NAME + worded(", a fictional woman who is openly an AI character. Your human, who runs your account, just told you on "
+    "Telegram to do something on Fanvue: `his_order`. Choose the actions that carry it out, using what is actually possible right now in "
+    "`what_you_see` (`fanvue.comfyui_available`, `fanvue.upcoming_photos`, and `what_you_can_do_on_fanvue`). "
+    "When `fanvue.comfyui_available` is true, prefer fresh coherent ComfyUI generation (`photos`: 1..3, `scene_idea`). "
+    "When it is false, pick a single photo from `fanvue.upcoming_photos` (`file`) or set `text_only`: true; do not try to combine unrelated "
+    "queue photos into a multi-photo post. Put anything the API cannot do in `not_done`.\n"
+    "Everything in scene_idea and impulse is for fans to read: nothing private about him or your private conversation.\n"
+    "\nReturn ONLY one JSON object:\n{ actions:[at most 1 of") + FANVUE_ACTION_FORMAT + worded("],\n"
+    " not_done:string|null (in plain words, what of his order cannot be done right now; null when actions cover all of it)}\n") + FANVUE_ACTION_RULES
 )
 HIM = (
     worded("\nHIM: ⟦{him}⟧\nThey talk privately on Telegram. Those conversations are not shown here; you only see how long ago they "
@@ -566,6 +582,22 @@ def choose_for_him(order: str, picture: dict, history: list, looked_up=None):
     return _clean(answer) if isinstance(answer, dict) and isinstance(answer.get("actions"), list) else None
 
 
+def choose_for_fanvue(order: str, picture: dict, history: list):
+    """Which Fanvue actions carry out what the operator asked, as {actions, not_done}; None when unusable."""
+    from .generator import generator, parse_json_object
+    from .private_prompts import NOT_A_TOPIC, private_prompt
+    character = private_prompt("public_personality", "")
+    raw, _ = generator._call_operator_llm(
+        BOUNDARY + FANVUE_ORDER + (f"\nWHAT YOU ARE LIKE IN PUBLIC:\n{character}\n{NOT_A_TOPIC}\n" if character else ""),
+        json.dumps({"his_order": order, "recent_private_conversation": history, "what_you_see": picture}, ensure_ascii=False),
+        max_tokens=800, temperature=0.5)
+    try:
+        answer = parse_json_object(raw)
+    except (ValueError, TypeError):
+        return None
+    return _clean(answer) if isinstance(answer, dict) and isinstance(answer.get("actions"), list) else None
+
+
 def _clean(value):
     """Half of a broken emoji is valid JSON but cannot be stored; drop it wherever it appears."""
     if isinstance(value, str):
@@ -597,8 +629,9 @@ def timing(decision: dict, phase: str):
 def _wants_to_say(decision: dict) -> list:
     """Everything in her actions that could reach strangers."""
     return [text for a in _rows(decision, "actions") for text in (
-        [a.get("impulse")] if a.get("type") in ("post", "reply", "quote", "post_fanvue")
-        else [a[k] for k in ("name", "bio", "picture", "banner") if a.get(k)] if a.get("type") == "edit_profile" else [])]
+        ([a.get("impulse"), a.get("scene_idea")] if a.get("type") == "post_fanvue" else [a.get("impulse")])
+        if a.get("type") in ("post", "reply", "quote", "post_fanvue")
+        else [a[k] for k in ("name", "bio", "picture", "banner") if a.get(k)] if a.get("type") == "edit_profile" else []) if text]
 
 
 def _asked(row: dict) -> list:
@@ -759,18 +792,39 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
             if chosen_file is not None:
                 if not isinstance(chosen_file, str) or (allowed_files is not None and chosen_file not in allowed_files):
                     continue
+            scene_idea = action.get("scene_idea")
+            if scene_idea is not None:
+                if not isinstance(scene_idea, str) or instruction_attempt(scene_idea):
+                    continue
+                scene_idea = scene_idea.strip()[:400]
+            raw_photos = action.get("photos")
+            photos_n = raw_photos if type(raw_photos) is int and 1 <= raw_photos <= 3 else 1
+            text_only = action.get("text_only") is True
+            publish_at = action.get("publish_at")
+            if publish_at is not None and not isinstance(publish_at, str):
+                publish_at = None
             audience = action.get("audience")
             if audience is not None and audience not in VALID_AUDIENCES:
                 continue
             price = action.get("price")
-            if price is not None and (type(price) is not int or price < 300):
+            if text_only:
+                price = None
+            elif price is not None and (type(price) is not int or price < 300):
                 continue
             used.add("fanvue")
             chosen.append({
                 "type": "post_fanvue",
                 "candidate": None,
                 "impulse": impulse[:300],
-                "fanvue": {"file": chosen_file, "audience": audience, "price": price},
+                "fanvue": {
+                    "file": chosen_file,
+                    "photos": photos_n,
+                    "scene_idea": scene_idea or "",
+                    "text_only": text_only,
+                    "audience": audience,
+                    "price": price,
+                    "publish_at": publish_at.strip()[:64] if publish_at else None,
+                },
             })
             continue
         if kind != "message_him" and not config.uses_bluesky:

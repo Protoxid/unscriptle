@@ -547,8 +547,7 @@ class PrivateWriting:
         if config.web_search:
             commands["/search"] = "LOOK_UP"
         if config.uses_fanvue:
-            commands["/fanvue"] = "PUBLISH_FANVUE_POST"
-            commands["/post_fanvue"] = "PUBLISH_FANVUE_POST"
+            commands["/fanvue"] = "DO_ON_FANVUE"
         life_orders = (
             worded("PLAN_LIFE: he tells you to plan, prepare, do or change something in your own life that happens later or takes "
             "several steps (mode=execute); a wish, a question or an idea he only mentions is chat. "
@@ -621,11 +620,9 @@ class PrivateWriting:
                "something whose answer you would have to look up (news, prices, what is on, facts that change); mode=execute, and the "
                "question itself is the authorization_quote. Questions about you, him or the two of you are chat. If the result "
                "should end up on Bluesky, use DO_ON_BLUESKY, which can look things up too. ") if config.web_search else "")
-            + ("PUBLISH_FANVUE_POST, allowed as well: when he asks you to post, publish, or upload something on Fanvue "
-               "(for example 'your fanvue page has no posts, can you make one?', 'post on fanvue', 'put a teaser on fanvue', "
-               "or 'make a ppv post on fanvue'), set mode=execute, action_type=PUBLISH_FANVUE_POST, confidence >= 0.95, and "
-               "authorization_quote to the verbatim request span. Never use PUBLISH_IMAGE_POST or DO_ON_BLUESKY for a Fanvue "
-               "request; PUBLISH_IMAGE_POST is for Bluesky only. " if config.uses_fanvue else "") +
+            + (worded("DO_ON_FANVUE, allowed as well: anything he tells you to do on Fanvue (capabilities lists what you can do there). "
+               "An instruction about your Fanvue is never mode=chat just because no other action fits: use DO_ON_FANVUE (mode=execute). "
+               "Whether it can work is checked afterwards and he is told, so don't judge that here. ") if config.uses_fanvue else "") +
             "Output ONLY the raw JSON object, with no preamble or markdown fences.",
             json.dumps({"message":operator_text,"pending_request":pending,"capabilities":capabilities(),**open_plans,
                         "recent_private_conversation":_directive_history(OperatorChannel().history())},
@@ -656,13 +653,6 @@ class PrivateWriting:
             norm_quote=_norm_auth(quote) if isinstance(quote,str) else ""
             norm_operator=_norm_auth(operator_text)
             quote_ok=bool(norm_quote and (quote in operator_text or norm_quote in norm_operator))
-            if (
-                config.uses_fanvue
-                and action in ("PUBLISH_IMAGE_POST", "PUBLISH_TEXT_POST", "DO_ON_BLUESKY")
-                and re.search(r"\bfanvue\b", operator_text, re.I)
-                and not re.search(r"\b(bluesky|bsky)\b", operator_text, re.I)
-            ):
-                action = "PUBLISH_FANVUE_POST"
             continuing_post=bool(pending and pending.get("action_type")=="PUBLISH_IMAGE_POST")
             if action=="PUBLISH_IMAGE_POST" and not continuing_post and not _PUBLICATION_WORDS.search(operator_text):
                 # Without an explicit publication word, pictures go to him privately, never to Bluesky.
