@@ -1244,6 +1244,10 @@ class TestComfyFallbackOrder(unittest.TestCase):
             _without_phone("phone charger on the wooden floor"),
             "phone charger on the wooden floor",
         )
+        self.assertEqual(
+            _without_phone("Held out at arm's length in one hand, slightly high angle, cream sweater"),
+            "slightly high angle, cream sweater",
+        )
 
         no_bare_phone = build_comfy_prompt_text(
             "from the sofa, phone slightly high and tilted, cream sweater",
@@ -1252,6 +1256,26 @@ class TestComfyFallbackOrder(unittest.TestCase):
             trigger="tok99",
         ).lower()
         self.assertNotIn("phone slightly high", no_bare_phone)
+
+        no_phone_light = build_comfy_prompt_text(
+            "curled up on sofa",
+            is_selfie=True,
+            face_in_photo=True,
+            light="Dim blue-grey light from the phone screen with faint cold street glow",
+            trigger="tok99",
+        ).lower()
+        self.assertNotIn("phone screen", no_phone_light)
+        self.assertNotIn("from the phone", no_phone_light)
+        self.assertIn("faint cold street glow", no_phone_light)
+
+        mirror_light = build_comfy_prompt_text(
+            "mirror selfie in bedroom",
+            is_selfie=True,
+            face_in_photo=True,
+            light="warm lamp and phone screen glow",
+            trigger="tok99",
+        ).lower()
+        self.assertIn("warm lamp and phone screen glow", mirror_light)
 
         out = build_comfy_prompt_text(
             "Arm's-length selfie held in one hand, tilted off-center, cream sweater on a grey sofa",

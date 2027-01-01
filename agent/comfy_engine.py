@@ -463,6 +463,24 @@ _FORM_FITTING_OR_REVEALING_RE = re.compile(
 )
 
 
+_PHONE_SCREEN_LIGHT_RE = re.compile(
+    r"(?i)\b(?:(?:the|a|her|his|their)\s+)?(?:smart|cell\s?|mobile\s|i)?phone(?:'s)?\s+screen\b"
+)
+_PHONE_FLASH_LIGHT_RE = re.compile(
+    r"(?i)\b(?:smart|cell\s?|mobile\s|i)?phone(?:'s)?\s+flash\b"
+)
+
+
+def _clean_comfy_light(light: str, *, allow_phone: bool) -> str:
+    """Sanitize lighting descriptions so non-mirror selfies do not mention 'phone screen' and trigger a phone in hand."""
+    lit = strip_ai_buzzwords(light or "")
+    if not lit or allow_phone:
+        return lit
+    lit = _PHONE_SCREEN_LIGHT_RE.sub("soft ambient glow", lit)
+    lit = _PHONE_FLASH_LIGHT_RE.sub("direct flash", lit)
+    return _without_phone(lit)
+
+
 def _should_apply_body_anchor(scene_text: str) -> bool:
     """Skip explicit body-proportion tokens under loose/bulky clothing so diffusion models do not cut holes in garments."""
     if _FORM_FITTING_OR_REVEALING_RE.search(scene_text or ""):
@@ -490,12 +508,12 @@ def build_comfy_prompt_text(
 
     parts: List[str] = []
     use_lora = is_selfie and _needs_character_lora(scene_head, face_in_photo)
+    taken_mode = how_taken(clean) if is_selfie else ""
     if use_lora and clean_trig:
         parts.append(clean_trig)
     if is_selfie:
         solo_cue = worded("solo single woman alone")
         if not face_in_photo:
-            taken_mode = how_taken(clean)
             raw_body = _not_a_selfie(clean)
             body_desc = _strip_closeup_prefix(raw_body if taken_mode == "mirror" else _without_phone(raw_body))
             if use_lora:
@@ -534,7 +552,6 @@ def build_comfy_prompt_text(
                 else:
                     lead = f"tightly cropped close-up phone photo of {subject}, head and face completely out of frame"
         else:
-            taken_mode = how_taken(clean)
             if taken_mode == "mirror":
                 lead = f"mirror selfie holding a phone in front of an ordinary mirror, {solo_cue}, angled off-center pose, {clean}"
             elif taken_mode == "set down":
@@ -557,7 +574,7 @@ def build_comfy_prompt_text(
     place_clean = strip_ai_buzzwords(place or "") or strip_ai_buzzwords(memory_store.home_place() or "")
     if place_clean:
         parts.append(f"in {place_clean}")
-    lit_clean = strip_ai_buzzwords(light or "")
+    lit_clean = _clean_comfy_light(light or "", allow_phone=(not is_selfie or taken_mode == "mirror"))
     if lit_clean:
         parts.append(f"lit by {lit_clean}")
     parts.append(_COMFY_PHONE_OPTICS)
