@@ -1218,6 +1218,8 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIn("describe yourself first", sys_prompt)
         self.assertIn("hair styling", sys_prompt)
         self.assertIn("never slice off part of", sys_prompt)
+        self.assertIn("minimal, neutral, and unobtrusive", sys_prompt)
+        self.assertIn("avoid wide room layouts", sys_prompt)
 
     def test_determine_image_scene_allow_adult_isolates_saved_looks_and_wearing_and_uses_post_model(self):
         from agent.generator import generator
