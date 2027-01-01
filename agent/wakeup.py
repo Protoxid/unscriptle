@@ -296,6 +296,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         fv_snap = fanvue_queue.mind_snapshot()
         limits["can_fanvue"] = bool(fv_snap["can_post"]) and context.circadian_phase != "deep_night"
         limits["fanvue_files"] = [p["file"] for p in fv_snap["upcoming_photos"]]
+        limits["fanvue_snapshot"] = fv_snap
     news = [{"what": n.get("reason"), "by": _handle(n)} for n in notifications
             if not n.get("isRead") and n.get("reason") not in ("reply", "mention", "quote")][:8]
     if not is_dry:

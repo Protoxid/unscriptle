@@ -277,38 +277,58 @@ class FanvueClient:
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            raw_urls = data.get("urls") if isinstance(data, dict) else data
+            raw_urls = (data.get("parts") or data.get("urls") or data.get("data")) if isinstance(data, dict) else data
             if isinstance(raw_urls, list) and raw_urls:
                 parsed: List[Tuple[int, str]] = []
                 for idx, item in enumerate(raw_urls, start=1):
                     if isinstance(item, dict) and item.get("url"):
                         parsed.append((int(item.get("partNumber") or idx), str(item["url"])))
-                    elif isinstance(item, str):
+                    elif isinstance(item, str) and item.startswith(("http://", "https://")):
                         parsed.append((idx, item))
                 if len(parsed) >= total_parts:
                     return sorted(parsed, key=lambda pair: pair[0])
+            self.last_error = "part_urls_empty"
+            print("[Fanvue] Media part URLs response had no usable part URLs.")
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 self.last_error = f"part_urls_http_{exc.code}"
+                print(f"[Fanvue] Media part URLs request failed: HTTP {exc.code}.")
                 return None
         except Exception as exc:
             self.last_error = type(exc).__name__
+            print(f"[Fanvue] Media part URLs request failed: {type(exc).__name__}.")
             return None
 
-        # Per-part fallback
+        # Per-part fallback (may return a raw presigned URL string or JSON {"url": "..."})
         singles: List[Tuple[int, str]] = []
         for part_num in range(1, total_parts + 1):
             single_url = f"{self.api_base}/media/uploads/{encoded_id}/parts/{part_num}/url"
             sreq = urllib.request.Request(single_url, headers=self._api_headers(token), method="GET")
             try:
                 with urllib.request.urlopen(sreq, timeout=30) as resp:
-                    sdata = json.loads(resp.read().decode("utf-8"))
-                signed = str((sdata or {}).get("url") or "")
+                    raw_body = resp.read().decode("utf-8", errors="replace").strip()
+                if raw_body.startswith(("http://", "https://")):
+                    signed = raw_body
+                else:
+                    sdata = json.loads(raw_body)
+                    if isinstance(sdata, str) and sdata.startswith(("http://", "https://")):
+                        signed = sdata
+                    elif isinstance(sdata, dict) and sdata.get("url"):
+                        signed = str(sdata["url"])
+                    else:
+                        signed = ""
                 if not signed:
+                    self.last_error = "single_part_url_empty"
+                    print(f"[Fanvue] Single part URL empty for part {part_num}.")
                     return None
                 singles.append((part_num, signed))
+            except urllib.error.HTTPError as exc:
+                self.last_error = f"single_part_http_{exc.code}"
+                print(f"[Fanvue] Single part URL failed for part {part_num}: HTTP {exc.code}.")
+                return None
             except Exception as exc:
                 self.last_error = type(exc).__name__
+                print(f"[Fanvue] Single part URL failed for part {part_num}: {type(exc).__name__}.")
                 return None
         return singles
 
@@ -363,6 +383,7 @@ class FanvueClient:
 
         part_urls = self._fetch_part_urls(token, upload_id, total_parts)
         if not part_urls:
+            print(f"[Fanvue] Media upload parts unavailable ({self.last_error or 'unknown'}).")
             return None
 
         completed_parts: List[Dict[str, object]] = []
@@ -410,14 +431,16 @@ class FanvueClient:
                 self.last_error = type(exc).__name__
                 return None
             status = str((status_data or {}).get("status") or "").lower()
-            if status == "ready":
+            if status in ("ready", "finalised", "finalized", "completed"):
                 self.last_error = ""
                 return media_uuid
             if status in ("failed", "error", "rejected"):
                 self.last_error = f"media_status_{status}"
+                print(f"[Fanvue] Media status failed ({status}).")
                 return None
             time.sleep(poll_interval)
         self.last_error = "media_poll_timeout"
+        print("[Fanvue] Media poll timed out.")
         return None
 
     def create_post(

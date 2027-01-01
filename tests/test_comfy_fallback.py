@@ -1169,6 +1169,27 @@ class TestComfyFallbackOrder(unittest.TestCase):
             self.assertIn("symmetrical composition", submitted["4"]["inputs"]["text"].lower())
             self.assertIn("duplicate person", submitted["4"]["inputs"]["text"].lower())
 
+    def test_seed_rgthree_limit_and_resolution_selector_labels(self):
+        from agent.comfy_engine import _RESOLUTION_SELECTOR_ASPECTS, prepare_comfy_prompt
+
+        self.assertEqual(_RESOLUTION_SELECTOR_ASPECTS["4:3"], "4:3 (Standard)")
+        self.assertEqual(_RESOLUTION_SELECTOR_ASPECTS["2:3"], "2:3 (Portrait Photo)")
+        self.assertEqual(_RESOLUTION_SELECTOR_ASPECTS["3:2"], "3:2 (Photo)")
+        self.assertEqual(_RESOLUTION_SELECTOR_ASPECTS["21:9"], "21:9 (Ultrawide)")
+
+        graph = {
+            "1": {"class_type": "CLIPTextEncode", "inputs": {"text": "prompt", "clip": ["2", 0]}},
+            "3": {"class_type": "Seed (rgthree)", "inputs": {"seed": -1}},
+            "4": {"class_type": "KSampler", "inputs": {"seed": ["3", 0], "positive": ["1", 0]}},
+        }
+        ready_clamped, _ = prepare_comfy_prompt(graph, "test", seed=2**53 - 1)
+        self.assertLessEqual(ready_clamped["3"]["inputs"]["seed"], 2**50)
+        self.assertGreaterEqual(ready_clamped["3"]["inputs"]["seed"], 0)
+        for _ in range(25):
+            r, _ = prepare_comfy_prompt(graph, "test")
+            self.assertLessEqual(r["3"]["inputs"]["seed"], 2**50)
+            self.assertGreaterEqual(r["3"]["inputs"]["seed"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

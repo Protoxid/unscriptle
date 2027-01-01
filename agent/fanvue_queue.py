@@ -232,6 +232,7 @@ def generate_coherent_fanvue_photos(
     gen=None,
     comfy_fn=None,
     dry_run: bool = False,
+    ordered: bool = False,
 ) -> Tuple[List[Tuple[bytes, str, str]], str, List[str]]:
     """Generate 1 to 3 coherent frames exclusively through local ComfyUI.
 
@@ -266,7 +267,7 @@ def generate_coherent_fanvue_photos(
             return [], "scene_unavailable", earlier_scenes
 
         screened_text = "\n".join(str(x) for x in (scene_desc, scene.get("place"), scene.get("expression"), scene.get("light")) if x)
-        if privacy_guard.screen(screened_text, dry_run=dry_run):
+        if privacy_guard.screen(screened_text, ordered=ordered, dry_run=dry_run):
             return [], "held_back", earlier_scenes
 
         if dry_run:
@@ -332,6 +333,7 @@ def publish_chosen_post(
     price_cents: Optional[int] = None,
     impulse: str = "",
     dry_run: bool = False,
+    ordered: bool = False,
     client=None,
     gen=None,
     note=None,
@@ -369,7 +371,7 @@ def publish_chosen_post(
         caption = _draft_caption([], context, gen, impulse=impulse, audience=chosen_audience, price_cents=None, text_only=True)
         if not caption:
             return {"status": "caption_unavailable"}
-        found = privacy_guard.screen(caption, dry_run=False)
+        found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
         if found:
             print("[Fanvue] Caption held back by privacy check.")
             return {"status": "held_back", "found": found}
@@ -419,13 +421,14 @@ def publish_chosen_post(
             gen=gen,
             comfy_fn=comfy_fn,
             dry_run=False,
+            ordered=ordered,
         )
         if gen_status == "ok" and len(frames) == wanted:
             cues = [alt for _, _, alt in frames] or scene_notes
             caption = _draft_caption(cues, context, gen, impulse=impulse, audience=chosen_audience, price_cents=chosen_price)
             if not caption:
                 return {"status": "caption_unavailable", "source": "comfyui"}
-            found = privacy_guard.screen(caption, dry_run=False)
+            found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
             if found:
                 print("[Fanvue] Caption held back by privacy check.")
                 return {"status": "held_back", "source": "comfyui", "found": found}
@@ -507,7 +510,7 @@ def publish_chosen_post(
     if not caption:
         return {"status": "caption_unavailable", "file": img_path.name}
 
-    found = privacy_guard.screen(caption, dry_run=False)
+    found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
     if found:
         print("[Fanvue] Caption held back by privacy check.")
         return {"status": "held_back", "file": img_path.name, "found": found}
@@ -561,6 +564,7 @@ def run_fanvue_step(
     context,
     *,
     dry_run: bool = False,
+    ordered: bool = False,
     client=None,
     gen=None,
     note=None,

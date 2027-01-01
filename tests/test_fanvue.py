@@ -1033,6 +1033,83 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertEqual(len(frames), 1)
         self.assertTrue(fake_gen.determine_image_scene.call_args.kwargs.get("allow_adult"))
 
+    def test_upload_media_handles_real_fanvue_parts_raw_url_and_finalised_status(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(client_id="c", client_secret="s", refresh_token="r")
+        client._access_token = "tok"
+        client._expires_at = 9_999_999_999.0
+
+        # Real /parts/urls payload uses "parts" key, and GET /media/{uuid} returns "FINALISED"
+        def fake_parts_key(req, timeout=30):
+            url = req.full_url
+            if url.endswith("/media/uploads") and req.get_method() == "POST":
+                return _mock_resp({"mediaUuid": "m-real", "uploadId": "up-real", "partSize": 1024, "totalParts": 1})
+            if "/parts/urls" in url:
+                return _mock_resp({"partSize": 1024, "parts": [{"partNumber": 1, "url": "https://s3.example/real1"}]})
+            if url == "https://s3.example/real1":
+                return _mock_resp(b"", headers={"ETag": '"etag-real"'}, is_bytes=True)
+            if req.get_method() == "PATCH":
+                return _mock_resp({"status": "processing"})
+            if url.endswith("/media/m-real"):
+                return _mock_resp({"uuid": "m-real", "status": "FINALISED"})
+            raise AssertionError(f"Unexpected: {req.get_method()} {url}")
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_parts_key), \
+             patch("agent.fanvue_client.time.sleep"):
+            self.assertEqual(client.upload_media(b"imgdata", "shot.png", poll_interval=0.01), "m-real")
+
+        # Fallback /parts/1/url returning a raw plain-text presigned URL string
+        def fake_raw_single(req, timeout=30):
+            url = req.full_url
+            if url.endswith("/media/uploads") and req.get_method() == "POST":
+                return _mock_resp({"mediaUuid": "m-raw", "uploadId": "up-raw", "partSize": 1024, "totalParts": 1})
+            if "/parts/urls" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+            if url.endswith("/parts/1/url"):
+                return _mock_resp(b"https://s3.example/raw1", is_bytes=True)
+            if url == "https://s3.example/raw1":
+                return _mock_resp(b"", headers={"ETag": '"etag-raw"'}, is_bytes=True)
+            if req.get_method() == "PATCH":
+                return _mock_resp({"status": "processing"})
+            if url.endswith("/media/m-raw"):
+                return _mock_resp({"uuid": "m-raw", "status": "FINALISED"})
+            raise AssertionError(f"Unexpected: {req.get_method()} {url}")
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_raw_single), \
+             patch("agent.fanvue_client.time.sleep"):
+            self.assertEqual(client.upload_media(b"imgdata", "shot.png", poll_interval=0.01), "m-raw")
+
+    def test_fanvue_orders_passes_ordered_and_reuses_comfy_snapshot_and_plain_errors(self):
+        from agent import fanvue_orders, fanvue_queue, mind
+        from agent.notifier import notifier
+
+        ctx = build_environment_context()
+        snap = {
+            "can_post": True,
+            "comfyui_available": False,
+            "pending_uncertain": False,
+            "queued_count": 1,
+            "upcoming_photos": [{"file": "01_morning_lace.png", "cue": "lace", "audience": "subscribers", "price": None}],
+            "recent_posts": [],
+        }
+        chosen = {"actions": [{"type": "post_fanvue", "photos": 3, "scene_idea": "matching set", "impulse": "tonight"}], "not_done": None}
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
+             patch.object(mind, "choose_for_fanvue", return_value=chosen), \
+             patch("agent.operator_channel.OperatorChannel.history", return_value=[]), \
+             patch("agent.generator.generator.is_public_safe", return_value=True), \
+             patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "comfyui_unavailable_for_multiphoto"}) as pub, \
+             patch.object(notifier, "report_to_operator") as report:
+            res = fanvue_orders.carry_out_fanvue_order(notifier, "make a 3 photo fanvue post", ctx, dry_run=False)
+        self.assertFalse(res["success"])
+        self.assertTrue(pub.call_args.kwargs.get("ordered"))
+        self.assertIs(pub.call_args.kwargs.get("comfy_available"), False)
+        self.assertIn("ComfyUI is offline", report.call_args.args[2])
+
 
 if __name__ == "__main__":
     unittest.main()

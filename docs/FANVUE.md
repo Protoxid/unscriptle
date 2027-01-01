@@ -1,16 +1,19 @@
-# Posting to Fanvue (Official OAuth 2.0 API + Hybrid Queue)
+# Posting to Fanvue (Official OAuth 2.0 API + ComfyUI / Hybrid Queue)
 
-Optional. When enabled, the persona posts pre-generated photos from `persona/pictures/fanvue_queue/` to Fanvue using Fanvue's **official OAuth 2.0 Developer API**—no browser automation or cookies needed on a VPS.
+Optional. When enabled, the persona posts to Fanvue using Fanvue's **official OAuth 2.0 Developer API** with no browser automation or cookies needed on a VPS.
 
-In hybrid mode on a VPS:
-- **Bluesky** runs normally via Unscriptle (live everyday snapshots via Kie.ai or remote ComfyUI).
-- **Fanvue** is driven directly by the persona's **Mind decision engine** (`post_fanvue`): on each wakeup it inspects `fanvue.upcoming_photos` and `fanvue.recent_posts`, matches photo lighting/mood to the local hour, applies creator strategy (free follower teasers vs subscriber retention vs sparing PPV unlocks `>= 300` cents, peak engagement hours, avoiding `deep_night`), drafts a conversational caption screened by the privacy guard, and sends a single Telegram reminder when the queue gets low.
+How it operates:
+- **Bluesky** runs normally via Unscriptle (live everyday snapshots via ComfyUI or Kie.ai).
+- **Fanvue** is driven by the persona's **Mind decision engine** (`post_fanvue`) and open-ended operator requests (`DO_ON_FANVUE` / `/fanvue`).
+  - When local **ComfyUI** is reachable (`GET /system_stats` returns HTTP 200, including over a reverse SSH tunnel to a VPS), the persona generates fresh coherent 1 to 3 photo sets directly on ComfyUI (carrying outfit, room, and lighting across frames; never calling Kie).
+  - When ComfyUI is offline, it automatically falls back to single-photo posts from `persona/pictures/fanvue_queue/` (or text-only updates). Multi-photo sets fail closed when ComfyUI is offline so unrelated pool images are never stitched together.
+  - Captions are screened with `allow_adult=True` so adult, flirty, lingerie, and boudoir creator themes are allowed while all real privacy rules remain enforced.
 
 ## 1. Create a Fanvue OAuth 2.0 App
 
 1. Open the Fanvue Developer Portal and create a confidential OAuth 2.0 app.
 2. Add redirect URI `http://127.0.0.1:8765/callback` (or your custom `FANVUE_REDIRECT_URI`).
-3. Enable scopes: `write:post`, `write:media`, `read:media`, `offline_access`.
+3. Enable scopes: `openid`, `offline_access`, `offline`, `read:self`, `write:post`, `write:media`, `read:media`.
 
 ## 2. Store Credentials & Authorize Once
 
@@ -24,7 +27,7 @@ python scripts/fanvue_auth.py --persona NAME
 
 Open the printed URL in your browser, approve the app, and the script saves the sealed `FANVUE_REFRESH_TOKEN` directly into `.env` (never printed). Fanvue refresh tokens are single-use and automatically rotate on every refresh; `agent/fanvue_client.py` persists each rotated token sealed back to `.env`.
 
-## 3. Add Photos to the Hybrid Queue
+## 3. Add Fallback Photos to the Queue Pool
 
 Drop `.png`, `.jpg`, `.jpeg`, or `.webp` files into:
 
@@ -32,7 +35,7 @@ Drop `.png`, `.jpg`, `.jpeg`, or `.webp` files into:
 characters/NAME/persona/pictures/fanvue_queue/
 ```
 
-Files starting with `_` or `.` (like `_contact_sheet.jpg`) are ignored. They are posted in alphabetical order, once each.
+Files starting with `_` or `.` (like `_contact_sheet.jpg`) are ignored. They are used once each as fallback when ComfyUI is offline.
 
 Optional `<stem>.json` sidecar file next to any image:
 
@@ -52,9 +55,9 @@ Optional `<stem>.json` sidecar file next to any image:
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `FANVUE_ENABLED` | `false` | Turns automatic queue posting on/off |
+| `FANVUE_ENABLED` | `false` | Turns Fanvue posting on/off |
 | `FANVUE_AUDIENCE` | `subscribers` | Default post audience |
 | `FANVUE_POST_EVERY_HOURS` | `24` | Minimum interval between automatic posts (`0` disables) |
 | `FANVUE_LOW_QUEUE_ALERT` | `3` | Sends one Telegram note when unposted queue count drops to or below this number |
 
-Posts are skipped during `deep_night` in the persona's home timezone. If `POST /posts` times out or returns an uncertain status, the queue pauses automatically (`pending_uncertain`) instead of retrying and creating duplicates.
+Posts are skipped during `deep_night` in the persona's home timezone. If `POST /posts` times out or returns an uncertain status, Fanvue posting pauses automatically (`pending_uncertain`) instead of retrying and creating duplicates.

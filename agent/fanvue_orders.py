@@ -16,7 +16,7 @@ from .runtime import may_publish
 
 def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, Any]:
     """Carry out whatever the operator asked on Fanvue, and report the exact outcome."""
-    from . import fanvue_queue, mind
+    from . import fanvue_queue, mind, shutdown
     from .generator import generator
     from .operator_channel import OperatorChannel
 
@@ -93,8 +93,24 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
         )
         return result
 
+    failure_reasons = {
+        "comfyui_unavailable_for_multiphoto": "ComfyUI is offline, so a coherent multi-photo set cannot be generated right now",
+        "review_rejected": "the generated photo did not pass visual quality review",
+        "comfy_failed": "ComfyUI failed to generate the photo",
+        "scene_unavailable": "no scene plan could be created",
+        "upload_failed": "uploading the photo to Fanvue failed",
+        "post_failed": "Fanvue rejected the post",
+        "post_uncertain": "the Fanvue post outcome was uncertain so it will not be retried automatically",
+        "caption_unavailable": "the caption could not be written",
+        "held_back": worded("the post was held back by the privacy check"),
+        "empty_queue": "the Fanvue photo queue is empty",
+        "pending_uncertain": "an earlier Fanvue upload had an uncertain outcome and needs to be checked first",
+    }
     done, failed = [], []
     for action in actions:
+        if shutdown.requested():
+            failed.append("not started because the program is restarting")
+            continue
         fv = action.get("fanvue") or {}
         res = fanvue_queue.publish_chosen_post(
             context,
@@ -107,11 +123,19 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
             price_cents=fv.get("price"),
             impulse=action.get("impulse", ""),
             dry_run=is_dry,
+            ordered=True,
+            comfy_available=snap.get("comfyui_available"),
         )
         status = res.get("status")
         if is_dry and status == "dry_run":
             done.append(f"dry run: {res.get('source')} post ({res.get('photo_count', 0)} photo(s), audience={res.get('audience')})")
         elif status == "posted":
+            result.update({
+                "source": res.get("source"),
+                "photo_count": res.get("photo_count", 0),
+                "post_uuid": res.get("post_uuid", ""),
+                "caption": res.get("caption", ""),
+            })
             done.append(
                 f"posted via {res.get('source')} ({res.get('photo_count', 0)} photo(s)"
                 + (f", file={res['file']}" if res.get("file") else "")
@@ -119,7 +143,7 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
                 + ")"
             )
         else:
-            failed.append(f"not published ({status})")
+            failed.append(failure_reasons.get(status, f"not published ({status})"))
 
     summary = "; ".join(done + failed) + (f". Not done: {missing}" if missing else "")
     result["success"] = bool(done) and not failed

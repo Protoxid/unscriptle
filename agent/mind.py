@@ -446,11 +446,11 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
         "him": bond,
         "phone": {"people_to_you": direct, "messages": dms, "other_news": list(news), "feed": feed, "reading": reading, "people_you_know": people},
         "page": own_page.show(page or {}, refs),
-        "limits": {k: v for k, v in limits.items() if k not in ("reading", "fanvue_files")},
+        "limits": {k: v for k, v in limits.items() if k not in ("reading", "fanvue_files", "fanvue_snapshot")},
     }
     if config.uses_fanvue:
         from . import fanvue_queue
-        picture["fanvue"] = fanvue_queue.mind_snapshot()
+        picture["fanvue"] = limits.get("fanvue_snapshot") or fanvue_queue.mind_snapshot()
     if config.web_search:
         wondering = [{"id": q["id"], "question": q["question"], "days_ago": int(_hours_ago(q["since"], now) or 0) // 24, "looked_into": bool(q.get("looked_at"))}
                      for q in journal().wondering(now)]

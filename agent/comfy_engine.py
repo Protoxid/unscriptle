@@ -98,11 +98,13 @@ _RESOLUTION_SELECTOR_ASPECTS: Dict[str, str] = {
     "3:4": "3:4 (Portrait Standard)",
     "9:16": "9:16 (Portrait Widescreen)",
     "1:1": "1:1 (Square)",
-    "4:3": "4:3 (Landscape Standard)",
+    "4:3": "4:3 (Standard)",
     "16:9": "16:9 (Widescreen)",
-    "2:3": "2:3 (Photo Portrait)",
-    "3:2": "3:2 (Photo Landscape)",
+    "2:3": "2:3 (Portrait Photo)",
+    "3:2": "3:2 (Photo)",
+    "21:9": "21:9 (Ultrawide)",
 }
+_RGTHREE_SEED_MAX = 2**50
 _COMFY_NEG_BASE = (
     "plastic skin, overly smooth skin, waxy skin, oversharpening, excessive skin retouching, "
     "watermark, text, logo, signature, username, handle, caption"
@@ -641,7 +643,7 @@ def prepare_comfy_prompt(
                     inputs["strength_clip"] = 0.0
 
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["3:4"])
-    chosen_seed = int(seed) if seed is not None else random.randint(1, 2**53 - 1)
+    chosen_seed = int(seed) if seed is not None else random.randint(1, _RGTHREE_SEED_MAX - 1)
     has_seed_provider = any(
         isinstance(n, dict) and n.get("class_type") in ("Seed (rgthree)", "RandomNoise")
         for n in graph.values()
@@ -659,7 +661,10 @@ def prepare_comfy_prompt(
         elif ctype in _SEED_NODE_KEYS:
             key = _SEED_NODE_KEYS[ctype]
             if ctype in ("Seed (rgthree)", "RandomNoise") or not (isinstance(inputs.get(key), list) and has_seed_provider):
-                inputs[key] = chosen_seed
+                node_seed = chosen_seed
+                if ctype == "Seed (rgthree)" and (node_seed > _RGTHREE_SEED_MAX or node_seed < 0):
+                    node_seed = ((node_seed - 1) % (_RGTHREE_SEED_MAX - 1)) + 1
+                inputs[key] = node_seed
         elif ctype == "PreviewBridge":
             if isinstance(inputs.get("image"), str) and inputs.get("image"):
                 inputs["image"] = ""
@@ -914,6 +919,9 @@ def generate_via_comfyui(
         if not prompt_id:
             print("[ComfyUI] /prompt returned no prompt_id.")
             return None, "", "", ""
+    except urllib.error.HTTPError as exc:
+        print(f"[ComfyUI] Submit failed: HTTP {exc.code}. Test ComfyUI in Studio says what does not fit.")
+        return None, "", "", ""
     except Exception as exc:
         print(f"[ComfyUI] Submit failed: {type(exc).__name__}. Test ComfyUI in Studio says what does not fit.")
         return None, "", "", ""
