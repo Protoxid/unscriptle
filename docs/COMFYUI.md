@@ -6,7 +6,7 @@ Optional. Without it, photos come from Kie.ai. With it, [ComfyUI](https://github
 
 - ComfyUI, running on the same computer as the character. If the character runs on a server, ComfyUI on your PC cannot be reached from there without further steps.
 - A workflow that makes a picture from text and already works in ComfyUI.
-- A LoRA trained on your character, for the same model as the workflow. **Without one, every photo can show a different face:** ComfyUI does not get the pictures under Appearance.
+- A LoRA trained on your character, for the same model as the workflow. **Without one, every photo can show a different face:** ComfyUI does not get the pictures under Appearance. For training your own photorealistic character LoRA, see the [training-photoreal-character-lora](https://github.com/Protoxid/training-photoreal-character-lora) skill.
 
 ## Set it up
 

@@ -86,6 +86,7 @@ Without reference pictures the persona takes no selfies. Two are needed: the **f
 - **Rooms:** pictures of the persona's rooms are optional. They keep a room the same from photo to photo, until the persona moves home.
 - Image models follow references closely but not perfectly, so a photo can still differ.
 - Photos for Bluesky and Fanvue are checked by a second model before they are posted.
+- **Local ComfyUI:** [docs/COMFYUI.md](docs/COMFYUI.md) covers setup, and [training-photoreal-character-lora](https://github.com/Protoxid/training-photoreal-character-lora) is a companion agent skill for training a photorealistic character LoRA.
 
 ## What it costs
 
