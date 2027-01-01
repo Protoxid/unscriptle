@@ -99,7 +99,7 @@ FANVUE_ACTION_RULES = worded(
     "price is optional PPV cents (>=300 or null for free to that audience), and impulse is the short candid note/hook she wants the caption to carry."
 )
 HIM = (
-    worded("\nHIM: {him}\nThey talk privately on Telegram. Those conversations are not shown here; you only see how long ago they "
+    worded("\nHIM: ⟦{him}⟧\nThey talk privately on Telegram. Those conversations are not shown here; you only see how long ago they "
     "wrote. Pick message_him whenever he is on her mind, whatever the reason and however small: it only passes on what made her "
     "think of him. Whether she then writes, and what, is settled right after this with their conversation in view; without it she "
     "does not write. he_would_like_to_hear_about_your_day, when it is there, is his standing wish for some time today, at a "
@@ -507,7 +507,7 @@ def decide(picture: dict):
     system, about_him, form = _prompts()
     generator.last_orchestrator_cost = 0.0
     raw, _ = generator.call_orchestrator_llm(
-        BOUNDARY + system + (worded(f"\nWHAT SHE IS LIKE (written to her):\n⟦{character}\n{NOT_A_TOPIC}⟧\n") if character else "") + about_him.format(him=him) + form, json.dumps(picture, ensure_ascii=False),
+        BOUNDARY + system + (worded(f"\nWHAT SHE IS LIKE (written to her):\n⟦{character}\n{NOT_A_TOPIC}⟧\n") if character else "") + about_him.replace("{him}", him) + form, json.dumps(picture, ensure_ascii=False),
         allow_premium=store.spent_today() < config.wakeup_daily_budget)
     if generator.last_orchestrator_cost:
         store.add_spend(generator.last_orchestrator_cost)

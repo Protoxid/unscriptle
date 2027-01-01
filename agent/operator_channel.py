@@ -30,6 +30,7 @@ def capabilities() -> dict:
     from .config import config
     from .mind import ACTION_KINDS
     can = {**CAPABILITIES, **LIFE_CAPABILITIES,
+            **({"PUBLISH_FANVUE_POST": "Publish a curated photo post from your local Fanvue photo queue to your Fanvue page (choosing the best matching queued photo, audience tier, and optional PPV price; never posts to Bluesky)."} if config.uses_fanvue else {}),
             **({"LOOK_UP": worded("Look something up on the web or read a link he gives you, and tell him what you found.")} if config.web_search else {}),
             "DO_ON_BLUESKY": worded("Anything else on your Bluesky, alone or several things at once, on a person or post he names or one you choose: ")
                              + ", ".join(kind.replace("_", " ") for kind in ACTION_KINDS) + "."}

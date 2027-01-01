@@ -207,6 +207,60 @@ def _draft_caption(
     return caption[:1000]
 
 
+def choose_photo_for_order(
+    upcoming_photos: List[dict],
+    topic_hint: str,
+    context,
+    gen=None,
+) -> Dict[str, object]:
+    """Choose the best queued photo, audience tier, and optional PPV price for an operator order."""
+    if not upcoming_photos:
+        return {"file": None, "audience": None, "price": None}
+    valid_files = [str(p.get("file") or "") for p in upcoming_photos if p.get("file")]
+    if not valid_files:
+        return {"file": None, "audience": None, "price": None}
+    fallback = {"file": valid_files[0], "audience": None, "price": None}
+    if gen is None or (len(valid_files) == 1 and not (topic_hint or "").strip()):
+        return fallback
+
+    from .generator import parse_json_object
+    system = (
+        "Choose the single best queued photo from upcoming_photos for this Fanvue post request. "
+        "Match lighting and mood to the current local hour and the request, and honor any explicit audience "
+        "or PPV price requested. Return ONLY a JSON object: "
+        '{"file": "<exact filename from upcoming_photos>", '
+        '"audience": "subscribers"|"followers-and-subscribers"|"followers-only"|null, '
+        '"price": <integer cents >= 300 or null>}.'
+    )
+    user = json.dumps({
+        "request": (topic_hint or "").strip()[:300],
+        "local_time": getattr(context, "local_time_display", ""),
+        "day": getattr(context, "day_of_week", ""),
+        "phase": getattr(context, "circadian_phase", ""),
+        "upcoming_photos": upcoming_photos,
+    }, ensure_ascii=False)
+    try:
+        raw, _ = gen._call_llm(system, user, max_tokens=120, temperature=0.2)
+        parsed = parse_json_object(raw)
+        if not isinstance(parsed, dict):
+            return fallback
+        chosen_file = str(parsed.get("file") or "").strip()
+        if chosen_file not in valid_files:
+            chosen_file = valid_files[0]
+        raw_aud = str(parsed.get("audience") or "").strip()
+        chosen_aud = raw_aud if raw_aud in VALID_AUDIENCES else None
+        raw_price = parsed.get("price")
+        chosen_price = (
+            int(raw_price)
+            if isinstance(raw_price, (int, float)) and not isinstance(raw_price, bool) and int(raw_price) >= 300
+            else None
+        )
+        return {"file": chosen_file, "audience": chosen_aud, "price": chosen_price}
+    except Exception as exc:
+        print(f"[Fanvue] Photo selection failed, falling back to first queued item: {type(exc).__name__}.")
+        return fallback
+
+
 def publish_chosen_post(
     context,
     *,

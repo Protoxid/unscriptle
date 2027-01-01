@@ -588,5 +588,137 @@ class TestMindFanvueIntegration(unittest.TestCase):
             self.assertEqual([p.name for p in queued_items(qdir, state["posted_files"])], ["01_morning_lace.png"])
 
 
+class TestFanvueOperatorOrders(unittest.TestCase):
+    def test_capabilities_include_fanvue_only_when_enabled_and_not_bluesky_action(self):
+        from agent.operator_channel import BLUESKY_ACTIONS, capabilities
+
+        self.assertNotIn("PUBLISH_FANVUE_POST", BLUESKY_ACTIONS)
+        with patch.object(config, "fanvue_enabled", False):
+            self.assertNotIn("PUBLISH_FANVUE_POST", capabilities())
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"):
+            caps = capabilities()
+            self.assertIn("PUBLISH_FANVUE_POST", caps)
+
+    def test_read_order_routes_fanvue_command_and_natural_language(self):
+        from agent.generator import generator
+
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"):
+            cmd = generator._read_order("/fanvue cozy night teaser")
+            self.assertTrue(cmd["is_order"])
+            self.assertEqual(cmd["action_type"], "PUBLISH_FANVUE_POST")
+
+            # Deterministic remap when LLM mistakenly classifies a Fanvue-only ask as PUBLISH_IMAGE_POST
+            wrong_llm = json.dumps({
+                "mode": "execute",
+                "action_type": "PUBLISH_IMAGE_POST",
+                "confidence": 0.99,
+                "authorization_quote": "Can you make one?",
+                "image_kind": "unspecified",
+            })
+            with patch.object(generator, "_call_llm", return_value=(wrong_llm, "mock")), \
+                 patch("agent.operator_channel.OperatorChannel.pending_request", return_value=None), \
+                 patch("agent.operator_channel.OperatorChannel.history", return_value=[]):
+                nl = generator._read_order("I saw your fanvue page has no posts. Can you make one?")
+            self.assertTrue(nl["is_order"])
+            self.assertEqual(nl["action_type"], "PUBLISH_FANVUE_POST")
+
+    def test_choose_photo_for_order_validates_and_falls_back(self):
+        from agent.fanvue_queue import choose_photo_for_order
+
+        upcoming = [
+            {"file": "01_morning_lace.png", "cue": "morning lace", "audience": "subscribers", "price": None},
+            {"file": "02_evening_robe.png", "cue": "evening robe", "audience": "subscribers", "price": None},
+        ]
+        ctx = build_environment_context()
+
+        good_gen = MagicMock()
+        good_gen._call_llm.return_value = (json.dumps({
+            "file": "02_evening_robe.png",
+            "audience": "followers-and-subscribers",
+            "price": 500,
+        }), "mock")
+        self.assertEqual(
+            choose_photo_for_order(upcoming, "cozy night teaser", ctx, gen=good_gen),
+            {"file": "02_evening_robe.png", "audience": "followers-and-subscribers", "price": 500},
+        )
+
+        bad_gen = MagicMock()
+        bad_gen._call_llm.return_value = (json.dumps({
+            "file": "nonexistent.png",
+            "audience": "everyone",
+            "price": 50,
+        }), "mock")
+        self.assertEqual(
+            choose_photo_for_order(upcoming, "cozy night teaser", ctx, gen=bad_gen),
+            {"file": "01_morning_lace.png", "audience": None, "price": None},
+        )
+
+        boom_gen = MagicMock()
+        boom_gen._call_llm.side_effect = RuntimeError("timeout")
+        self.assertEqual(
+            choose_photo_for_order(upcoming, "cozy night teaser", ctx, gen=boom_gen),
+            {"file": "01_morning_lace.png", "audience": None, "price": None},
+        )
+
+        self.assertEqual(
+            choose_photo_for_order([], "anything", ctx, gen=good_gen),
+            {"file": None, "audience": None, "price": None},
+        )
+
+    def test_execute_operator_directive_publishes_fanvue_without_touching_bluesky(self):
+        from agent import fanvue_queue
+        from agent.notifier import notifier
+
+        ctx = build_environment_context()
+        snap = {
+            "pending_uncertain": False,
+            "upcoming_photos": [{"file": "02_evening_robe.png", "cue": "evening robe", "audience": "subscribers", "price": None}],
+        }
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch("agent.runtime.may_publish", return_value=True), \
+             patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
+             patch.object(fanvue_queue, "choose_photo_for_order", return_value={"file": "02_evening_robe.png", "audience": "subscribers", "price": None}), \
+             patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "file": "02_evening_robe.png", "post_uuid": "p-9", "caption": "cozy tonight", "remaining": 19}) as pub, \
+             patch.object(notifier, "report_to_operator") as report, \
+             patch.object(notifier, "_tell_not_done") as not_done, \
+             patch("agent.bsky_client.bsky_client") as bsky:
+            res = notifier.execute_operator_directive(
+                {"action_type": "PUBLISH_FANVUE_POST", "topic_hint": "make a fanvue post"},
+                ctx,
+                dry_run=False,
+            )
+        self.assertTrue(res["success"])
+        self.assertEqual(res["file"], "02_evening_robe.png")
+        pub.assert_called_once()
+        bsky.ensure_session.assert_not_called()
+        report.assert_called_once()
+        not_done.assert_not_called()
+
+        # Empty queue reports failure cleanly
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch("agent.runtime.may_publish", return_value=True), \
+             patch.object(fanvue_queue, "mind_snapshot", return_value={"pending_uncertain": False, "upcoming_photos": []}), \
+             patch.object(notifier, "_tell_not_done") as not_done2:
+            res2 = notifier.execute_operator_directive(
+                {"action_type": "PUBLISH_FANVUE_POST", "topic_hint": "make a fanvue post"},
+                ctx,
+                dry_run=False,
+            )
+        self.assertFalse(res2["success"])
+        not_done2.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

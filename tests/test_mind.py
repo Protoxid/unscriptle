@@ -1643,6 +1643,20 @@ class TestAfterReview(MindCase):
             runner._run_mind_tick(self.ctx, False, True, False)
         self.assertEqual(executed, ["ANSWER_DM", "ANSWER_DM"])
 
+    def test_him_placeholder_survives_they_them_operator_pronouns(self):
+        from agent import mind as mind_mod
+        from agent.persona import worded
+
+        self.assertIn("{him}", worded("\nHIM: ⟦{him}⟧\n", operator="they/them"))
+        self.assertIn("{him}", mind_mod.HIM)
+        decision = {**TestWakeup.DECISION, "actions": []}
+        picture = {"phone": {"reading": [], "feed": [], "notifications": [], "dms": []}}
+        with patch("agent.private_prompts.private_prompt", side_effect=lambda k, d="": "runs the account {quietly}" if k == "who_he_is" else d), \
+             patch.object(generator, "call_orchestrator_llm", return_value=(json.dumps(decision), "m")) as llm:
+            got = mind_mod.decide(picture)
+        self.assertIsNotNone(got)
+        self.assertIn("runs the account {quietly}", llm.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()
