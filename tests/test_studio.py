@@ -214,8 +214,21 @@ class TestReady(WithStore):
 
     def test_comfyui_settings_exposed_and_primary_comfyui_marks_looks_ready(self):
         names = {s["name"] for s in self.store.state()["settings"]}
-        for needed in ("COMFYUI_LORA", "COMFYUI_LORA_STRENGTH", "COMFYUI_TRIGGER", "COMFYUI_BODY_ANCHOR", "COMFYUI_TIMEOUT", "UNPROMPTED_FEELINGS_PER_DAY"):
+        for needed in ("COMFYUI_LORA", "COMFYUI_LORA_STRENGTH", "COMFYUI_TRIGGER", "COMFYUI_BODY_ANCHOR", "COMFYUI_TIMEOUT", "UNPROMPTED_FEELINGS_PER_DAY", "FANVUE_ENABLED", "FANVUE_AUDIENCE", "FANVUE_POST_EVERY_HOURS", "FANVUE_LOW_QUEUE_ALERT"):
             self.assertIn(needed, names)
+        self.store.save_keys({
+            "FANVUE_CLIENT_ID": "fv-cid",
+            "FANVUE_CLIENT_SECRET": "fv-sec",
+            "FANVUE_REFRESH_TOKEN": "fv-rtok",
+        })
+        st_keys = self.store.state()["keys"]
+        self.assertTrue(st_keys["FANVUE_CLIENT_ID"])
+        self.assertTrue(st_keys["FANVUE_CLIENT_SECRET"])
+        self.assertTrue(st_keys["FANVUE_REFRESH_TOKEN"])
+        self.assertNotIn("fv-sec", json.dumps(self.store.state()))
+        self.assertNotIn("fv-rtok", json.dumps(self.store.state()))
+        self.assertIn("FANVUE_AUDIENCE", self.store.save_settings({"FANVUE_AUDIENCE": "everyone"}))
+        self.assertEqual(self.store.save_settings({"FANVUE_AUDIENCE": "subscribers"}), {})
         self.store.save_picture("portrait", "front", picture())
         self.store.save_picture("portrait", "body", picture())
         self.store.save_settings({

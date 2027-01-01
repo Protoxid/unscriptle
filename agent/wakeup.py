@@ -133,6 +133,12 @@ def _mind_background(context, is_dry) -> None:
         notifier.appraise_silence(context)
         from .unprompted import come_over_her
         come_over_her(context, state_manager, generator)
+        if config.uses_fanvue:
+            try:
+                from .fanvue_queue import run_fanvue_step
+                run_fanvue_step(context, dry_run=False)
+            except Exception as exc:
+                print(f"[Fanvue] Skipped: {type(exc).__name__}.")
 
 
 def _shown(cap) -> str:

@@ -17,7 +17,7 @@ from agent.private_prompts import KEYS as PROMPTS
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SETTINGS = json.loads((pathlib.Path(__file__).resolve().parent / "settings.json").read_text(encoding="utf-8"))
-KEYS = ("BSKY_APP_PASSWORD", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "KIE_API_KEY")
+KEYS = ("BSKY_APP_PASSWORD", "OPENROUTER_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "KIE_API_KEY", "FANVUE_CLIENT_ID", "FANVUE_CLIENT_SECRET", "FANVUE_REFRESH_TOKEN")
 MEMORY_KEY = "DATA_ENCRYPTION_KEY"
 PORTRAITS = ("front", "body", "smile", "open_smile", "tilted_smile", "half_smile", "away", "left", "right")
 NEEDED_PORTRAITS = ("front", "body")
@@ -346,6 +346,8 @@ class Store:
                 wrong[name] = "One of: none, minimal, low, medium, high."
             elif value and name == "COMFYUI_URL" and not value.startswith(("http://", "https://")):
                 wrong[name] = "Must start with http:// or https://."
+            elif value and name == "FANVUE_AUDIENCE" and value not in ("subscribers", "followers-and-subscribers", "followers-only"):
+                wrong[name] = "One of: subscribers, followers-and-subscribers, followers-only."
             elif value and name == "COMFYUI_LORA_STRENGTH":
                 try:
                     parsed = float(value)

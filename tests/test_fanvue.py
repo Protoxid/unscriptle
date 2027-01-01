@@ -1,0 +1,391 @@
+"""Tests for native Fanvue OAuth 2.0 API client and hybrid local-photo-queue runner."""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import io
+import json
+import os
+import pathlib
+import tempfile
+import unittest
+import urllib.error
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from agent import sealed
+from agent.config import AgentConfig, config
+from agent.context_engine import build_environment_context
+
+
+def _mock_resp(body, *, status: int = 200, headers: dict | None = None, is_bytes: bool = False):
+    resp = MagicMock()
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    resp.status = status
+    resp.headers = headers or {}
+    resp.read.return_value = body if is_bytes else json.dumps(body).encode("utf-8")
+    return resp
+
+
+class TestFanvueConfig(unittest.TestCase):
+    def test_defaults_and_uses_fanvue_property(self):
+        with patch.dict(os.environ, {
+            "FANVUE_ENABLED": "",
+            "FANVUE_CLIENT_ID": "",
+            "FANVUE_CLIENT_SECRET": "",
+            "FANVUE_REFRESH_TOKEN": "",
+            "FANVUE_AUDIENCE": "",
+            "FANVUE_POST_EVERY_HOURS": "",
+            "FANVUE_LOW_QUEUE_ALERT": "",
+        }):
+            cfg = AgentConfig()
+            self.assertFalse(cfg.fanvue_enabled)
+            self.assertFalse(cfg.uses_fanvue)
+            self.assertEqual(cfg.fanvue_audience, "subscribers")
+            self.assertEqual(cfg.fanvue_post_every_hours, 24.0)
+            self.assertEqual(cfg.fanvue_low_queue_alert, 3)
+
+        with patch.dict(os.environ, {
+            "FANVUE_ENABLED": "true",
+            "FANVUE_CLIENT_ID": "cid",
+            "FANVUE_CLIENT_SECRET": "csec",
+            "FANVUE_REFRESH_TOKEN": "",
+        }):
+            self.assertFalse(AgentConfig().uses_fanvue)
+
+        with patch.dict(os.environ, {
+            "FANVUE_ENABLED": "true",
+            "FANVUE_CLIENT_ID": "cid",
+            "FANVUE_CLIENT_SECRET": "csec",
+            "FANVUE_REFRESH_TOKEN": "rtok",
+        }):
+            self.assertTrue(AgentConfig().uses_fanvue)
+
+
+class TestFanvuePKCEAndOAuth(unittest.TestCase):
+    def test_pkce_and_authorize_url(self):
+        from agent.fanvue_client import OAUTH_SCOPES, build_authorize_url, generate_pkce
+
+        verifier, challenge = generate_pkce()
+        self.assertGreaterEqual(len(verifier), 43)
+        self.assertNotIn("=", challenge)
+        self.assertNotEqual(verifier, challenge)
+
+        url = build_authorize_url("my-client", "http://127.0.0.1:8765/callback", challenge, "st123")
+        self.assertTrue(url.startswith("https://auth.fanvue.com/oauth2/authorize?"))
+        self.assertIn("client_id=my-client", url)
+        self.assertIn("code_challenge_method=S256", url)
+        self.assertIn("state=st123", url)
+        for scope in OAUTH_SCOPES.split():
+            self.assertIn(scope.replace(":", "%3A"), url)
+
+    def test_refresh_token_uses_basic_auth_and_persists_sealed_rotation(self):
+        from agent.fanvue_client import FanvueClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = pathlib.Path(tmp) / ".env"
+            env_path.write_text("KEEP_ME=hello\nFANVUE_REFRESH_TOKEN=old-token\n", encoding="utf-8")
+            seen = []
+
+            def fake_open(req, timeout=30):
+                seen.append(req)
+                return _mock_resp({"access_token": "acc-new", "refresh_token": "rot-new", "expires_in": 3600})
+
+            client = FanvueClient(client_id="cid1", client_secret="sec1", refresh_token="old-token")
+            with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_open):
+                tok = client.refresh_access_token(env_path=env_path)
+
+            self.assertEqual(tok, "acc-new")
+            self.assertEqual(client.refresh_token, "rot-new")
+            req = seen[0]
+            self.assertEqual(req.full_url, "https://auth.fanvue.com/oauth2/token")
+            expected_basic = base64.b64encode(b"cid1:sec1").decode("ascii")
+            self.assertEqual(req.get_header("Authorization"), f"Basic {expected_basic}")
+            self.assertIn(b"grant_type=refresh_token", req.data)
+            self.assertIn(b"refresh_token=old-token", req.data)
+
+            raw_env = env_path.read_text(encoding="utf-8")
+            self.assertIn("KEEP_ME=hello", raw_env)
+            self.assertNotIn("rot-new", raw_env)  # must be sealed, never plaintext
+            for line in raw_env.splitlines():
+                if line.startswith("FANVUE_REFRESH_TOKEN="):
+                    val = line.split("=", 1)[1]
+                    self.assertEqual(sealed.unseal_value(val), "rot-new")
+
+    def test_refresh_token_fails_closed_on_error_or_missing_token(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(client_id="cid", client_secret="sec", refresh_token="rt")
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertIsNone(client.refresh_access_token())
+        with patch("agent.fanvue_client.urllib.request.urlopen", return_value=_mock_resp({"expires_in": 3600})):
+            self.assertIsNone(client.refresh_access_token())
+
+    def test_exchange_code_persists_sealed_refresh_token(self):
+        from agent.fanvue_client import FanvueClient
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = pathlib.Path(tmp) / ".env"
+            env_path.write_text("", encoding="utf-8")
+            client = FanvueClient(client_id="cid", client_secret="sec", refresh_token="")
+            with patch("agent.fanvue_client.urllib.request.urlopen", return_value=_mock_resp({
+                "access_token": "acc-1", "refresh_token": "ref-1", "expires_in": 3600,
+            })) as mock_open:
+                data = client.exchange_code("auth-code", "pkce-ver", redirect_uri="http://127.0.0.1:8765/callback", env_path=env_path)
+            self.assertEqual(data["access_token"], "acc-1")
+            sent = mock_open.call_args.args[0].data
+            self.assertIn(b"grant_type=authorization_code", sent)
+            self.assertIn(b"code_verifier=pkce-ver", sent)
+            raw_env = env_path.read_text(encoding="utf-8")
+            self.assertNotIn("ref-1", raw_env)
+            val = [l.split("=", 1)[1] for l in raw_env.splitlines() if l.startswith("FANVUE_REFRESH_TOKEN=")][0]
+            self.assertEqual(sealed.unseal_value(val), "ref-1")
+
+
+class TestFanvueMediaAndPosts(unittest.TestCase):
+    def test_multipart_upload_two_chunks_strips_auth_on_s3_and_polls_ready(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(client_id="c", client_secret="s", refresh_token="r")
+        client._access_token = "tok-xyz"
+        client._expires_at = 9_999_999_999.0
+
+        seen = []
+        poll_count = {"n": 0}
+
+        def fake_open(req, timeout=30):
+            seen.append(req)
+            url = req.full_url
+            if url.endswith("/media/uploads") and req.get_method() == "POST":
+                return _mock_resp({"mediaUuid": "m-123", "uploadId": "up-1", "partSize": 5, "totalParts": 2})
+            if "/parts/urls" in url:
+                return _mock_resp({"urls": [
+                    {"partNumber": 1, "url": "https://s3.example/part1"},
+                    {"partNumber": 2, "url": "https://s3.example/part2"},
+                ]})
+            if url == "https://s3.example/part1":
+                return _mock_resp(b"", headers={"ETag": '"etag1"'}, is_bytes=True)
+            if url == "https://s3.example/part2":
+                return _mock_resp(b"", headers={"ETag": '"etag2"'}, is_bytes=True)
+            if url.endswith("/media/uploads/up-1") and req.get_method() == "PATCH":
+                return _mock_resp({"ok": True})
+            if url.endswith("/media/m-123"):
+                poll_count["n"] += 1
+                return _mock_resp({"uuid": "m-123", "status": "processing" if poll_count["n"] == 1 else "ready"})
+            raise AssertionError(f"Unexpected call: {req.get_method()} {url}")
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_open), \
+             patch("agent.fanvue_client.time.sleep"):
+            media_id = client.upload_media(b"12345678", "shot.png", name="Shot 1", poll_interval=0.01)
+
+        self.assertEqual(media_id, "m-123")
+        s3_reqs = [r for r in seen if r.full_url.startswith("https://s3.example/")]
+        self.assertEqual(len(s3_reqs), 2)
+        for sr in s3_reqs:
+            self.assertIsNone(sr.get_header("Authorization"))
+            self.assertIsNone(sr.get_header("X-fanvue-api-version"))
+        self.assertEqual(s3_reqs[0].data, b"12345")
+        self.assertEqual(s3_reqs[1].data, b"678")
+
+        patch_req = [r for r in seen if r.get_method() == "PATCH"][0]
+        self.assertEqual(json.loads(patch_req.data), {
+            "parts": [
+                {"PartNumber": 1, "ETag": '"etag1"'},
+                {"PartNumber": 2, "ETag": '"etag2"'},
+            ]
+        })
+
+    def test_upload_media_falls_back_to_single_part_url_endpoint_on_404(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(client_id="c", client_secret="s", refresh_token="r")
+        client._access_token = "tok-xyz"
+        client._expires_at = 9_999_999_999.0
+
+        def fake_open(req, timeout=30):
+            url = req.full_url
+            if url.endswith("/media/uploads") and req.get_method() == "POST":
+                return _mock_resp({"mediaUuid": "m-fb", "uploadId": "up-fb", "partSize": 1024, "totalParts": 1})
+            if "/parts/urls" in url:
+                raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+            if url.endswith("/parts/1/url"):
+                return _mock_resp({"url": "https://s3.example/only"})
+            if url == "https://s3.example/only":
+                return _mock_resp(b"", headers={"ETag": '"e1"'}, is_bytes=True)
+            if req.get_method() == "PATCH":
+                return _mock_resp({"ok": True})
+            if url.endswith("/media/m-fb"):
+                return _mock_resp({"uuid": "m-fb", "status": "ready"})
+            raise AssertionError(f"Unexpected: {url}")
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_open), \
+             patch("agent.fanvue_client.time.sleep"):
+            self.assertEqual(client.upload_media(b"abc", "a.png", poll_interval=0.01), "m-fb")
+
+    def test_upload_media_fails_closed_on_failed_status_or_timeout(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(client_id="c", client_secret="s", refresh_token="r")
+        client._access_token = "tok"
+        client._expires_at = 9_999_999_999.0
+
+        def fake_failed(req, timeout=30):
+            url = req.full_url
+            if url.endswith("/media/uploads") and req.get_method() == "POST":
+                return _mock_resp({"mediaUuid": "m-bad", "uploadId": "up-bad", "partSize": 1024, "totalParts": 1})
+            if "/parts/urls" in url:
+                return _mock_resp({"urls": [{"partNumber": 1, "url": "https://s3.example/bad"}]})
+            if url == "https://s3.example/bad":
+                return _mock_resp(b"", headers={"ETag": '"e"'}, is_bytes=True)
+            if req.get_method() == "PATCH":
+                return _mock_resp({"ok": True})
+            return _mock_resp({"uuid": "m-bad", "status": "failed"})
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_failed), \
+             patch("agent.fanvue_client.time.sleep"):
+            self.assertIsNone(client.upload_media(b"abc", "a.png", poll_interval=0.01))
+
+    def test_create_post_validation_and_uncertain_never_retries(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(client_id="c", client_secret="s", refresh_token="r")
+        client._access_token = "tok"
+        client._expires_at = 9_999_999_999.0
+
+        with patch("agent.fanvue_client.urllib.request.urlopen") as mocked:
+            self.assertIsNone(client.create_post("hi", audience="invalid"))
+            self.assertIsNone(client.create_post("hi", ["m1"], price_cents=200))
+            self.assertIsNone(client.create_post("hi", [], price_cents=500))
+            mocked.assert_not_called()
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", return_value=_mock_resp({"uuid": "p-1"}, status=201)) as mocked:
+            res = client.create_post("hello", ["m1"], audience="subscribers", price_cents=500, publish_at="2027-01-02T18:00:00Z")
+        self.assertEqual(res["uuid"], "p-1")
+        self.assertEqual(client.last_outcome, "completed")
+        req = mocked.call_args.args[0]
+        self.assertEqual(req.full_url, "https://api.fanvue.com/posts")
+        self.assertEqual(req.get_header("Authorization"), "Bearer tok")
+        self.assertEqual(req.get_header("X-fanvue-api-version"), "2025-06-26")
+        body = json.loads(req.data)
+        self.assertEqual(body["mediaUuids"], ["m1"])
+        self.assertEqual(body["price"], 500)
+        self.assertEqual(body["publishAt"], "2027-01-02T18:00:00Z")
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=TimeoutError("timed out")) as mocked_to:
+            self.assertIsNone(client.create_post("hello", ["m1"], audience="subscribers"))
+        self.assertEqual(mocked_to.call_count, 1)  # NEVER retry POST /posts
+        self.assertEqual(client.last_outcome, "uncertain")
+
+
+class TestFanvueQueue(unittest.TestCase):
+    def _make_queue(self, tmp: str):
+        qdir = pathlib.Path(tmp) / "fanvue_queue"
+        qdir.mkdir(parents=True, exist_ok=True)
+        (qdir / "_contact_sheet.jpg").write_bytes(b"skip")
+        (qdir / ".hidden.png").write_bytes(b"skip")
+        (qdir / "01_morning_lace.png").write_bytes(b"img1")
+        (qdir / "02_evening_robe.png").write_bytes(b"img2")
+        (qdir / "01_morning_lace.json").write_text(json.dumps({
+            "audience": "followers-and-subscribers",
+            "price": 700,
+            "caption_hint": "soft morning light in bed",
+        }), encoding="utf-8")
+        state_path = pathlib.Path(tmp) / "fanvue_state.json"
+        return qdir, state_path
+
+    def test_queue_skips_hidden_and_posts_once_with_sidecar_and_low_queue_alert(self):
+        from agent.fanvue_queue import run_fanvue_step
+
+        ctx = build_environment_context()
+        ctx.circadian_phase = "evening"
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir, state_path = self._make_queue(tmp)
+            fake_client = MagicMock()
+            fake_client.upload_media.return_value = "m-01"
+            fake_client.create_post.return_value = {"uuid": "post-01"}
+            fake_client.last_outcome = "completed"
+            fake_gen = MagicMock()
+            fake_gen._call_llm.return_value = ("slow morning light before espresso.", "mock")
+            fake_note = MagicMock()
+            now1 = dt.datetime(2027, 1, 1, 18, 0, tzinfo=dt.timezone.utc)
+
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"), \
+                 patch.object(config, "fanvue_post_every_hours", 24.0), \
+                 patch.object(config, "fanvue_low_queue_alert", 1), \
+                 patch("agent.privacy_guard.screen", return_value=""):
+                # Dry run makes zero network calls & leaves state empty
+                dry = run_fanvue_step(ctx, dry_run=True, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1)
+                self.assertEqual(dry["status"], "dry_run")
+                fake_client.upload_media.assert_not_called()
+                fake_client.create_post.assert_not_called()
+
+                # Live post 1 uses sidecar + sends one-time low-queue alert (1 left <= 1)
+                res = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1)
+                self.assertEqual(res["status"], "posted")
+                self.assertEqual(res["file"], "01_morning_lace.png")
+                fake_client.create_post.assert_called_once()
+                self.assertEqual(fake_client.create_post.call_args.kwargs["audience"], "followers-and-subscribers")
+                self.assertEqual(fake_client.create_post.call_args.kwargs["price_cents"], 700)
+                fake_note.ask_operator.assert_called_once()
+
+                # Cooldown blocks immediate next post
+                cd = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1 + dt.timedelta(hours=1))
+                self.assertEqual(cd["status"], "cooldown")
+
+                # Deep night blocks post even after cooldown
+                ctx.circadian_phase = "deep_night"
+                dn = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1 + dt.timedelta(hours=25))
+                self.assertEqual(dn["status"], "deep_night")
+
+                # Next day posts 02_evening_robe.png and does NOT repeat low-queue alert
+                ctx.circadian_phase = "evening"
+                res2 = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1 + dt.timedelta(hours=25))
+                self.assertEqual(res2["status"], "posted")
+                self.assertEqual(res2["file"], "02_evening_robe.png")
+                self.assertEqual(fake_note.ask_operator.call_count, 1)
+
+                # Queue now empty
+                empty = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1 + dt.timedelta(hours=50))
+                self.assertEqual(empty["status"], "empty_queue")
+
+    def test_privacy_hold_and_uncertain_post_halt(self):
+        from agent.fanvue_queue import run_fanvue_step
+
+        ctx = build_environment_context()
+        ctx.circadian_phase = "afternoon"
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir, state_path = self._make_queue(tmp)
+            fake_client = MagicMock()
+            fake_gen = MagicMock()
+            fake_gen._call_llm.return_value = ("secret private detail", "mock")
+            fake_note = MagicMock()
+            now1 = dt.datetime(2027, 1, 1, 15, 0, tzinfo=dt.timezone.utc)
+
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"):
+                with patch("agent.privacy_guard.screen", return_value="private_match"):
+                    held = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1)
+                self.assertEqual(held["status"], "held_back")
+                fake_client.upload_media.assert_not_called()
+
+                fake_client.upload_media.return_value = "m-u"
+                fake_client.create_post.return_value = None
+                fake_client.last_outcome = "uncertain"
+                with patch("agent.privacy_guard.screen", return_value=""):
+                    unc = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1)
+                self.assertEqual(unc["status"], "post_uncertain")
+
+                # Subsequent tick stays halted until resolved
+                halted = run_fanvue_step(ctx, dry_run=False, client=fake_client, gen=fake_gen, note=fake_note, queue_dir=qdir, state_path=state_path, now=now1 + dt.timedelta(days=2))
+                self.assertEqual(halted["status"], "pending_uncertain")
+                self.assertEqual(fake_client.create_post.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

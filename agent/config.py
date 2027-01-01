@@ -196,6 +196,19 @@ class AgentConfig:
     comfyui_trigger: str = field(default_factory=lambda: os.environ.get("COMFYUI_TRIGGER", "").strip())
     comfyui_body_anchor: str = field(default_factory=lambda: os.environ.get("COMFYUI_BODY_ANCHOR", "").strip())
     comfyui_timeout: float = field(default_factory=lambda: _get_float("COMFYUI_TIMEOUT", 180.0))
+    # --- Optional Fanvue Official OAuth 2.0 API & Hybrid Photo Queue ---
+    fanvue_enabled: bool = field(default_factory=lambda: _get_bool("FANVUE_ENABLED", False))
+    fanvue_client_id: str = field(default_factory=lambda: os.environ.get("FANVUE_CLIENT_ID", "").strip())
+    fanvue_client_secret: str = field(default_factory=lambda: os.environ.get("FANVUE_CLIENT_SECRET", "").strip())
+    fanvue_refresh_token: str = field(default_factory=lambda: os.environ.get("FANVUE_REFRESH_TOKEN", "").strip())
+    fanvue_audience: str = field(default_factory=lambda: _get_str("FANVUE_AUDIENCE", "subscribers"))
+    fanvue_post_every_hours: float = field(default_factory=lambda: _get_float("FANVUE_POST_EVERY_HOURS", 24.0))
+    fanvue_low_queue_alert: int = field(default_factory=lambda: _get_int("FANVUE_LOW_QUEUE_ALERT", 3))
+    fanvue_api_base: str = field(default_factory=lambda: _get_str("FANVUE_API_BASE", "https://api.fanvue.com").rstrip("/"))
+    fanvue_auth_url: str = field(default_factory=lambda: _get_str("FANVUE_AUTH_URL", "https://auth.fanvue.com/oauth2/token"))
+    fanvue_authorize_url: str = field(default_factory=lambda: _get_str("FANVUE_AUTHORIZE_URL", "https://auth.fanvue.com/oauth2/authorize"))
+    fanvue_api_version: str = field(default_factory=lambda: _get_str("FANVUE_API_VERSION", "2025-06-26"))
+    fanvue_redirect_uri: str = field(default_factory=lambda: _get_str("FANVUE_REDIRECT_URI", "http://127.0.0.1:8765/callback"))
     # --- the mind: one decision per wakeup; false pauses her own wakeups (Telegram and forced actions keep working) ---
     enable_wakeups: bool = field(default_factory=lambda: _get_bool("ENABLE_WAKEUPS", True))
     orchestrator_model: str = field(
@@ -312,6 +325,16 @@ class AgentConfig:
         """Whether there is a Bluesky account. Half of one counts: is_operational() then refuses to start, so a lost
         password never turns into a life without the account. Offline no password is loaded and the handle decides."""
         return bool(self.bsky_handle or self.bsky_app_password)
+
+    @property
+    def uses_fanvue(self) -> bool:
+        """Whether Fanvue Official OAuth 2.0 posting is enabled and configured."""
+        return bool(
+            self.fanvue_enabled
+            and self.fanvue_client_id
+            and self.fanvue_client_secret
+            and self.fanvue_refresh_token
+        )
 
     def is_operational(self) -> tuple[bool, str]:
         """Checks if the agent can run."""

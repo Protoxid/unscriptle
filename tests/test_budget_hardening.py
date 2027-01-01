@@ -224,12 +224,14 @@ class TestBudgetHardening(unittest.TestCase):
     def test_review_image_requires_non_empty_alt_text(self):
         """Verifies live pixel review supplies alt text and rejects empty or unapproved results."""
         from agent.generator import generator
-        with patch.object(generator, "_call_llm", return_value=('{"approved": true, "alt_text": "Warm afternoon light on a Seongsu cafe table."}', "v")):
+        with patch.object(generator, "last_scene", {"is_selfie": False}, create=True), \
+             patch.object(generator, "_call_llm", return_value=('{"approved": true, "alt_text": "Warm afternoon light on a Seongsu cafe table."}', "v")):
             ok, alt = generator.review_image(b"img", "cafe", "coffee")
         self.assertTrue(ok)
         self.assertIn("Seongsu cafe table", alt)
 
-        with patch.object(generator, "_call_llm", return_value=('{"approved": true, "alt_text": "   "}', "v")):
+        with patch.object(generator, "last_scene", {"is_selfie": False}, create=True), \
+             patch.object(generator, "_call_llm", return_value=('{"approved": true, "alt_text": "   "}', "v")):
             ok_empty, _ = generator.review_image(b"img", "cafe", "coffee")
         self.assertFalse(ok_empty)
 

@@ -15,7 +15,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FOLDERS = ("agent", "studio", "tests", "scripts", "persona.example", ".github", "deploy", "docs")
 FILES = ("AGENTS.md", "README.md", "CHANGELOG.md", "LICENSE.md", "agent_runner.py", "studio.py", "requirements.txt", ".gitignore", ".gitattributes", "start-studio.bat")
-SECRETS = ("BSKY_APP_PASSWORD", "OPENROUTER_API_KEY", "KIE_API_KEY", "TELEGRAM_BOT_TOKEN", "PRIVATE_PROMPTS")
+SECRETS = ("BSKY_APP_PASSWORD", "OPENROUTER_API_KEY", "KIE_API_KEY", "TELEGRAM_BOT_TOKEN", "PRIVATE_PROMPTS", "FANVUE_CLIENT_ID", "FANVUE_CLIENT_SECRET", "FANVUE_REFRESH_TOKEN")
 RUN = '''import socket, sys, unittest
 def denied(*args, **kwargs): raise RuntimeError("Tests may not access the network")
 socket.socket.connect = denied

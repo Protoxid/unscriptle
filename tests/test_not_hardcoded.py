@@ -168,6 +168,30 @@ class TestPlacesAndPrices(unittest.TestCase):
             self.assertEqual(cfg.comfyui_body_anchor, "athletic slender build")
             self.assertEqual(cfg.comfyui_timeout, 240.0)
 
+    def test_fanvue_settings_come_from_env(self):
+        with patch.dict(os.environ, {
+            "FANVUE_ENABLED": "",
+            "FANVUE_AUDIENCE": "",
+            "FANVUE_POST_EVERY_HOURS": "",
+            "FANVUE_LOW_QUEUE_ALERT": "",
+        }):
+            cfg = AgentConfig()
+            self.assertFalse(cfg.fanvue_enabled)
+            self.assertEqual(cfg.fanvue_audience, "subscribers")
+            self.assertEqual(cfg.fanvue_post_every_hours, 24.0)
+            self.assertEqual(cfg.fanvue_low_queue_alert, 3)
+        with patch.dict(os.environ, {
+            "FANVUE_ENABLED": "true",
+            "FANVUE_AUDIENCE": "followers-only",
+            "FANVUE_POST_EVERY_HOURS": "12",
+            "FANVUE_LOW_QUEUE_ALERT": "5",
+        }):
+            cfg = AgentConfig()
+            self.assertTrue(cfg.fanvue_enabled)
+            self.assertEqual(cfg.fanvue_audience, "followers-only")
+            self.assertEqual(cfg.fanvue_post_every_hours, 12.0)
+            self.assertEqual(cfg.fanvue_low_queue_alert, 5)
+
 
 class TestPersonaFile(unittest.TestCase):
     def test_who_she_is_comes_from_one_file(self):
