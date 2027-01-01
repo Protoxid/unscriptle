@@ -4,7 +4,7 @@ Optional. When enabled, the persona posts pre-generated photos from `persona/pic
 
 In hybrid mode on a VPS:
 - **Bluesky** runs normally via Unscriptle (live everyday snapshots via Kie.ai or remote ComfyUI).
-- **Fanvue** drains your local ComfyUI/LoRA photo batches from `persona/pictures/fanvue_queue/` on schedule, captions them in the persona's public voice, runs the privacy guard check, and sends a single Telegram reminder when the queue gets low.
+- **Fanvue** is driven directly by the persona's **Mind decision engine** (`post_fanvue`): on each wakeup it inspects `fanvue.upcoming_photos` and `fanvue.recent_posts`, matches photo lighting/mood to the local hour, applies creator strategy (free follower teasers vs subscriber retention vs sparing PPV unlocks `>= 300` cents, peak engagement hours, avoiding `deep_night`), drafts a conversational caption screened by the privacy guard, and sends a single Telegram reminder when the queue gets low.
 
 ## 1. Create a Fanvue OAuth 2.0 App
 

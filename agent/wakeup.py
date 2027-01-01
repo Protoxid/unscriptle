@@ -133,12 +133,6 @@ def _mind_background(context, is_dry) -> None:
         notifier.appraise_silence(context)
         from .unprompted import come_over_her
         come_over_her(context, state_manager, generator)
-        if config.uses_fanvue:
-            try:
-                from .fanvue_queue import run_fanvue_step
-                run_fanvue_step(context, dry_run=False)
-            except Exception as exc:
-                print(f"[Fanvue] Skipped: {type(exc).__name__}.")
 
 
 def _shown(cap) -> str:
@@ -242,6 +236,33 @@ def _run_her_page(action, context, executed_notes, order="") -> bool:
     return executed
 
 
+def _run_fanvue_post(action, context, executed_notes) -> bool:
+    """Carry out a Mind-chosen Fanvue post from the local photo queue."""
+    from .fanvue_queue import publish_chosen_post
+    fv = action.get("fanvue") or {}
+    try:
+        res = publish_chosen_post(
+            context,
+            filename=fv.get("file"),
+            audience=fv.get("audience"),
+            price_cents=fv.get("price"),
+            impulse=action.get("impulse", ""),
+            dry_run=False,
+        )
+        executed = res.get("status") == "posted"
+    except Exception as exc:
+        print(f"[Fanvue] Post failed: {type(exc).__name__}")
+        res = {"status": "error"}
+        executed = False
+    log_tick({"ts": dt.datetime.now(dt.timezone.utc).isoformat(), "local_time": context.local_time_display,
+              "action": "PUBLISH_FANVUE_POST", "reason": worded("Her own decision."), "dry_run": False,
+              "executed": executed, "details": {"status": res.get("status"), "file": res.get("file")},
+              "budget": budget_manager.get_summary()})
+    if executed:
+        executed_notes.append({"type": "post_fanvue", "text": str(res.get("caption") or res.get("file") or "")[:200]})
+    return executed
+
+
 def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) -> int:
     """One wakeup of one continuous life (the mind). His messages were already answered before this."""
     from . import mind
@@ -266,6 +287,11 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
               **({"posts_left_today": max(0, config.post_cap - context.posts_today)} if math.isfinite(config.post_cap) else {}),
               **({"replies_left_today": max(0, config.reply_cap - context.replies_today)} if math.isfinite(config.reply_cap) else {}),
               "reading": gather_reading([c.target_data for c in candidates if (c.target_data or {}).get("post")], include_web=not is_dry)}
+    if config.uses_fanvue:
+        from . import fanvue_queue
+        fv_snap = fanvue_queue.mind_snapshot()
+        limits["can_fanvue"] = bool(fv_snap["can_post"]) and context.circadian_phase != "deep_night"
+        limits["fanvue_files"] = [p["file"] for p in fv_snap["upcoming_photos"]]
     news = [{"what": n.get("reason"), "by": _handle(n)} for n in notifications
             if not n.get("isRead") and n.get("reason") not in ("reply", "mention", "quote")][:8]
     if not is_dry:
@@ -321,7 +347,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         # What she wanted to say may hint at something private: no own post, and replies are drafted without it.
         if any(a["type"] == "post" for a in actions):
             print(worded("[Mind] Her own post was left out: the review did not clear it."))
-        actions = [a for a in actions if a["type"] not in ("post", "edit_profile")]
+        actions = [a for a in actions if a["type"] not in ("post", "edit_profile", "post_fanvue")]
         for action in actions:
             if action["candidate"] is not None:
                 action["candidate"].target_data.pop("idea", None)
@@ -342,7 +368,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
             # What he said may change her plans: anything of her own to publish waits for the next decision.
             if any(a["type"] in ("post", "quote") for a in actions):
                 print(worded("[Mind] Her own post waits: he wrote meanwhile."))
-            actions = [a for a in actions if a["type"] not in ("post", "quote", "edit_profile")]
+            actions = [a for a in actions if a["type"] not in ("post", "quote", "edit_profile", "post_fanvue")]
     # When Mind schedules both like and reply on the same notification, liking first must not mark it replied.
     replied_uris = {candidate_uri(a["candidate"]) for a in actions if a["type"] == "reply" and a.get("candidate") is not None}
     for action in actions:
@@ -355,7 +381,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         if shutdown.requested():  # what has begun is finished, nothing new starts; she decides anew next time
             store.wake()
             break
-        if talked_to_him and action["type"] in ("post", "quote", "edit_profile"):
+        if talked_to_him and action["type"] in ("post", "quote", "edit_profile", "post_fanvue"):
             continue
         if action["type"] != "message_him":
             if public_started > 0 and config.wakeup_max_delay_minutes > 0:
@@ -363,13 +389,15 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
                 if _wait_but_listen(random.uniform(8, 25), context):
                     talked_to_him = True
                     store.wake()
-                    if action["type"] in ("post", "quote", "edit_profile"):
+                    if action["type"] in ("post", "quote", "edit_profile", "post_fanvue"):
                         continue
             if shutdown.requested():
                 store.wake()
                 break
             public_started += 1
-        if "page" in action:
+        if "fanvue" in action:
+            (done if _run_fanvue_post(action, context, just_did) else failed).append(action["type"])
+        elif "page" in action:
             (done if _run_her_page(action, context, just_did) else failed).append(action["type"])
         elif action["type"] != "message_him":
             (done if _mind_do(action, context, is_dry, auth_ok, executed_notes=just_did) else failed).append(action["type"])

@@ -1,9 +1,10 @@
 """Hybrid local-photo-queue posting for Fanvue via the official OAuth 2.0 API.
 
 Reads pre-generated images (for example from local ComfyUI/LoRA batches) under
-``persona/pictures/fanvue_queue/``, generates a public-safe caption in the persona's
-voice, uploads the media, creates the post, and pings the operator on Telegram when
-the queue runs low. Fails closed on privacy matches or uncertain post outcomes.
+``persona/pictures/fanvue_queue/``. The persona's Mind chooses when to post,
+which queued photo fits the hour and mood, which audience tier to target, and
+whether to price the post (PPV >= 300 cents). Captions are drafted in the
+persona's public voice and screened by the privacy guard before upload.
 """
 from __future__ import annotations
 
@@ -82,19 +83,116 @@ def _cue_from_filename(img_path: pathlib.Path) -> str:
     return re.sub(r"[_-]+", " ", stem).strip()
 
 
-def _draft_caption(img_path: pathlib.Path, sidecar: dict, context, gen) -> str:
-    """Draft a short, natural, non-salesy Fanvue caption using public persona context only."""
+def _parse_iso(stamp: Optional[str]) -> Optional[dt.datetime]:
+    if not stamp:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def _hours_since(stamp: Optional[str], current: dt.datetime) -> Optional[float]:
+    parsed = _parse_iso(stamp)
+    if parsed is None:
+        return None
+    return round(max(0.0, (current - parsed).total_seconds() / 3600.0), 1)
+
+
+def mind_snapshot(
+    *,
+    queue_dir: Optional[pathlib.Path] = None,
+    state_path: Optional[pathlib.Path] = None,
+    now: Optional[dt.datetime] = None,
+    limit: int = 6,
+) -> Dict[str, object]:
+    """Public-safe Fanvue queue state shown to the Mind decision engine."""
+    current = now or dt.datetime.now(dt.timezone.utc)
+    qdir = pathlib.Path(queue_dir) if queue_dir is not None else DEFAULT_QUEUE_DIR
+    spath = pathlib.Path(state_path) if state_path is not None else _default_state_path()
+    state = _load_state(spath)
+    remaining = queued_items(qdir, state["posted_files"])
+    hours_ago = _hours_since(state.get("last_post_at"), current)
+    min_interval = float(config.fanvue_post_every_hours or 0.0)
+    pending_unc = bool(state.get("pending_uncertain"))
+    cooldown_ok = hours_ago is None or hours_ago >= min_interval
+    can_post = bool(config.uses_fanvue and min_interval > 0 and not pending_unc and remaining and cooldown_ok)
+
+    upcoming = []
+    for p in remaining[:max(1, limit)]:
+        sidecar = _load_sidecar(p)
+        aud = str(sidecar.get("audience") or config.fanvue_audience or "subscribers").strip()
+        if aud not in VALID_AUDIENCES:
+            aud = "subscribers"
+        raw_price = sidecar.get("price")
+        price_val = int(raw_price) if isinstance(raw_price, (int, float)) and int(raw_price) >= 300 else None
+        upcoming.append({
+            "file": p.name,
+            "cue": str(sidecar.get("caption_hint") or "").strip()[:120] or _cue_from_filename(p),
+            "audience": aud,
+            "price": price_val,
+        })
+
+    recent = []
+    for entry in (state.get("posts_history") or [])[-5:]:
+        if not isinstance(entry, dict):
+            continue
+        recent.append({
+            "file": str(entry.get("file") or ""),
+            "audience": str(entry.get("audience") or ""),
+            "price": entry.get("price"),
+            "hours_ago": _hours_since(entry.get("at"), current),
+            **({"caption": str(entry["caption"])[:120]} if entry.get("caption") else {}),
+        })
+
+    return {
+        "can_post": can_post,
+        "pending_uncertain": pending_unc,
+        "hours_since_last_post": hours_ago,
+        "min_interval_hours": min_interval,
+        "default_audience": config.fanvue_audience,
+        "queued_count": len(remaining),
+        "upcoming_photos": upcoming,
+        "recent_posts": recent,
+    }
+
+
+def _draft_caption(
+    img_path: pathlib.Path,
+    sidecar: dict,
+    context,
+    gen,
+    *,
+    impulse: str = "",
+    audience: str = "subscribers",
+    price_cents: Optional[int] = None,
+) -> str:
+    """Draft a short, natural, conversational Fanvue caption using public persona context only."""
     public_voice = private_prompt("public_personality", f"You are {NAME}, openly an AI persona.")
     cue = str(sidecar.get("caption_hint") or "").strip() or _cue_from_filename(img_path)
+    tier_note = (
+        "This is a free teaser post for followers and subscribers to spark curiosity—flirty, natural, never salesy."
+        if audience in ("followers-and-subscribers", "followers-only")
+        else (
+            "This is a paid PPV unlock post—playful, intimate tease that makes opening it feel personal and worth it, never pushy."
+            if price_cents
+            else "This is an exclusive subscriber-feed post—warm, close, conversational, inviting replies."
+        )
+    )
     system = (
         f"{public_voice}\n\n"
+        f"{tier_note}\n"
         "Write one short, natural, understated caption for a Fanvue photo post you are uploading now. "
-        "Keep it casual, warm, and slightly playful—never salesy, spammy, or full of hashtags/emojis. "
-        "Use only the public photo cue and time/weather below; do not invent private chats or real meetings. "
+        "Keep it casual, warm, and slightly playful—never spammy, corporate, or full of hashtags/emojis. "
+        "Use only the public photo cue, your own impulse (if given), and time/weather below; do not invent private chats or real meetings. "
         "Output ONLY the caption text (1-2 short sentences, no quotes)."
     )
     user = json.dumps({
         "photo_cue": cue,
+        "your_impulse": (impulse or "").strip()[:300],
+        "audience": audience,
+        "price_cents": price_cents,
         "local_time": getattr(context, "local_time_display", ""),
         "day": getattr(context, "day_of_week", ""),
         "phase": getattr(context, "circadian_phase", ""),
@@ -108,19 +206,13 @@ def _draft_caption(img_path: pathlib.Path, sidecar: dict, context, gen) -> str:
     return caption[:1000]
 
 
-def _parse_iso(stamp: Optional[str]) -> Optional[dt.datetime]:
-    if not stamp:
-        return None
-    try:
-        parsed = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-    except ValueError:
-        return None
-
-
-def run_fanvue_step(
+def publish_chosen_post(
     context,
     *,
+    filename: Optional[str] = None,
+    audience: Optional[str] = None,
+    price_cents: Optional[int] = None,
+    impulse: str = "",
     dry_run: bool = False,
     client=None,
     gen=None,
@@ -129,8 +221,8 @@ def run_fanvue_step(
     state_path: Optional[pathlib.Path] = None,
     now: Optional[dt.datetime] = None,
 ) -> Dict[str, object]:
-    """Run one check of the hybrid Fanvue queue and publish at most one post."""
-    if not config.uses_fanvue or config.fanvue_post_every_hours <= 0:
+    """Upload and publish one specific queued photo (or the next queued photo) chosen by the Mind."""
+    if not config.uses_fanvue:
         return {"status": "disabled"}
 
     current = now or dt.datetime.now(dt.timezone.utc)
@@ -141,29 +233,29 @@ def run_fanvue_step(
     if state.get("pending_uncertain"):
         return {"status": "pending_uncertain", "file": state["pending_uncertain"].get("file")}
 
-    if getattr(context, "circadian_phase", "") == "deep_night":
-        return {"status": "deep_night"}
-
-    last_at = _parse_iso(state.get("last_post_at"))
-    if last_at is not None:
-        elapsed_h = (current - last_at).total_seconds() / 3600.0
-        if elapsed_h < config.fanvue_post_every_hours:
-            return {"status": "cooldown", "hours_remaining": round(config.fanvue_post_every_hours - elapsed_h, 2)}
-
     remaining = queued_items(qdir, state["posted_files"])
     if not remaining:
         return {"status": "empty_queue"}
 
-    img_path = remaining[0]
+    if filename:
+        img_path = next((p for p in remaining if p.name == filename), None)
+        if img_path is None:
+            return {"status": "file_not_queued", "file": filename}
+    else:
+        img_path = remaining[0]
+
     sidecar = _load_sidecar(img_path)
-    audience = str(sidecar.get("audience") or config.fanvue_audience or "subscribers").strip()
-    if audience not in VALID_AUDIENCES:
-        audience = "subscribers"
-    raw_price = sidecar.get("price")
-    price_cents = int(raw_price) if isinstance(raw_price, (int, float)) and int(raw_price) >= 300 else None
+    chosen_audience = str(audience or sidecar.get("audience") or config.fanvue_audience or "subscribers").strip()
+    if chosen_audience not in VALID_AUDIENCES:
+        chosen_audience = "subscribers"
+    if price_cents is not None:
+        chosen_price = int(price_cents) if int(price_cents) >= 300 else None
+    else:
+        raw_price = sidecar.get("price")
+        chosen_price = int(raw_price) if isinstance(raw_price, (int, float)) and int(raw_price) >= 300 else None
 
     if dry_run:
-        return {"status": "dry_run", "file": img_path.name, "audience": audience, "price": price_cents, "remaining": len(remaining)}
+        return {"status": "dry_run", "file": img_path.name, "audience": chosen_audience, "price": chosen_price, "remaining": len(remaining)}
 
     if gen is None:
         from .generator import generator as gen
@@ -172,7 +264,7 @@ def run_fanvue_step(
     if note is None:
         from .notifier import notifier as note
 
-    caption = _draft_caption(img_path, sidecar, context, gen)
+    caption = _draft_caption(img_path, sidecar, context, gen, impulse=impulse, audience=chosen_audience, price_cents=chosen_price)
     if not caption:
         return {"status": "caption_unavailable", "file": img_path.name}
 
@@ -189,8 +281,8 @@ def run_fanvue_step(
     created = client.create_post(
         caption,
         [media_uuid],
-        audience=audience,
-        price_cents=price_cents,
+        audience=chosen_audience,
+        price_cents=chosen_price,
     )
     if not created:
         if getattr(client, "last_outcome", "") == "uncertain":
@@ -209,8 +301,9 @@ def run_fanvue_step(
     state["posts_history"] = (state["posts_history"] + [{
         "file": img_path.name,
         "post_uuid": post_uuid,
-        "audience": audience,
-        "price": price_cents,
+        "audience": chosen_audience,
+        "price": chosen_price,
+        "caption": caption[:160],
         "at": current.isoformat(),
     }])[-50:]
 
@@ -229,5 +322,48 @@ def run_fanvue_step(
         state["low_queue_alerted_at"] = None
 
     _save_state(spath, state, save_vault=(state_path is None))
-    print(f"[Fanvue] Posted {img_path.name} (audience={audience}, remaining={left_after}).")
-    return {"status": "posted", "file": img_path.name, "post_uuid": post_uuid, "remaining": left_after}
+    print(f"[Fanvue] Posted {img_path.name} (audience={chosen_audience}, remaining={left_after}).")
+    return {"status": "posted", "file": img_path.name, "post_uuid": post_uuid, "caption": caption[:160], "remaining": left_after}
+
+
+def run_fanvue_step(
+    context,
+    *,
+    dry_run: bool = False,
+    client=None,
+    gen=None,
+    note=None,
+    queue_dir: Optional[pathlib.Path] = None,
+    state_path: Optional[pathlib.Path] = None,
+    now: Optional[dt.datetime] = None,
+) -> Dict[str, object]:
+    """Timer-based fallback runner that checks cooldown/deep_night and delegates to ``publish_chosen_post``."""
+    if not config.uses_fanvue or config.fanvue_post_every_hours <= 0:
+        return {"status": "disabled"}
+
+    current = now or dt.datetime.now(dt.timezone.utc)
+    spath = pathlib.Path(state_path) if state_path is not None else _default_state_path()
+    state = _load_state(spath)
+
+    if state.get("pending_uncertain"):
+        return {"status": "pending_uncertain", "file": state["pending_uncertain"].get("file")}
+
+    if getattr(context, "circadian_phase", "") == "deep_night":
+        return {"status": "deep_night"}
+
+    last_at = _parse_iso(state.get("last_post_at"))
+    if last_at is not None:
+        elapsed_h = (current - last_at).total_seconds() / 3600.0
+        if elapsed_h < config.fanvue_post_every_hours:
+            return {"status": "cooldown", "hours_remaining": round(config.fanvue_post_every_hours - elapsed_h, 2)}
+
+    return publish_chosen_post(
+        context,
+        dry_run=dry_run,
+        client=client,
+        gen=gen,
+        note=note,
+        queue_dir=queue_dir,
+        state_path=state_path,
+        now=current,
+    )

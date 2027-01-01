@@ -75,6 +75,29 @@ WITHOUT_BLUESKY = (
     "She does not make real people part of her story, does not offer fictional work or training as real expertise, and does not claim to "
     "have read, seen or done something in the real world that she has not.\n")
 )
+ON_FANVUE = (
+    worded("FANVUE CREATOR STRATEGY (she decides when and what to post — never a blind schedule):\n"
+    "She also runs a Fanvue page fed from her queued photo sets (`fanvue.upcoming_photos`). You choose whether to post now using "
+    "creator-level judgment to maximize engagement, retention, and subscriber conversion:\n"
+    "- Audience tiers & PPV pricing: `followers-and-subscribers` (or `followers-only`) is for free, alluring teasers that convert followers "
+    "into paying subscribers (save the most intimate sets for subscribers). `subscribers` is for core paying-fan retention, mixing candid "
+    "handheld selfies, mirror shots, and glamour sets. Paid PPV unlock (`price` in cents, minimum 300, e.g. 500-1500) is used sparingly "
+    "for standout exclusive teasers so subscribers feel valued rather than paywalled on every post.\n"
+    "- Timing & lighting match: peak engagement hits around local late morning/lunch (11:30-13:30), early evening wind-down (18:30-21:30), "
+    "late evening (21:30-23:30), and weekends. Avoid posting during `deep_night` (01:00-07:00). Match the photo's lighting and mood to the "
+    "current hour (sunlit/morning shots by day, dim lamp/couch/flash shots at night) and avoid visually repeating `fanvue.recent_posts`.\n"
+    "- Engagement & cross-platform funnel: keep captions short, personal, and conversational (1-2 lines with a playful detail or soft question "
+    "that invites replies and tips — never spammy hashtags or hard-sell pitches). When Bluesky is active, keep Bluesky SFW and personality-led "
+    "as a natural discovery funnel rather than posting sales pitches.\n")
+)
+FANVUE_ACTION_FORMAT = (
+    " {type:post_fanvue, file:string|null, audience:subscribers|followers-and-subscribers|followers-only|null, price:integer|null, impulse:string}"
+)
+FANVUE_ACTION_RULES = worded(
+    " For post_fanvue (only when fanvue.can_post is true and not deep_night): choose at most 1 per wakeup; "
+    "file is an exact filename from fanvue.upcoming_photos (or null for next in queue), audience sets visibility (null uses default), "
+    "price is optional PPV cents (>=300 or null for free to that audience), and impulse is the short candid note/hook she wants the caption to carry."
+)
 HIM = (
     worded("\nHIM: {him}\nThey talk privately on Telegram. Those conversations are not shown here; you only see how long ago they "
     "wrote. Pick message_him whenever he is on her mind, whatever the reason and however small: it only passes on what made her "
@@ -160,15 +183,22 @@ ORDER = (
 def _prompts() -> tuple:
     """(system, about him, format) for her own decision, without anything of Bluesky when she has no account there."""
     if config.uses_bluesky:
-        return SYSTEM + ON_BLUESKY, HIM, FORMAT.replace(" private_note:string", WONDERING_FORMAT + " private_note:string") if config.web_search else FORMAT
-    form = FORMAT
-    for there, here in ((ACTION_FORMAT.replace("{type:", "{type:message_him|", 1), ONLY_HIM_FORMAT), (ACTION_RULES, ONLY_HIM_RULES),
-                        ("him|bluesky|world|life", "him|world|life"), ("look up on Bluesky next time", "look up next time")):
-        form = form.replace(there, here)
-    if config.web_search:
-        form = form.replace(" private_note:string", WONDERING_FORMAT + " private_note:string")
-    him = HIM.replace("People on Bluesky never hear", "Nobody else hears").replace("new_plan, and the impulse of a post, reply or quote", "and new_plan")
-    return SYSTEM + WITHOUT_BLUESKY, him, form
+        system = SYSTEM + ON_BLUESKY
+        form = FORMAT.replace(" private_note:string", WONDERING_FORMAT + " private_note:string") if config.web_search else FORMAT
+        him = HIM
+    else:
+        form = FORMAT
+        for there, here in ((ACTION_FORMAT.replace("{type:", "{type:message_him|", 1), ONLY_HIM_FORMAT), (ACTION_RULES, ONLY_HIM_RULES),
+                            ("him|bluesky|world|life", "him|world|life"), ("look up on Bluesky next time", "look up next time")):
+            form = form.replace(there, here)
+        if config.web_search:
+            form = form.replace(" private_note:string", WONDERING_FORMAT + " private_note:string")
+        him = HIM.replace("People on Bluesky never hear", "Nobody else hears").replace("new_plan, and the impulse of a post, reply or quote", "and new_plan")
+        system = SYSTEM + WITHOUT_BLUESKY
+    if config.uses_fanvue:
+        system = system + ON_FANVUE
+        form = form.replace(" actions:[", " actions:[" + FANVUE_ACTION_FORMAT + " or", 1) + FANVUE_ACTION_RULES
+    return system, him, form
 
 
 def should_stay_away(state: dict, phase: str, direct_uris: list, now: dt.datetime) -> bool:
@@ -399,8 +429,11 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
         "him": bond,
         "phone": {"people_to_you": direct, "messages": dms, "other_news": list(news), "feed": feed, "reading": reading, "people_you_know": people},
         "page": own_page.show(page or {}, refs),
-        "limits": {k: v for k, v in limits.items() if k != "reading"},
+        "limits": {k: v for k, v in limits.items() if k not in ("reading", "fanvue_files")},
     }
+    if config.uses_fanvue:
+        from . import fanvue_queue
+        picture["fanvue"] = fanvue_queue.mind_snapshot()
     if config.web_search:
         wondering = [{"id": q["id"], "question": q["question"], "days_ago": int(_hours_ago(q["since"], now) or 0) // 24, "looked_into": bool(q.get("looked_at"))}
                      for q in journal().wondering(now)]
@@ -564,7 +597,7 @@ def timing(decision: dict, phase: str):
 def _wants_to_say(decision: dict) -> list:
     """Everything in her actions that could reach strangers."""
     return [text for a in _rows(decision, "actions") for text in (
-        [a.get("impulse")] if a.get("type") in ("post", "reply", "quote")
+        [a.get("impulse")] if a.get("type") in ("post", "reply", "quote", "post_fanvue")
         else [a[k] for k in ("name", "bio", "picture", "banner") if a.get(k)] if a.get("type") == "edit_profile" else [])]
 
 
@@ -714,6 +747,31 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
         kind, ref = action.get("type"), action.get("ref")
         impulse = action["impulse"].strip() if isinstance(action.get("impulse"), str) else ""
         if len(chosen) >= MAX_ACTIONS or not isinstance(kind, str) or not (ref is None or isinstance(ref, str)):
+            continue
+        if kind == "post_fanvue":
+            from .fanvue_client import VALID_AUDIENCES
+            if not config.uses_fanvue or not limits.get("can_fanvue") or "fanvue" in used:
+                continue
+            if instruction_attempt(impulse):
+                continue
+            chosen_file = action.get("file")
+            allowed_files = limits.get("fanvue_files")
+            if chosen_file is not None:
+                if not isinstance(chosen_file, str) or (allowed_files is not None and chosen_file not in allowed_files):
+                    continue
+            audience = action.get("audience")
+            if audience is not None and audience not in VALID_AUDIENCES:
+                continue
+            price = action.get("price")
+            if price is not None and (type(price) is not int or price < 300):
+                continue
+            used.add("fanvue")
+            chosen.append({
+                "type": "post_fanvue",
+                "candidate": None,
+                "impulse": impulse[:300],
+                "fanvue": {"file": chosen_file, "audience": audience, "price": price},
+            })
             continue
         if kind != "message_him" and not config.uses_bluesky:
             continue
