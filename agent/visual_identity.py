@@ -238,10 +238,16 @@ _HANDHELD_CLAUSE = re.compile(
 )
 
 
+_BARE_PHONE = re.compile(
+    r"(?i)(?:\b(?:her|his|their|a|the)\s+)?\b(?:smart|cell\s?|mobile\s|i)?phone\b(?!\s+(?:case|charger|stand|cord|cable|booth))"
+)
+
+
 def _without_phone(scene: str) -> str:
     """Drop the phone taking the picture from a scene: an image model draws whatever it reads."""
     scene = _PHONE_PHRASE.sub("", _PHONE_CAMERA.sub("", scene))
     scene = _HANDHELD_CLAUSE.sub("", scene)
+    scene = _BARE_PHONE.sub("", scene)
     scene = re.sub(r"\s*,\s*,+", ", ", scene)
     scene = re.sub(r"\s{2,}", " ", scene)
     return scene.strip(" ,")

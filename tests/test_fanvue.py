@@ -1130,6 +1130,9 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIn("adult fanvue", prompt)
         self.assertIn("do not reject for lingerie", prompt)
         self.assertIn("reference images only for facial likeness", prompt)
+        self.assertIn("one single photo", prompt)
+        self.assertIn("multi-photo set", prompt)
+        self.assertIn("never reject merely because the person or reference images look ai-generated", prompt)
 
         ctx = build_environment_context()
         fake_gen = MagicMock()
@@ -1139,14 +1142,17 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         with patch("agent.privacy_guard.screen", return_value=""):
             frames, status, _ = generate_coherent_fanvue_photos(
                 "cozy night",
-                1,
+                2,
                 ctx,
                 gen=fake_gen,
                 comfy_fn=lambda desc, **k: (b"png", desc, "pid", "comfyui:wf"),
             )
         self.assertEqual(status, "ok")
-        self.assertEqual(len(frames), 1)
-        self.assertTrue(fake_gen.review_image.call_args.kwargs.get("allow_adult"))
+        self.assertEqual(len(frames), 2)
+        self.assertTrue(fake_gen.review_image.call_args_list[0].kwargs.get("allow_adult"))
+        self.assertTrue(fake_gen.review_image.call_args_list[1].kwargs.get("allow_adult"))
+        self.assertTrue(fake_gen.review_image.call_args_list[0].args[1].startswith("Frame 1 of 2:"))
+        self.assertTrue(fake_gen.review_image.call_args_list[1].args[1].startswith("Frame 2 of 2:"))
 
     def test_determine_image_scene_disables_reasoning_to_avoid_length_truncation(self):
         from agent.generator import generator

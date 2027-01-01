@@ -1232,6 +1232,27 @@ class TestComfyFallbackOrder(unittest.TestCase):
         self.assertIn("slightly high angle", cleaned_out.lower())
         self.assertIn("cream sweater on sofa", cleaned_out.lower())
 
+        self.assertEqual(
+            _without_phone("from the sofa, phone slightly high and tilted, cream sweater"),
+            "from the sofa, slightly high and tilted, cream sweater",
+        )
+        self.assertEqual(
+            _without_phone("from slightly above, phone tilted, duvet edge"),
+            "from slightly above, tilted, duvet edge",
+        )
+        self.assertEqual(
+            _without_phone("phone charger on the wooden floor"),
+            "phone charger on the wooden floor",
+        )
+
+        no_bare_phone = build_comfy_prompt_text(
+            "from the sofa, phone slightly high and tilted, cream sweater",
+            is_selfie=True,
+            face_in_photo=True,
+            trigger="tok99",
+        ).lower()
+        self.assertNotIn("phone slightly high", no_bare_phone)
+
         out = build_comfy_prompt_text(
             "Arm's-length selfie held in one hand, tilted off-center, cream sweater on a grey sofa",
             is_selfie=True,

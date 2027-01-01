@@ -414,6 +414,7 @@ class PhotoWriting:
         adult_rule = (
             "This image is for an adult Fanvue creator feed (consensual, openly disclosed AI persona, 18+). "
             "Do NOT reject for lingerie, cleavage, nudity, suggestive or alluring poses, or bedroom settings. "
+            "Both the candidate and reference images depict an openly AI character: NEVER reject merely because the person or reference images look AI-generated. "
             if allow_adult else ""
         )
         headless_rule = (
@@ -448,6 +449,7 @@ class PhotoWriting:
             "Review ONLY the FIRST image for publication by an openly fictional AI persona. "
             "If other images are attached, use the reference images only for facial likeness; do NOT reject because the reference images "
             "look studio-lit, posed, lingerie-clad, or AI-generated. "
+            "You are reviewing ONE single photo (which may be one frame of a multi-photo set): NEVER reject because the caption or scene idea mentions multiple photos or a photo set. "
             + adult_rule + headless_rule + quality_rule +
             "The caption is often only a few casual words, not a description: do NOT reject because the picture shows more, less or something "
             "slightly different from the caption, as long as nothing in it clearly contradicts the caption. "
