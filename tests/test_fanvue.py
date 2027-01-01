@@ -73,7 +73,7 @@ class TestFanvuePKCEAndOAuth(unittest.TestCase):
         self.assertNotEqual(verifier, challenge)
 
         url = build_authorize_url("my-client", "http://127.0.0.1:8765/callback", challenge, "st123")
-        self.assertTrue(url.startswith("https://auth.fanvue.com/oauth2/authorize?"))
+        self.assertTrue(url.startswith("https://auth.fanvue.com/oauth2/auth?"))
         self.assertIn("client_id=my-client", url)
         self.assertIn("code_challenge_method=S256", url)
         self.assertIn("state=st123", url)

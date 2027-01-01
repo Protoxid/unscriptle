@@ -23,7 +23,7 @@ from .config import config
 from .storage import file_lock
 
 VALID_AUDIENCES = frozenset({"subscribers", "followers-and-subscribers", "followers-only"})
-OAUTH_SCOPES = "write:post write:media read:media offline_access"
+OAUTH_SCOPES = "openid offline_access offline read:self write:post write:media read:media"
 _MEDIA_TYPE_BY_EXT = {
     ".png": "image",
     ".jpg": "image",
