@@ -1110,6 +1110,53 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIs(pub.call_args.kwargs.get("comfy_available"), False)
         self.assertIn("ComfyUI is offline", report.call_args.args[2])
 
+    def test_review_image_allow_adult_uses_no_reasoning_and_likeness_only_refs(self):
+        from agent.fanvue_queue import generate_coherent_fanvue_photos
+        from agent.generator import generator
+
+        with patch.object(generator, "last_scene", {"is_selfie": True, "face_in_photo": True}, create=True), \
+             patch("agent.photo_writing._encode_review_image_data_url", return_value="data:"), \
+             patch("agent.image_engine.FRONT_PATH") as fp, \
+             patch("agent.image_engine.BODY_PATH") as bp, \
+             patch("agent.photo_writing.sealed.read", return_value=b"ref"), \
+             patch.object(generator, "_call_llm", return_value=('{"approved":false,"reason":"extra finger","alt_text":""}', "m")) as call:
+            fp.exists.return_value = True
+            bp.exists.return_value = True
+            ok, _ = generator.review_image(b"x", "cozy night", "on bed", allow_adult=True)
+        self.assertFalse(ok)
+        self.assertEqual(generator.last_review_reason, "extra finger")
+        self.assertEqual(call.call_args.kwargs.get("reasoning_effort"), "none")
+        prompt = call.call_args.args[0].lower()
+        self.assertIn("adult fanvue", prompt)
+        self.assertIn("do not reject for lingerie", prompt)
+        self.assertIn("reference images only for facial likeness", prompt)
+
+        ctx = build_environment_context()
+        fake_gen = MagicMock()
+        fake_gen.determine_image_scene.return_value = "on bed"
+        fake_gen.last_scene = {"is_selfie": True, "description": "on bed", "aspect": "3:4", "face_in_photo": True}
+        fake_gen.review_image.return_value = (True, "cozy frame")
+        with patch("agent.privacy_guard.screen", return_value=""):
+            frames, status, _ = generate_coherent_fanvue_photos(
+                "cozy night",
+                1,
+                ctx,
+                gen=fake_gen,
+                comfy_fn=lambda desc, **k: (b"png", desc, "pid", "comfyui:wf"),
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(len(frames), 1)
+        self.assertTrue(fake_gen.review_image.call_args.kwargs.get("allow_adult"))
+
+    def test_determine_image_scene_disables_reasoning_to_avoid_length_truncation(self):
+        from agent.generator import generator
+
+        ctx = build_environment_context()
+        with patch.object(generator, "_call_llm", return_value=('{"description":"cafe","is_selfie":false,"location":null,"place":"City"}', "mock")) as llm, \
+             patch("agent.mind_state.have_on", return_value=None):
+            generator.determine_image_scene("coffee", ctx, allow_adult=True)
+        self.assertEqual(llm.call_args.kwargs.get("reasoning_effort"), "none")
+
 
 if __name__ == "__main__":
     unittest.main()

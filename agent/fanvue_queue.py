@@ -293,12 +293,13 @@ def generate_coherent_fanvue_photos(
             if not img_bytes:
                 last_status = "comfy_failed"
                 break
-            approved, alt_text = gen.review_image(img_bytes, base_idea, scene_desc)
+            approved, alt_text = gen.review_image(img_bytes, base_idea, scene_desc, allow_adult=True)
             if approved:
                 frames.append((img_bytes, f"fanvue_comfy_{index + 1}.png", str(alt_text or scene_desc[:120])))
                 earlier_scenes.append(scene_note(scene) or scene_desc[:160])
                 accepted = True
                 break
+            print(f"[Fanvue] Review rejected frame {index + 1}: {getattr(gen, 'last_review_reason', '') or 'unknown'}")
             last_status = "review_rejected"
         if not accepted:
             return [], last_status, earlier_scenes
