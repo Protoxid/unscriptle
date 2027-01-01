@@ -910,6 +910,265 @@ class TestComfyFallbackOrder(unittest.TestCase):
         sent_prompt = json.loads(comfy_calls[0].data)["prompt"]
         self.assertIn("lit by warm fluorescent corner shop light", sent_prompt["5"]["inputs"]["text"].lower())
 
+    def test_comfy_prompt_solo_pores_grain_asymmetrical_closeup_and_body_anchor(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+
+        face_selfie = build_comfy_prompt_text(
+            "sitting near a window",
+            is_selfie=True,
+            face_in_photo=True,
+            trigger="tok99",
+            body_anchor="athletic slender build",
+        ).lower()
+        for wanted in (
+            "front-camera phone selfie at arm's length",
+            "solo",
+            "subtle smartphone grain",
+            "visible pores",
+            "athletic slender build",
+        ):
+            self.assertIn(wanted, face_selfie)
+
+        # Deduplicate body_anchor when already in scene
+        dedup = build_comfy_prompt_text(
+            "athletic slender build standing by a window",
+            is_selfie=True,
+            face_in_photo=True,
+            trigger="tok99",
+            body_anchor="athletic slender build",
+        ).lower()
+        self.assertEqual(dedup.count("athletic slender build"), 1)
+
+        mirror_cu = build_comfy_prompt_text(
+            "mirror photo holding her phone, waist and hips in a ribbed tank and shorts",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="tok99",
+            body_anchor="athletic slender build",
+        ).lower()
+        for wanted in (
+            "holding her phone",
+            "crooked off-center",
+            "asymmetrical",
+            "cropped from the neck down",
+            "solo",
+            "athletic slender build",
+        ):
+            self.assertIn(wanted, mirror_cu)
+        for bad in ("head", "face", "selfie"):
+            self.assertNotIn(bad, mirror_cu)
+
+        non_mirror_cu = build_comfy_prompt_text(
+            "waist and hips in a grey tank and shorts",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="tok99",
+            body_anchor="athletic slender build",
+        ).lower()
+        for wanted in ("crooked off-center asymmetrical", "solo", "cropped from the neck down", "athletic slender build"):
+            self.assertIn(wanted, non_mirror_cu)
+        for bad in ("head", "face", "selfie"):
+            self.assertNotIn(bad, non_mirror_cu)
+
+        # Never inject body_anchor on POV or extremity-only shots
+        pov = build_comfy_prompt_text(
+            "rain on a cafe window, no people",
+            is_selfie=False,
+            face_in_photo=False,
+            body_anchor="athletic slender build",
+        ).lower()
+        self.assertNotIn("athletic slender build", pov)
+
+        hands = build_comfy_prompt_text(
+            "close-up of hands holding a mug",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="tok99",
+            body_anchor="athletic slender build",
+        ).lower()
+        self.assertNotIn("athletic slender build", hands)
+
+    def test_comfy_negative_prompt_reinforcement_and_deduplication(self):
+        from agent.comfy_engine import build_comfy_negative_extra, prepare_comfy_prompt, ui_to_api_prompt
+
+        neg_face = build_comfy_negative_extra(is_selfie=True, face_in_photo=True).lower()
+        neg_cu = build_comfy_negative_extra(is_selfie=True, face_in_photo=False).lower()
+        neg_pov = build_comfy_negative_extra(is_selfie=False, face_in_photo=False).lower()
+
+        for base_term in ("watermark", "text", "logo", "signature", "username", "handle", "caption", "plastic skin", "waxy skin"):
+            self.assertIn(base_term, neg_face)
+            self.assertIn(base_term, neg_cu)
+            self.assertIn(base_term, neg_pov)
+
+        self.assertIn("duplicate person", neg_face)
+        self.assertIn("multiple people", neg_face)
+        self.assertIn("duplicate person", neg_cu)
+        self.assertNotIn("duplicate person", neg_pov)
+
+        for asym in (
+            "symmetrical composition",
+            "centered frontal pose",
+            "standing square to camera",
+            "level horizon",
+            "studio catalog pose",
+            "tripod photo",
+            "external photographer",
+            "mirrored symmetry",
+            "dead-center framing",
+        ):
+            self.assertIn(asym, neg_cu)
+            self.assertNotIn(asym, neg_face)
+            self.assertNotIn(asym, neg_pov)
+
+        # Distinct negative node gets merged & deduplicated
+        graph = {
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+            "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "tok99, portrait"}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "blurry, watermark, Text"}},
+            "4": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "positive": ["2", 0], "negative": ["3", 0], "seed": 1}},
+        }
+        ready, _ = prepare_comfy_prompt(graph, "window", is_selfie=True, negative_extra=neg_cu, seed=9)
+        merged = ready["3"]["inputs"]["text"]
+        parts = [p.strip().lower() for p in merged.split(",") if p.strip()]
+        self.assertEqual(parts.count("watermark"), 1)
+        self.assertEqual(parts.count("text"), 1)
+        self.assertIn("blurry", parts)
+        self.assertIn("symmetrical composition", parts)
+
+        # Empty negative_extra leaves negative node untouched
+        untouched, _ = prepare_comfy_prompt(graph, "window", is_selfie=True, negative_extra="", seed=9)
+        self.assertEqual(untouched["3"]["inputs"]["text"], "blurry, watermark, Text")
+
+        # Shared positive/negative node is NEVER mutated
+        shared = {
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+            "2": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "tok99, portrait"}},
+            "4": {"class_type": "KSampler", "inputs": {"model": ["1", 0], "positive": ["2", 0], "negative": ["2", 0], "seed": 1}},
+        }
+        ready_shared, pos_text = prepare_comfy_prompt(shared, "window", is_selfie=True, negative_extra=neg_cu, seed=9)
+        self.assertEqual(ready_shared["2"]["inputs"]["text"], pos_text)
+        self.assertNotIn("watermark", ready_shared["2"]["inputs"]["text"].lower())
+
+        # ConditioningZeroOut graph is left unchanged
+        zero_graph = ui_to_api_prompt(_sample_ui_workflow())
+        ready_zero, _ = prepare_comfy_prompt(zero_graph, "window", is_selfie=True, negative_extra=neg_cu, seed=9)
+        self.assertEqual(ready_zero["6"]["class_type"], "ConditioningZeroOut")
+
+    def test_moss_workflow_power_lora_resolution_selector_seed_and_preview_bridge(self):
+        from agent import comfy_engine
+        from agent.comfy_engine import build_comfy_negative_extra, prepare_comfy_prompt
+
+        moss_graph = {
+            "627": {"class_type": "CLIPTextEncode", "inputs": {"text": "prompt", "clip": ["755", 0]}},
+            "859": {"class_type": "CLIPTextEncode", "inputs": {"text": "worst quality, watermark,", "clip": ["755", 0]}},
+            "649": {"class_type": "Seed (rgthree)", "inputs": {"seed": -1}},
+            "850": {"class_type": "ResolutionSelector", "inputs": {"aspect_ratio": "3:4 (Portrait Standard)", "megapixels": 1, "multiple": 32}},
+            "698": {"class_type": "EmptyLatentImage", "inputs": {"width": ["850", 0], "height": ["850", 1], "batch_size": 1}},
+            "735": {"class_type": "PreviewBridge", "inputs": {"image": "PreviewBridge/stale.png [temp]", "images": ["610", 0]}},
+            "924": {
+                "class_type": "Power Lora Loader (rgthree)",
+                "inputs": {
+                    "model": ["761", 0],
+                    "lora_1": {"on": True, "lora": "moss_image_sft_4step_v2.0_rank1_bf16.safetensors", "strength": 0.5, "strengthTwo": None},
+                    "lora_2": {"on": True, "lora": "char_moss_v1.safetensors", "strength": 1.0, "strengthTwo": None},
+                    "lora_3": {"on": False, "lora": "disabled_slider.safetensors", "strength": -2, "strengthTwo": None},
+                },
+            },
+            "599": {
+                "class_type": "KSamplerAdvanced",
+                "inputs": {
+                    "noise_seed": ["649", 0],
+                    "model": ["924", 0],
+                    "positive": ["627", 0],
+                    "negative": ["859", 0],
+                    "latent_image": ["698", 0],
+                },
+            },
+            "732": {"class_type": "SaveImage", "inputs": {"filename_prefix": "old", "images": ["735", 0]}},
+        }
+
+        neg = build_comfy_negative_extra(is_selfie=True, face_in_photo=False)
+        ready, _ = prepare_comfy_prompt(
+            moss_graph,
+            "tok99, crooked off-center mirror photo",
+            aspect="9:16",
+            is_selfie=True,
+            face_in_photo=False,
+            lora_override="custom.safetensors",
+            lora_strength_override="1.15",
+            seed=777,
+            negative_extra=neg,
+        )
+        self.assertTrue(ready["924"]["inputs"]["lora_1"]["on"])
+        self.assertEqual(ready["924"]["inputs"]["lora_1"]["strength"], 0.5)
+        self.assertTrue(ready["924"]["inputs"]["lora_2"]["on"])
+        self.assertEqual(ready["924"]["inputs"]["lora_2"]["lora"], "custom.safetensors")
+        self.assertEqual(ready["924"]["inputs"]["lora_2"]["strength"], 1.15)
+        self.assertFalse(ready["924"]["inputs"]["lora_3"]["on"])
+        self.assertEqual(ready["850"]["inputs"]["aspect_ratio"], "9:16 (Portrait Widescreen)")
+        self.assertEqual(ready["698"]["inputs"]["width"], ["850", 0])
+        self.assertEqual(ready["698"]["inputs"]["height"], ["850", 1])
+        self.assertEqual(ready["649"]["inputs"]["seed"], 777)
+        self.assertEqual(ready["599"]["inputs"]["noise_seed"], ["649", 0])
+        self.assertEqual(ready["735"]["inputs"]["image"], "")
+        self.assertIn("symmetrical composition", ready["859"]["inputs"]["text"].lower())
+        self.assertEqual([p.strip().lower() for p in ready["859"]["inputs"]["text"].split(",") if p.strip()].count("watermark"), 1)
+
+        pov_ready, _ = prepare_comfy_prompt(moss_graph, "coffee cup, no people", aspect="3:4", is_selfie=False, seed=888)
+        self.assertTrue(pov_ready["924"]["inputs"]["lora_1"]["on"])
+        self.assertFalse(pov_ready["924"]["inputs"]["lora_2"]["on"])
+
+        # comfy_engine.check recognizes Power Lora Loader (rgthree) character LoRA
+        about = comfy_engine._about_lora(moss_graph, "")
+        self.assertTrue(about["ok"])
+        self.assertIn("char_moss_v1.safetensors", about["says"])
+
+    def test_generate_via_comfyui_forwards_body_anchor_and_negative_extra(self):
+        from agent import comfy_engine
+
+        graph = {
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+            "2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": "char.safetensors", "strength_model": 1.0}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "tok99, sample"}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "blurry"}},
+            "5": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "positive": ["3", 0], "negative": ["4", 0], "seed": 1}},
+            "6": {"class_type": "SaveImage", "inputs": {"images": ["5", 0], "filename_prefix": "x"}},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = pathlib.Path(tmp) / "wf.json"
+            wf_path.write_text(json.dumps(graph), encoding="utf-8")
+            sent = []
+            replies = iter([
+                _mock_http({"prompt_id": "pid-ba"}),
+                _mock_http({
+                    "pid-ba": {
+                        "status": {"status_str": "success"},
+                        "outputs": {"6": {"images": [{"filename": "ok.png", "subfolder": "", "type": "output"}]}},
+                    }
+                }),
+                _mock_http(b"ok-png", is_bytes=True),
+            ])
+
+            def fake_open(req, timeout=30):
+                sent.append(req)
+                return next(replies)
+
+            with patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", str(wf_path)), \
+                 patch.object(config, "comfyui_body_anchor", "tall slender proportions"), \
+                 patch("agent.comfy_engine.urllib.request.urlopen", side_effect=fake_open), \
+                 patch("agent.comfy_engine.time.sleep"):
+                img, _, _, _ = comfy_engine.generate_via_comfyui(
+                    "waist and hips close-up in shorts",
+                    is_selfie=True,
+                    face_in_photo=False,
+                )
+            self.assertEqual(img, b"ok-png")
+            submitted = json.loads(sent[0].data)["prompt"]
+            self.assertIn("tall slender proportions", submitted["3"]["inputs"]["text"].lower())
+            self.assertIn("symmetrical composition", submitted["4"]["inputs"]["text"].lower())
+            self.assertIn("duplicate person", submitted["4"]["inputs"]["text"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -214,7 +214,7 @@ class TestReady(WithStore):
 
     def test_comfyui_settings_exposed_and_primary_comfyui_marks_looks_ready(self):
         names = {s["name"] for s in self.store.state()["settings"]}
-        for needed in ("COMFYUI_LORA", "COMFYUI_LORA_STRENGTH", "COMFYUI_TRIGGER", "COMFYUI_TIMEOUT", "UNPROMPTED_FEELINGS_PER_DAY"):
+        for needed in ("COMFYUI_LORA", "COMFYUI_LORA_STRENGTH", "COMFYUI_TRIGGER", "COMFYUI_BODY_ANCHOR", "COMFYUI_TIMEOUT", "UNPROMPTED_FEELINGS_PER_DAY"):
             self.assertIn(needed, names)
         self.store.save_picture("portrait", "front", picture())
         self.store.save_picture("portrait", "body", picture())

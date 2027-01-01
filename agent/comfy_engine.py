@@ -93,6 +93,56 @@ _BODY_IDENTITY_CUE = re.compile(
     r"lingerie|underwear|bra|bralette|bikini|panties|thong|bodysuit|swim\w*)\b"
 )
 _LORA_TYPES = {"LoraLoaderModelOnly", "LoraLoader"}
+_POWER_LORA_TYPE = "Power Lora Loader (rgthree)"
+_RESOLUTION_SELECTOR_ASPECTS: Dict[str, str] = {
+    "3:4": "3:4 (Portrait Standard)",
+    "9:16": "9:16 (Portrait Widescreen)",
+    "1:1": "1:1 (Square)",
+    "4:3": "4:3 (Landscape Standard)",
+    "16:9": "16:9 (Widescreen)",
+    "2:3": "2:3 (Photo Portrait)",
+    "3:2": "3:2 (Photo Landscape)",
+}
+_COMFY_NEG_BASE = (
+    "plastic skin, overly smooth skin, waxy skin, oversharpening, excessive skin retouching, "
+    "watermark, text, logo, signature, username, handle, caption"
+)
+_COMFY_NEG_SOLO = "duplicate person, multiple people"
+_COMFY_NEG_ASYMMETRY = (
+    "symmetrical composition, centered frontal pose, standing square to camera, level horizon, "
+    "studio catalog pose, tripod photo, external photographer, mirrored symmetry, dead-center framing"
+)
+
+
+def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True) -> str:
+    """Build negative-prompt hygiene terms for local ComfyUI workflows."""
+    parts = [_COMFY_NEG_BASE]
+    if is_selfie:
+        parts.append(_COMFY_NEG_SOLO)
+        if not face_in_photo:
+            parts.append(_COMFY_NEG_ASYMMETRY)
+    return ", ".join(parts)
+
+
+def _merge_negative_prompt(existing: str, extra: str) -> str:
+    """Append deduplicated comma-separated negative terms while preserving existing order."""
+    if not (extra or "").strip():
+        return existing
+    items: List[str] = []
+    seen = set()
+    for raw in f"{existing or ''}, {extra}".split(","):
+        term = raw.strip()
+        if not term:
+            continue
+        key = term.lower()
+        if key not in seen:
+            seen.add(key)
+            items.append(term)
+    return ", ".join(items)
+
+
+def _is_power_lora_slot(key: str, val: object) -> bool:
+    return key.startswith("lora_") and isinstance(val, dict) and "lora" in val and "on" in val
 
 
 def _needs_character_lora(text: str, face_in_photo: bool) -> bool:
@@ -105,7 +155,13 @@ def _needs_character_lora(text: str, face_in_photo: bool) -> bool:
     return not bool(_EXTREMITY_ONLY_CLOSEUP.search(head))
 _LATENT_TYPES = {"EmptySD3LatentImage", "EmptyLatentImage"}
 _GUIDER_TYPES = {"KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"}
-_SEED_NODE_KEYS = {"KSampler": "seed", "KSamplerAdvanced": "noise_seed", "RandomNoise": "noise_seed", "SamplerCustom": "noise_seed"}
+_SEED_NODE_KEYS = {
+    "KSampler": "seed",
+    "KSamplerAdvanced": "noise_seed",
+    "RandomNoise": "noise_seed",
+    "SamplerCustom": "noise_seed",
+    "Seed (rgthree)": "seed",
+}
 
 
 def _clean_trigger(raw: str) -> str:
@@ -280,6 +336,44 @@ def _positive_encode_id(graph: dict) -> Optional[str]:
     return boxes[0] if len(boxes) == 1 else None
 
 
+def _trace_negative_encode(graph: dict, node_id: str, visited: Optional[set] = None) -> Optional[str]:
+    visited = set() if visited is None else visited
+    if node_id in visited or node_id not in graph:
+        return None
+    visited.add(node_id)
+    node = graph[node_id]
+    ctype = str(node.get("class_type") or "")
+    inputs = node.get("inputs") or {}
+    if ctype == "CLIPTextEncode":
+        return node_id
+    if ctype == "ConditioningZeroOut":
+        return None
+    for key in ("negative", "guider", "conditioning"):
+        ref = inputs.get(key)
+        if isinstance(ref, list) and ref:
+            found = _trace_negative_encode(graph, str(ref[0]), visited)
+            if found:
+                return found
+    return None
+
+
+def _negative_encode_id(graph: dict) -> Optional[str]:
+    """Return a distinct negative CLIPTextEncode node ID, or None if absent or shared with positive."""
+    pos_id = _positive_encode_id(graph)
+    for ctype in ("KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"):
+        for node_id, node in graph.items():
+            if node.get("class_type") == ctype:
+                found = _trace_negative_encode(graph, str(node_id))
+                if found and found != pos_id:
+                    return found
+    for node_id, node in graph.items():
+        if isinstance((node.get("inputs") or {}).get("negative"), list):
+            found = _trace_negative_encode(graph, str(node_id))
+            if found and found != pos_id:
+                return found
+    return None
+
+
 def _rewrite_link(graph: dict, old_id: str, old_slot: int, new_ref: list) -> None:
     for node in graph.values():
         inputs = node.get("inputs") or {}
@@ -362,6 +456,7 @@ def build_comfy_prompt_text(
     face_in_photo: bool = True,
     light: Optional[str] = None,
     trigger: str = "",
+    body_anchor: str = "",
 ) -> str:
     """Build a lean candid phone-snapshot prompt suited for local text-to-image + LoRA."""
     scene_head, _, looks_tail = (scene_description or "").strip().rstrip(".").partition(LOOKS)
@@ -375,16 +470,34 @@ def build_comfy_prompt_text(
     if use_lora and clean_trig:
         parts.append(clean_trig)
     if is_selfie:
+        solo_cue = worded("solo single woman alone")
         if not face_in_photo:
-            body_desc = _strip_closeup_prefix(_without_phone(_not_a_selfie(clean)))
+            taken_mode = how_taken(clean)
+            raw_body = _not_a_selfie(clean)
+            body_desc = _strip_closeup_prefix(raw_body if taken_mode == "mirror" else _without_phone(raw_body))
             if use_lora:
                 low_body = body_desc.lower()
-                if "neck down" in low_body or "out of frame" in low_body:
-                    lead = f"tight close-up phone photo, zoomed in on {body_desc}" if body_desc else "tight close-up phone photo"
+                if taken_mode == "mirror":
+                    if "neck down" in low_body or "out of frame" in low_body:
+                        lead = (
+                            f"crooked off-center mirror phone photo, asymmetrical angle, solo, {body_desc}"
+                            if body_desc
+                            else "crooked off-center mirror phone photo, asymmetrical angle, solo"
+                        )
+                    elif body_desc:
+                        lead = f"crooked off-center mirror phone photo cropped from the neck down, asymmetrical angle, solo, {body_desc}"
+                    else:
+                        lead = "crooked off-center mirror phone photo cropped from the neck down, asymmetrical angle, solo"
+                elif "neck down" in low_body or "out of frame" in low_body:
+                    lead = (
+                        f"tight close-up phone photo, crooked off-center asymmetrical angle, solo, zoomed in on {body_desc}"
+                        if body_desc
+                        else "tight close-up phone photo, crooked off-center asymmetrical angle, solo"
+                    )
                 elif body_desc:
-                    lead = f"tight close-up phone photo cropped from the neck down, zoomed in on {body_desc}"
+                    lead = f"tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo, zoomed in on {body_desc}"
                 else:
-                    lead = "tight close-up phone photo cropped from the neck down"
+                    lead = "tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo"
             else:
                 cue = _subject_cue_from_trigger(clean_trig)
                 if cue and cue.lower() not in body_desc.lower():
@@ -400,12 +513,15 @@ def build_comfy_prompt_text(
         else:
             taken_mode = how_taken(clean)
             if taken_mode == "mirror":
-                lead = f"mirror selfie holding a phone in front of an ordinary mirror, {clean}"
+                lead = f"mirror selfie holding a phone in front of an ordinary mirror, {solo_cue}, angled off-center pose, {clean}"
             elif taken_mode == "set down":
-                lead = f"self-timer phone photo with the phone resting nearby at natural room height, {clean}"
+                lead = f"self-timer phone photo with the phone resting nearby at natural room height, {solo_cue}, {clean}"
             else:
-                lead = f"front-camera phone selfie at arm's length, {_without_phone(clean)}"
+                lead = f"front-camera phone selfie at arm's length, {solo_cue}, {_without_phone(clean)}"
         parts.append(lead)
+        clean_anchor = strip_ai_buzzwords(body_anchor or "")
+        if use_lora and clean_anchor and clean_anchor.lower() not in clean.lower():
+            parts.append(clean_anchor)
         expr_clean = strip_ai_buzzwords(expression or "") if (is_selfie and face_in_photo) else ""
         if expr_clean:
             parts.append(expr_clean)
@@ -439,6 +555,7 @@ def prepare_comfy_prompt(
     lora_strength_override: str = "",
     trigger_override: str = "",
     seed: Optional[int] = None,
+    negative_extra: str = "",
 ) -> Tuple[dict, str]:
     """Return a ready-to-enqueue API graph and the final prompt string used."""
     graph = copy.deepcopy(api_graph)
@@ -463,17 +580,42 @@ def prepare_comfy_prompt(
     if pos_id is not None:
         graph[pos_id].setdefault("inputs", {})["text"] = final_prompt
 
+    if negative_extra:
+        neg_id = _negative_encode_id(graph)
+        if neg_id is not None and neg_id != pos_id:
+            neg_inputs = graph[neg_id].setdefault("inputs", {})
+            existing_neg = str(neg_inputs.get("text") or "")
+            neg_inputs["text"] = _merge_negative_prompt(existing_neg, negative_extra)
+
     parsed_strength = _parse_lora_strength(lora_strength_override)
     target_loras = _character_lora_ids(graph, lora_override)
 
     for node_id in list(graph.keys()):
-        if node_id not in target_loras:
-            continue
         node = graph.get(node_id)
         if not isinstance(node, dict):
             continue
         ctype = node.get("class_type")
         inputs = node.setdefault("inputs", {})
+        if ctype == _POWER_LORA_TYPE:
+            slots = [(k, v) for k, v in inputs.items() if _is_power_lora_slot(k, v)]
+            if lora_override:
+                char_slots = [(k, v) for k, v in slots if str(v.get("lora") or "").lower() == lora_override.lower()]
+                if not char_slots:
+                    char_slots = [(k, v) for k, v in slots if v.get("on") and not _is_utility_lora(str(v.get("lora") or ""))]
+            else:
+                char_slots = [(k, v) for k, v in slots if v.get("on") and not _is_utility_lora(str(v.get("lora") or ""))]
+            for _, slot in char_slots:
+                if load_lora:
+                    slot["on"] = True
+                    if lora_override:
+                        slot["lora"] = lora_override
+                    if parsed_strength is not None:
+                        slot["strength"] = parsed_strength
+                else:
+                    slot["on"] = False
+            continue
+        if node_id not in target_loras:
+            continue
         if load_lora:
             if lora_override:
                 inputs["lora_name"] = lora_override
@@ -500,14 +642,27 @@ def prepare_comfy_prompt(
 
     width, height = ASPECT_DIMS.get(aspect, ASPECT_DIMS["3:4"])
     chosen_seed = int(seed) if seed is not None else random.randint(1, 2**53 - 1)
+    has_seed_provider = any(
+        isinstance(n, dict) and n.get("class_type") in ("Seed (rgthree)", "RandomNoise")
+        for n in graph.values()
+    )
     for node in graph.values():
         ctype = node.get("class_type")
         inputs = node.setdefault("inputs", {})
-        if ctype in _LATENT_TYPES:
-            inputs["width"] = width
-            inputs["height"] = height
+        if ctype == "ResolutionSelector" and aspect in _RESOLUTION_SELECTOR_ASPECTS:
+            inputs["aspect_ratio"] = _RESOLUTION_SELECTOR_ASPECTS[aspect]
+        elif ctype in _LATENT_TYPES:
+            if not isinstance(inputs.get("width"), list):
+                inputs["width"] = width
+            if not isinstance(inputs.get("height"), list):
+                inputs["height"] = height
         elif ctype in _SEED_NODE_KEYS:
-            inputs[_SEED_NODE_KEYS[ctype]] = chosen_seed
+            key = _SEED_NODE_KEYS[ctype]
+            if ctype in ("Seed (rgthree)", "RandomNoise") or not (isinstance(inputs.get(key), list) and has_seed_provider):
+                inputs[key] = chosen_seed
+        elif ctype == "PreviewBridge":
+            if isinstance(inputs.get("image"), str) and inputs.get("image"):
+                inputs["image"] = ""
         elif ctype == "SaveImage":
             inputs["filename_prefix"] = "unscriptle"
 
@@ -607,6 +762,13 @@ def _misfits(graph: dict, nodes: dict) -> List[str]:
 
 def _about_lora(graph: dict, lora: str) -> dict:
     loras = [str((graph[i].get("inputs") or {}).get("lora_name") or "") for i in _character_lora_ids(graph, lora)]
+    for node in graph.values():
+        if isinstance(node, dict) and node.get("class_type") == _POWER_LORA_TYPE:
+            for k, v in (node.get("inputs") or {}).items():
+                if _is_power_lora_slot(k, v) and v.get("on"):
+                    name = str(v.get("lora") or "")
+                    if name and (not lora or name.lower() == lora.lower()):
+                        loras.append(name)
     if lora and not loras:
         return {"ok": None, "says": f"The workflow has no LoRA node, so {lora} is not used and every photo can show a different face."}
     own = [name for name in loras if name and (lora or not _is_utility_lora(name))]
@@ -703,6 +865,7 @@ def generate_via_comfyui(
         face_in_photo=face_in_photo,
         light=light,
         trigger=config.comfyui_trigger,
+        body_anchor=config.comfyui_body_anchor,
     )
     use_lora = is_selfie and _needs_character_lora(scene_description, face_in_photo)
     ready_graph, final_prompt = prepare_comfy_prompt(
@@ -715,6 +878,7 @@ def generate_via_comfyui(
         lora_override=_lora_name(base_url, config.comfyui_lora),
         lora_strength_override=config.comfyui_lora_strength,
         trigger_override=config.comfyui_trigger,
+        negative_extra=build_comfy_negative_extra(is_selfie=is_selfie, face_in_photo=face_in_photo),
     )
 
     payload = {"prompt": ready_graph, "client_id": uuid.uuid4().hex}

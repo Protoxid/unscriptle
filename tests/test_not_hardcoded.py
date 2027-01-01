@@ -139,6 +139,7 @@ class TestPlacesAndPrices(unittest.TestCase):
             "COMFYUI_LORA": "",
             "COMFYUI_LORA_STRENGTH": "",
             "COMFYUI_TRIGGER": "",
+            "COMFYUI_BODY_ANCHOR": "",
             "COMFYUI_TIMEOUT": "",
         }):
             cfg = AgentConfig()
@@ -147,6 +148,7 @@ class TestPlacesAndPrices(unittest.TestCase):
             self.assertEqual(cfg.comfyui_lora, "")
             self.assertEqual(cfg.comfyui_lora_strength, "")
             self.assertEqual(cfg.comfyui_trigger, "")
+            self.assertEqual(cfg.comfyui_body_anchor, "")
             self.assertEqual(cfg.comfyui_timeout, 180.0)
         with patch.dict(os.environ, {
             "COMFYUI_URL": "http://127.0.0.1:8188/",
@@ -154,6 +156,7 @@ class TestPlacesAndPrices(unittest.TestCase):
             "COMFYUI_LORA": "char.safetensors",
             "COMFYUI_LORA_STRENGTH": "0.9",
             "COMFYUI_TRIGGER": "tok99",
+            "COMFYUI_BODY_ANCHOR": "athletic slender build",
             "COMFYUI_TIMEOUT": "240",
         }):
             cfg = AgentConfig()
@@ -162,6 +165,7 @@ class TestPlacesAndPrices(unittest.TestCase):
             self.assertEqual(cfg.comfyui_lora, "char.safetensors")
             self.assertEqual(cfg.comfyui_lora_strength, "0.9")
             self.assertEqual(cfg.comfyui_trigger, "tok99")
+            self.assertEqual(cfg.comfyui_body_anchor, "athletic slender build")
             self.assertEqual(cfg.comfyui_timeout, 240.0)
 
 

@@ -306,6 +306,45 @@ class TestCloseUps(unittest.TestCase):
         ):
             self.assertIn(wanted, system)
 
+    def test_scene_planner_teaches_asymmetry_real_selfie_physics_and_lower_clothing(self):
+        from agent.generator import generator
+        captured = []
+        ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
+        with patch.object(
+            generator,
+            "_call_operator_llm",
+            side_effect=lambda system, *a, **k: (captured.append(system), ("{}", "mock"))[1],
+        ):
+            generator.determine_image_scene("mirror selfie", ctx, image_kind="selfie", private_only=True)
+        sys_prompt = captured[0].lower()
+        for wanted in (
+            "asymmetrical",
+            "tilted",
+            "top-down pov looking downward",
+            "never shot from the feet looking up",
+            "crooked off-center mirror",
+            "hips, lower torso, or legs",
+        ):
+            self.assertIn(wanted, sys_prompt)
+        self.assertTrue("sideways" in sys_prompt or "three-quarter" in sys_prompt)
+        self.assertIn("phone visible in the mirror", sys_prompt)
+
+    def test_review_image_rejects_cloned_people_and_watermarks(self):
+        from agent.generator import generator
+        with patch.object(generator, "last_scene", {"is_selfie": True, "face_in_photo": True}, create=True), \
+             patch("agent.photo_writing._encode_review_image_data_url", return_value="data:"), \
+             patch("agent.image_engine.FRONT_PATH") as fp, \
+             patch("agent.image_engine.BODY_PATH") as bp, \
+             patch("agent.photo_writing.sealed.read", return_value=b"ref"), \
+             patch.object(generator, "_call_llm", return_value=('{"approved":true,"alt_text":"cafe"}', "m")) as call:
+            fp.exists.return_value = True
+            bp.exists.return_value = True
+            generator.review_image(b"x", "cafe", "sitting at a cafe")
+        system = call.call_args.args[0].lower()
+        self.assertIn("duplicate or cloned people in a solo photo", system)
+        self.assertIn("accidental text watermarks or handles", system)
+        self.assertIn("rigid dead-center catalog symmetry or wrong-way perspective on body-part close-ups", system)
+
 
 if __name__ == "__main__":
     unittest.main()

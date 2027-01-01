@@ -170,15 +170,16 @@ def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref:
 
 # Lean positive realism invariants — write less so the image model follows the scene naturally.
 _PHONE_PICTURE = (
-    "Candid smartphone photo, deep focus with sharp background, natural ambient light and true-to-life color, "
-    "subtle phone grain, unedited. "
+    "Candid smartphone photo, imperfect off-center tilt, deep focus with sharp background, "
+    "natural ambient light and true-to-life color, subtle phone grain, unedited. "
 )
 
 # Positive, caption-style smartphone optics cues matching camera-roll photos.
 _COMFY_PHONE_OPTICS = (
-    "candid handheld phone snapshot, off-center framing, sharp background, natural ambient exposure"
+    "candid handheld phone snapshot, slightly tilted imperfect off-center framing, sharp background, "
+    "natural ambient exposure, subtle smartphone grain"
 )
-_COMFY_SELFIE_SKIN = "natural unretouched skin texture"
+_COMFY_SELFIE_SKIN = "natural unretouched skin texture with visible pores and slight real sheen"
 
 
 def _phone_picture(light: Optional[str] = None) -> str:
@@ -259,10 +260,21 @@ def _strip_closeup_prefix(text: str) -> str:
 def _close_up_prompt(clean_scene: str, mood_str: str, location_ref: bool,
                      light: Optional[str] = None) -> str:
     """A photo of part of her without her face: her chosen expression and the word selfie would bring the face in."""
-    body_desc = _strip_closeup_prefix(_without_phone(_not_a_selfie(clean_scene)))
+    taken_mode = how_taken(clean_scene)
+    cleaned = _not_a_selfie(clean_scene)
+    body_desc = _strip_closeup_prefix(cleaned if taken_mode == "mirror" else _without_phone(cleaned))
+    if taken_mode == "mirror":
+        opening = worded(
+            f"Crooked off-center mirror phone photo of ⟦{body_desc}⟧⟦{mood_str}⟧, "
+            "asymmetrical angled pose, cropped tightly with no face and no head in frame. "
+        )
+    else:
+        opening = worded(
+            f"Tight close-up phone photo of ⟦{body_desc}⟧⟦{mood_str}⟧, "
+            "crooked off-center asymmetrical framing, cropped tightly with no face and no head in frame. "
+        )
     return (
-        worded(f"Tight close-up phone photo of ⟦{body_desc}⟧⟦{mood_str}⟧, "
-        "cropped tightly with no face and no head in frame. ")
+        opening
         + worded("Keep her exact body proportions and skin tone from the reference picture, not its clothes, light, pose or backdrop; new candid smartphone photo. ")
         + ("Keep the room from the last reference image. " if location_ref else "")
         + _phone_picture(light) + _REAL_SKIN

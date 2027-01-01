@@ -237,6 +237,32 @@ class TestPhoneSnapshots(unittest.TestCase):
         )
         self.assertIn("lit by dim warm overhead ceiling light", eng_prompt.lower())
 
+    def test_mirror_body_closeup_keeps_phone_and_adds_asymmetrical_framing(self):
+        mirror_cu = build_image_prompt(
+            "mirror close-up holding her phone, waist and white lace bra",
+            is_selfie=True,
+            face_in_photo=False,
+        )
+        low_mirror = mirror_cu.lower()
+        self.assertIn("holding her phone", low_mirror)
+        self.assertIn("asymmetrical", low_mirror)
+        self.assertIn("no face and no head in frame", low_mirror)
+        self.assertNotIn("selfie", low_mirror)
+
+        plain_cu = build_image_prompt(
+            "waist and hips holding her phone",
+            is_selfie=True,
+            face_in_photo=False,
+        )
+        low_plain = plain_cu.lower()
+        self.assertNotIn("holding her phone", low_plain)
+        self.assertIn("crooked off-center asymmetrical framing", low_plain)
+
+        bus = build_image_prompt("on the bus home", is_selfie=True)
+        self.assertIn("imperfect off-center tilt", bus.lower())
+        self.assertLess(len(build_image_prompt("French bakery", is_selfie=True)), 650)
+        self.assertLess(len(build_image_prompt("French bakery", is_selfie=False)), 380)
+
 
 if __name__ == "__main__":
     unittest.main()

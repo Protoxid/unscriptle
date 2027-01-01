@@ -194,6 +194,7 @@ class AgentConfig:
     comfyui_lora: str = field(default_factory=lambda: os.environ.get("COMFYUI_LORA", "").strip())
     comfyui_lora_strength: str = field(default_factory=lambda: os.environ.get("COMFYUI_LORA_STRENGTH", "").strip())
     comfyui_trigger: str = field(default_factory=lambda: os.environ.get("COMFYUI_TRIGGER", "").strip())
+    comfyui_body_anchor: str = field(default_factory=lambda: os.environ.get("COMFYUI_BODY_ANCHOR", "").strip())
     comfyui_timeout: float = field(default_factory=lambda: _get_float("COMFYUI_TIMEOUT", 180.0))
     # --- the mind: one decision per wakeup; false pauses her own wakeups (Telegram and forced actions keep working) ---
     enable_wakeups: bool = field(default_factory=lambda: _get_bool("ENABLE_WAKEUPS", True))
