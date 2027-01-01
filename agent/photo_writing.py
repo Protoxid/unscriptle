@@ -16,7 +16,7 @@ from .llm_transport import _encode_review_image_data_url, parse_json_object
 from .memory_store import memory_store
 from .private_writing import _directive_history
 from .public_writing import _current_age
-from .visual_identity import LOOKS, has_face_cue, is_body_closeup_without_face, strip_ai_buzzwords
+from .visual_identity import LOOKS, _without_phone, has_face_cue, how_taken, is_body_closeup_without_face, strip_ai_buzzwords
 
 
 def _home_matches_reference_rooms(home: str) -> bool:
@@ -396,9 +396,12 @@ class PhotoWriting:
         if known and known.get("sees") is False:
             self.last_review_reason = "vision_model_unavailable"
             return False, ""
-        images = [{"type":"text","text":json.dumps({"caption":caption,"intended_scene":scene})},
-                  {"type":"image_url","image_url":{"url":_encode_review_image_data_url(image_bytes)}}]
         scene_made = getattr(self, "last_scene", {})
+        review_scene = (scene or "").partition(LOOKS)[0].strip()
+        if scene_made.get("is_selfie") and how_taken(review_scene) == "in hand":
+            review_scene = _without_phone(review_scene)
+        images = [{"type":"text","text":json.dumps({"caption":caption,"intended_scene":review_scene})},
+                  {"type":"image_url","image_url":{"url":_encode_review_image_data_url(image_bytes)}}]
         if scene_made.get("is_selfie") and scene_made.get("face_in_photo") is not False:
             from .image_engine import FRONT_PATH, BODY_PATH
             for path in (FRONT_PATH, BODY_PATH):
@@ -415,6 +418,11 @@ class PhotoWriting:
             "This image is for an adult Fanvue creator feed (consensual, openly disclosed AI persona, 18+). "
             "Do NOT reject for lingerie, cleavage, nudity, suggestive or alluring poses, or bedroom settings. "
             "Both the candidate and reference images depict an openly AI character: NEVER reject merely because the person or reference images look AI-generated. "
+            "Images after the first are reference portraits in different studio lighting, makeup, and outfits; only reject for likeness "
+            "if the first image is clearly a completely different person, NEVER because of candid lighting, winking, squinting, or different styling. "
+            "In a front-camera selfie, the camera phone itself should NOT be visible. "
+            "Treat intended_scene as loose inspiration, not a strict checklist: do NOT reject because minor background items or props are missing or different. "
+            "Default to approved=true unless the FIRST image has a clear, unmistakable defect. "
             if allow_adult else ""
         )
         headless_rule = (

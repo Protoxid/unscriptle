@@ -1133,6 +1133,9 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIn("one single photo", prompt)
         self.assertIn("multi-photo set", prompt)
         self.assertIn("never reject merely because the person or reference images look ai-generated", prompt)
+        self.assertIn("camera phone itself should not be visible", prompt)
+        self.assertIn("default to approved=true", prompt)
+        self.assertIn("winking, squinting", prompt)
 
         ctx = build_environment_context()
         fake_gen = MagicMock()
@@ -1153,6 +1156,44 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertTrue(fake_gen.review_image.call_args_list[1].kwargs.get("allow_adult"))
         self.assertTrue(fake_gen.review_image.call_args_list[0].args[1].startswith("Frame 1 of 2:"))
         self.assertTrue(fake_gen.review_image.call_args_list[1].args[1].startswith("Frame 2 of 2:"))
+
+    def test_review_image_cleans_intended_scene_for_handheld_and_preserves_mirror(self):
+        from agent.generator import generator
+        from agent.visual_identity import LOOKS
+
+        raw_handheld = (
+            "Phone held out at arm's length from the sofa, cream knit sweater"
+            + LOOKS
+            + "living room: cream walls, grey sofa"
+        )
+        raw_mirror = (
+            "mirror selfie holding her phone in front of an ordinary mirror"
+            + LOOKS
+            + "bathroom: tiled walls"
+        )
+        with patch.object(generator, "last_scene", {"is_selfie": True, "face_in_photo": True}, create=True), \
+             patch("agent.photo_writing._encode_review_image_data_url", return_value="data:"), \
+             patch("agent.image_engine.FRONT_PATH") as fp, \
+             patch("agent.image_engine.BODY_PATH") as bp, \
+             patch("agent.photo_writing.sealed.read", return_value=b"ref"), \
+             patch.object(generator, "_call_llm", return_value=('{"approved":true,"reason":"","alt_text":"ok"}', "m")) as call:
+            fp.exists.return_value = True
+            bp.exists.return_value = True
+
+            ok_h, _ = generator.review_image(b"x", "cozy night", raw_handheld, allow_adult=True)
+            self.assertTrue(ok_h)
+            sent_h = json.loads(call.call_args_list[0].args[1][0]["text"])["intended_scene"]
+            self.assertNotIn("What things in the picture look like", sent_h)
+            self.assertNotIn("phone", sent_h.lower())
+            self.assertIn("cream knit sweater", sent_h.lower())
+            self.assertEqual(len(call.call_args_list[0].args[1]), 4)
+
+            ok_m, _ = generator.review_image(b"x", "mirror shot", raw_mirror, allow_adult=True)
+            self.assertTrue(ok_m)
+            sent_m = json.loads(call.call_args_list[1].args[1][0]["text"])["intended_scene"]
+            self.assertNotIn("What things in the picture look like", sent_m)
+            self.assertIn("holding her phone", sent_m.lower())
+            self.assertEqual(len(call.call_args_list[1].args[1]), 4)
 
     def test_determine_image_scene_disables_reasoning_to_avoid_length_truncation(self):
         from agent.generator import generator
