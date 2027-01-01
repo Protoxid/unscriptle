@@ -172,19 +172,20 @@ def _draft_caption(
     public_voice = private_prompt("public_personality", f"You are {NAME}, openly an AI persona.")
     cue = str(sidecar.get("caption_hint") or "").strip() or _cue_from_filename(img_path)
     tier_note = (
-        "This is a free teaser post for followers and subscribers to spark curiosity—flirty, natural, never salesy."
+        "This is a free teaser post for followers and subscribers to spark curiosity. Keep it flirty and natural, never salesy."
         if audience in ("followers-and-subscribers", "followers-only")
         else (
-            "This is a paid PPV unlock post—playful, intimate tease that makes opening it feel personal and worth it, never pushy."
+            "This is a paid PPV unlock post. Give a playful, intimate tease that makes opening it feel personal and worth it, never pushy."
             if price_cents
-            else "This is an exclusive subscriber-feed post—warm, close, conversational, inviting replies."
+            else "This is an exclusive subscriber-feed post. Keep it warm, close, and conversational, inviting replies."
         )
     )
     system = (
         f"{public_voice}\n\n"
         f"{tier_note}\n"
         "Write one short, natural, understated caption for a Fanvue photo post you are uploading now. "
-        "Keep it casual, warm, and slightly playful—never spammy, corporate, or full of hashtags/emojis. "
+        "Write like a real person texting. Never use em dashes or en dashes. "
+        "Keep it casual, warm, and slightly playful, never spammy, corporate, or full of hashtags or emojis. "
         "Use only the public photo cue, your own impulse (if given), and time/weather below; do not invent private chats or real meetings. "
         "Output ONLY the caption text (1-2 short sentences, no quotes)."
     )
