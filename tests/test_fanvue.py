@@ -1134,6 +1134,7 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIn("multi-photo set", prompt)
         self.assertIn("never reject merely because the person or reference images look ai-generated", prompt)
         self.assertIn("camera phone itself should not be visible", prompt)
+        self.assertIn("holding a phone up in front of her", prompt)
         self.assertIn("default to approved=true", prompt)
         self.assertIn("winking, squinting", prompt)
 

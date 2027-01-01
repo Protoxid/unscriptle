@@ -420,7 +420,7 @@ class PhotoWriting:
             "Both the candidate and reference images depict an openly AI character: NEVER reject merely because the person or reference images look AI-generated. "
             "Images after the first are reference portraits in different studio lighting, makeup, and outfits; only reject for likeness "
             "if the first image is clearly a completely different person, NEVER because of candid lighting, winking, squinting, or different styling. "
-            "In a front-camera selfie, the camera phone itself should NOT be visible. "
+            "In a non-mirror front-camera selfie, the camera phone itself should NOT be visible; reject if she is holding a phone up in front of her as if someone else photographed her taking a selfie. "
             "Treat intended_scene as loose inspiration, not a strict checklist: do NOT reject because minor background items or props are missing or different. "
             "Default to approved=true unless the FIRST image has a clear, unmistakable defect. "
             if allow_adult else ""
