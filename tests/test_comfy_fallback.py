@@ -1190,6 +1190,73 @@ class TestComfyFallbackOrder(unittest.TestCase):
             self.assertLessEqual(r["3"]["inputs"]["seed"], 2**50)
             self.assertGreaterEqual(r["3"]["inputs"]["seed"], 1)
 
+    def test_comfy_selfie_skin_is_matte_without_sheen(self):
+        from agent.visual_identity import _COMFY_SELFIE_SKIN
+
+        low = _COMFY_SELFIE_SKIN.lower()
+        self.assertIn("natural unretouched skin texture", low)
+        self.assertIn("visible pores", low)
+        self.assertNotIn("sheen", low)
+
+    def test_comfy_negative_extra_blocks_oily_skin_and_non_mirror_phone_in_hand(self):
+        from agent.comfy_engine import build_comfy_negative_extra
+
+        handheld = build_comfy_negative_extra(is_selfie=True, face_in_photo=True, taken_mode="in hand").lower()
+        self.assertIn("oily skin", handheld)
+        self.assertIn("glossy skin", handheld)
+        self.assertIn("phone in hand", handheld)
+        self.assertIn("holding phone", handheld)
+
+        mirror = build_comfy_negative_extra(is_selfie=True, face_in_photo=True, taken_mode="mirror").lower()
+        self.assertIn("oily skin", mirror)
+        self.assertIn("glossy skin", mirror)
+        self.assertNotIn("phone in hand", mirror)
+        self.assertNotIn("holding phone", mirror)
+
+        pov = build_comfy_negative_extra(is_selfie=False, face_in_photo=False).lower()
+        self.assertIn("oily skin", pov)
+        self.assertIn("glossy skin", pov)
+        self.assertNotIn("phone in hand", pov)
+
+    def test_without_phone_and_build_comfy_prompt_strip_held_in_one_hand_phrase(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+        from agent.visual_identity import _without_phone
+
+        cleaned = _without_phone("Arm's-length selfie held in one hand, slightly high angle, cream sweater on sofa")
+        self.assertNotIn("held in one hand", cleaned.lower())
+        self.assertIn("slightly high angle", cleaned.lower())
+        self.assertIn("cream sweater on sofa", cleaned.lower())
+
+        out = build_comfy_prompt_text(
+            "Arm's-length selfie held in one hand, tilted off-center, cream sweater on a grey sofa",
+            is_selfie=True,
+            face_in_photo=True,
+            trigger="tok99",
+        ).lower()
+        self.assertIn("front-camera phone selfie at arm's length", out)
+        self.assertNotIn("held in one hand", out)
+
+    def test_format_looks_natural_deduplicates_scene_head_and_redundant_labels(self):
+        from agent.visual_identity import format_looks_natural
+
+        scene_head = (
+            "Cream chunky knit sweater and grey wool socks on a low grey fabric sofa under a white duvet, "
+            "a mug of tea on the side table beside a warm yellow lamp, pale wood floor and cream walls behind, "
+            "white electric heater against the wall"
+        )
+        looks_tail = (
+            "clothes, as far as the frame shows them: oversized cream chunky knit wool-blend sweater, thick grey wool socks; "
+            "living room: Small apartment living room with cream painted walls, pale wood floor, low grey fabric sofa, white electric heater against the wall, and a side table with a warm yellow lamp; "
+            "oversized cream knit: Oversized cream chunky knit wool-blend sweater, loose dropped shoulders, long sleeves; "
+            "cream knit shorts: Cream ribbed knit shorts, mid-thigh, elastic waist; "
+            "mug: chipped white ceramic"
+        )
+        out = format_looks_natural(looks_tail, scene_head).lower()
+        self.assertNotIn("small apartment living room with cream painted walls", out)
+        self.assertNotIn("oversized cream knit, oversized cream chunky knit", out)
+        self.assertIn("cream ribbed knit shorts, mid-thigh, elastic waist", out)
+        self.assertIn("mug, chipped white ceramic", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -106,21 +106,25 @@ _RESOLUTION_SELECTOR_ASPECTS: Dict[str, str] = {
 }
 _RGTHREE_SEED_MAX = 2**50
 _COMFY_NEG_BASE = (
-    "plastic skin, overly smooth skin, waxy skin, oversharpening, excessive skin retouching, "
+    "plastic skin, overly smooth skin, waxy skin, oily skin, greasy skin, glossy skin, shiny skin, "
+    "oversharpening, excessive skin retouching, "
     "watermark, text, logo, signature, username, handle, caption"
 )
 _COMFY_NEG_SOLO = "duplicate person, multiple people"
+_COMFY_NEG_NO_PHONE = "phone in hand, holding phone, visible smartphone, smartphone in hand, phone screen, camera in hand"
 _COMFY_NEG_ASYMMETRY = (
     "symmetrical composition, centered frontal pose, standing square to camera, level horizon, "
     "studio catalog pose, tripod photo, external photographer, mirrored symmetry, dead-center framing"
 )
 
 
-def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True) -> str:
+def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True, taken_mode: str = "in hand") -> str:
     """Build negative-prompt hygiene terms for local ComfyUI workflows."""
     parts = [_COMFY_NEG_BASE]
     if is_selfie:
         parts.append(_COMFY_NEG_SOLO)
+        if taken_mode != "mirror":
+            parts.append(_COMFY_NEG_NO_PHONE)
         if not face_in_photo:
             parts.append(_COMFY_NEG_ASYMMETRY)
     return ", ".join(parts)
@@ -902,7 +906,11 @@ def generate_via_comfyui(
         lora_override=_lora_name(base_url, config.comfyui_lora),
         lora_strength_override=config.comfyui_lora_strength,
         trigger_override=config.comfyui_trigger,
-        negative_extra=build_comfy_negative_extra(is_selfie=is_selfie, face_in_photo=face_in_photo),
+        negative_extra=build_comfy_negative_extra(
+            is_selfie=is_selfie,
+            face_in_photo=face_in_photo,
+            taken_mode=how_taken(scene_description),
+        ),
     )
 
     payload = {"prompt": ready_graph, "client_id": uuid.uuid4().hex}

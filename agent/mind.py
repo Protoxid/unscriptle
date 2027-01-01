@@ -96,12 +96,19 @@ FANVUE_ACTION_FORMAT = (
     " {type:post_fanvue, photos:1..3, scene_idea:string|null, file:string|null, text_only:boolean, "
     "audience:subscribers|followers-and-subscribers|followers-only|null, price:integer|null, publish_at:string|null, impulse:string}"
 )
-FANVUE_ACTION_RULES = worded(
-    " For post_fanvue (only when fanvue.can_post is true and not deep_night): choose at most 1 per wakeup; "
+_FANVUE_ACTION_FIELDS = worded(
     "photos is 1..3 (coherent multi-photo sets require fanvue.comfyui_available=true), scene_idea describes the outfit/setting/lighting "
     "for ComfyUI generation, file is an exact filename from fanvue.upcoming_photos (used only when ComfyUI is offline or as fallback), "
     "text_only=true posts without media (no price), audience sets visibility (null uses default), price is optional PPV cents (>=300 or null), "
     "publish_at is an optional ISO timestamp to schedule the post, and impulse is the short candid note she wants the caption to carry."
+)
+FANVUE_ACTION_RULES = (
+    worded(" For post_fanvue (only when fanvue.can_post is true and not deep_night): choose at most 1 per wakeup; ")
+    + _FANVUE_ACTION_FIELDS
+)
+FANVUE_ORDER_RULES = (
+    worded(" For post_fanvue (allowed at any hour, including deep_night, and regardless of fanvue.can_post cooldown, as long as fanvue.pending_uncertain is false): ")
+    + _FANVUE_ACTION_FIELDS
 )
 FANVUE_ORDER = (
     "You are " + FULL_NAME + worded(", a fictional woman who is openly an AI character. Your human, who runs your account, just told you on "
@@ -113,7 +120,7 @@ FANVUE_ORDER = (
     "Everything in scene_idea and impulse is for fans to read: nothing private about him or your private conversation. "
     "Write scene_idea and impulse strictly as your own public Fanvue creator thought for fans: never mention him, anyone asking you to post, or private chats.\n"
     "\nReturn ONLY one JSON object:\n{ actions:[at most 1 of") + FANVUE_ACTION_FORMAT + worded("],\n"
-    " not_done:string|null (in plain words, what of his order cannot be done right now; null when actions cover all of it)}\n") + FANVUE_ACTION_RULES
+    " not_done:string|null (in plain words, what of his order cannot be done right now; null when actions cover all of it)}\n") + FANVUE_ORDER_RULES
 )
 HIM = (
     worded("\nHIM: ⟦{him}⟧\nThey talk privately on Telegram. Those conversations are not shown here; you only see how long ago they "

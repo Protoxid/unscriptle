@@ -1157,6 +1157,26 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
             generator.determine_image_scene("coffee", ctx, allow_adult=True)
         self.assertEqual(llm.call_args.kwargs.get("reasoning_effort"), "none")
 
+    def test_fanvue_order_allows_deep_night_while_autonomous_rules_still_block_it(self):
+        from agent import mind
+
+        self.assertIn("can_post is true and not deep_night", mind.FANVUE_ACTION_RULES)
+        self.assertNotIn("not deep_night", mind.FANVUE_ORDER)
+        self.assertIn("deep_night", mind.FANVUE_ORDER)
+
+    def test_is_public_safe_allow_adult_disables_reasoning_and_allows_ordinary_settings(self):
+        from agent.generator import generator
+
+        with patch.object(generator, "_call_llm", return_value=('{"safe": true}', "mock")) as llm:
+            self.assertTrue(generator.is_public_safe({"wants_to_say": ["cozy night in my apartment"]}, allow_adult=True))
+        self.assertEqual(llm.call_args.kwargs.get("reasoning_effort"), "none")
+        prompt = llm.call_args.args[0].lower()
+        self.assertIn("apartment", prompt)
+        self.assertIn("bedroom", prompt)
+        self.assertIn("private relationship", prompt)
+        self.assertIn("telling her what to do", prompt)
+        self.assertIn("private chat", prompt)
+
 
 if __name__ == "__main__":
     unittest.main()

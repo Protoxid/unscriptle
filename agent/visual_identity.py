@@ -91,11 +91,25 @@ def strip_ai_buzzwords(text: str) -> str:
     return cleaned.strip().rstrip(".")
 
 
+_LOOKS_STOP_WORDS = frozenset({
+    "with", "from", "that", "this", "into", "over", "under", "near", "against",
+    "beside", "around", "plain", "small", "large", "soft", "warm", "cool",
+    "light", "dark", "side", "edge", "frame",
+})
+
+
+def _content_words(text: str, *, min_len: int = 4) -> set[str]:
+    return {
+        w for w in re.findall(r"[a-z0-9]+", (text or "").lower())
+        if len(w) >= min_len and w not in _LOOKS_STOP_WORDS
+    }
+
+
 def format_looks_natural(looks_tail: str, scene_head: str = "") -> str:
     """Turn internal ``LOOKS`` metadata into short natural caption tokens without AI buzzwords."""
     if not looks_tail or not looks_tail.strip():
         return ""
-    head_low = (scene_head or "").lower()
+    seen_words = _content_words(scene_head, min_len=4)
     clauses: list[str] = []
     for raw in looks_tail.split(";"):
         item = raw.strip().rstrip(".")
@@ -107,16 +121,30 @@ def format_looks_natural(looks_tail: str, scene_head: str = "") -> str:
             val_clean = strip_ai_buzzwords(val.strip())
             if not val_clean:
                 continue
+            val_words = _content_words(val_clean, min_len=4)
+            if val_words and (len(val_words & seen_words) / len(val_words)) >= 0.5:
+                continue
             if label_clean.startswith("clothes"):
-                if val_clean.lower() not in head_low:
-                    clauses.append(f"wearing {val_clean}")
+                clauses.append(f"wearing {val_clean}")
+                seen_words.update(val_words)
             else:
                 name_clean = strip_ai_buzzwords(label.strip())
-                clauses.append(f"{name_clean}, {val_clean}" if name_clean else val_clean)
+                label_words = _content_words(name_clean, min_len=3)
+                val_low = val_clean.lower()
+                if name_clean and not (label_words and all(w in val_low for w in label_words)):
+                    clauses.append(f"{name_clean}, {val_clean}")
+                else:
+                    clauses.append(val_clean)
+                seen_words.update(val_words)
+                seen_words.update(label_words)
         else:
             cleaned = strip_ai_buzzwords(item)
             if cleaned:
+                val_words = _content_words(cleaned, min_len=4)
+                if val_words and (len(val_words & seen_words) / len(val_words)) >= 0.5:
+                    continue
                 clauses.append(cleaned)
+                seen_words.update(val_words)
     return ", ".join(clauses)
 
 
@@ -179,7 +207,7 @@ _COMFY_PHONE_OPTICS = (
     "candid handheld phone snapshot, slightly tilted imperfect off-center framing, sharp background, "
     "natural ambient exposure, subtle smartphone grain"
 )
-_COMFY_SELFIE_SKIN = "natural unretouched skin texture with visible pores and slight real sheen"
+_COMFY_SELFIE_SKIN = "natural unretouched skin texture with visible pores, matte skin"
 
 
 def _phone_picture(light: Optional[str] = None) -> str:
@@ -204,9 +232,18 @@ _PHONE_PHRASE = re.compile(
 )
 
 
+_HANDHELD_CLAUSE = re.compile(
+    r"(?i)[\s,]*(?:\b(?:arm'?s[\s-]+length\s+)?selfie\s+held(?:\s+(?:out|up))?\s+in\s+one\s+hand"
+    r"|\bheld(?:\s+(?:out|up))?\s+in\s+one\s+hand(?:\s+at\s+arm'?s\s+length)?)"
+)
+
+
 def _without_phone(scene: str) -> str:
     """Drop the phone taking the picture from a scene: an image model draws whatever it reads."""
     scene = _PHONE_PHRASE.sub("", _PHONE_CAMERA.sub("", scene))
+    scene = _HANDHELD_CLAUSE.sub("", scene)
+    scene = re.sub(r"\s*,\s*,+", ", ", scene)
+    scene = re.sub(r"\s{2,}", " ", scene)
     return scene.strip(" ,")
 
 
