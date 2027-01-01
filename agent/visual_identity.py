@@ -202,19 +202,12 @@ _PHONE_ACTION = (
 _PHONE_PHRASE = re.compile(
     rf"(?i)[\s,]*(?:\b(?:and|while)\s+)?(?:\b{_PHONE_ACTION}{_PHONE_NOUN}{_PHONE_WHERE}*|\b{_PHONE_NOUN}{_PHONE_WHERE}+)"
 )
-_IMPLIED_PHONE_CUE = re.compile(
-    r"(?i)[\s,]*(?:\b(?:and|while)\s+)?(?:"
-    r"\bheld\s+out\s+in\s+(?:one|her|his|their)\s+hand(?:\s+at\s+arm'?s\s+length)?"
-    r"|\bholding\s+(?:the\s+|her\s+|his\s+|a\s+)?(?:smart|cell|i)?phone\b"
-    r"|\b(?:eyes\s+on|looking(?:\s+down)?\s+at|glancing(?:\s+down)?\s+at)\s+(?:the\s+|her\s+|his\s+|their\s+)?screen\b"
-    r")"
-)
 
 
 def _without_phone(scene: str) -> str:
     """Drop the phone taking the picture from a scene: an image model draws whatever it reads."""
-    scene = _IMPLIED_PHONE_CUE.sub("", _PHONE_PHRASE.sub("", _PHONE_CAMERA.sub("", scene)))
-    return re.sub(r"\s{2,}", " ", scene).strip(" ,")
+    scene = _PHONE_PHRASE.sub("", _PHONE_CAMERA.sub("", scene))
+    return scene.strip(" ,")
 
 
 _SELFIE_SKIN_LINE = "Natural skin with real pores and subtle tone variation. One person only."

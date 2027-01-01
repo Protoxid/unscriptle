@@ -253,22 +253,24 @@ def generate_coherent_fanvue_photos(
 
     for index in range(wanted):
         if wanted == 1:
-            base_hint = base_idea
+            photo_hint = base_idea
         else:
             prior = f"\nEarlier frame(s) in this same post: {' | '.join(earlier_scenes)}" if earlier_scenes else ""
-            base_hint = (
+            photo_hint = (
                 f"{base_idea}{prior}\n"
                 f"(photo {index + 1} of {wanted}: same outfit, room, and lighting; "
                 "a slightly different angle or pose of the exact same moment)"
             )
+        scene_desc = gen.determine_image_scene(base_idea, context, hint=photo_hint, image_kind="selfie", allow_adult=True)
+        scene = dict(getattr(gen, "last_scene", {}) or {})
+        if not scene_desc:
+            return [], "scene_unavailable", earlier_scenes
+
+        screened_text = "\n".join(str(x) for x in (scene_desc, scene.get("place"), scene.get("expression"), scene.get("light")) if x)
+        if privacy_guard.screen(screened_text, ordered=ordered, dry_run=dry_run):
+            return [], "held_back", earlier_scenes
+
         if dry_run:
-            scene_desc = gen.determine_image_scene(base_idea, context, hint=base_hint, image_kind="selfie", allow_adult=True)
-            scene = dict(getattr(gen, "last_scene", {}) or {})
-            if not scene_desc:
-                return [], "scene_unavailable", earlier_scenes
-            screened_text = "\n".join(str(x) for x in (scene_desc, scene.get("place"), scene.get("expression"), scene.get("light")) if x)
-            if privacy_guard.screen(screened_text, ordered=ordered, dry_run=dry_run):
-                return [], "held_back", earlier_scenes
             buf = io.BytesIO()
             Image.new("RGB", (400, 533), color=(215, 210, 205)).save(buf, format="PNG")
             frames.append((buf.getvalue(), f"fanvue_comfy_{index + 1}.png", scene_desc[:120]))
@@ -278,19 +280,7 @@ def generate_coherent_fanvue_photos(
 
         accepted = False
         last_status = "comfy_failed"
-        for attempt in range(2):
-            photo_hint = (
-                base_hint
-                if attempt == 0
-                else f"{base_hint}\n(previous framing failed quality review: use a simpler, closer framing with no extra objects or phone in frame)"
-            )
-            scene_desc = gen.determine_image_scene(base_idea, context, hint=photo_hint, image_kind="selfie", allow_adult=True)
-            scene = dict(getattr(gen, "last_scene", {}) or {})
-            if not scene_desc:
-                return [], "scene_unavailable", earlier_scenes
-            screened_text = "\n".join(str(x) for x in (scene_desc, scene.get("place"), scene.get("expression"), scene.get("light")) if x)
-            if privacy_guard.screen(screened_text, ordered=ordered, dry_run=dry_run):
-                return [], "held_back", earlier_scenes
+        for _attempt in range(2):
             img_bytes, _, _, _ = render(
                 scene_desc,
                 aspect=scene.get("aspect") or "3:4",

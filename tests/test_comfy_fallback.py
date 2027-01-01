@@ -1190,35 +1190,6 @@ class TestComfyFallbackOrder(unittest.TestCase):
             self.assertLessEqual(r["3"]["inputs"]["seed"], 2**50)
             self.assertGreaterEqual(r["3"]["inputs"]["seed"], 1)
 
-    def test_in_hand_selfie_strips_phone_and_screen_cues_and_adds_negatives(self):
-        from agent.comfy_engine import build_comfy_negative_extra, build_comfy_prompt_text
-
-        neg_hand = build_comfy_negative_extra(is_selfie=True, face_in_photo=True, taken_mode="in hand").lower()
-        self.assertIn("holding phone", neg_hand)
-        self.assertIn("third-person view", neg_hand)
-
-        neg_mirror = build_comfy_negative_extra(is_selfie=True, face_in_photo=True, taken_mode="mirror").lower()
-        self.assertNotIn("holding phone", neg_mirror)
-
-        prompt_hand = build_comfy_prompt_text(
-            "held out in one hand at arm's length, sitting sideways on sofa",
-            is_selfie=True,
-            expression="tired smile, eyes on the screen",
-            face_in_photo=True,
-        ).lower()
-        self.assertIn("no phone visible in frame", prompt_hand)
-        self.assertNotIn("held out in one hand", prompt_hand)
-        self.assertNotIn("eyes on the screen", prompt_hand)
-
-        prompt_mirror = build_comfy_prompt_text(
-            "mirror selfie in bathroom holding phone",
-            is_selfie=True,
-            expression="glancing at the screen",
-            face_in_photo=True,
-        ).lower()
-        self.assertIn("mirror selfie holding a phone", prompt_mirror)
-        self.assertIn("glancing at the screen", prompt_mirror)
-
 
 if __name__ == "__main__":
     unittest.main()

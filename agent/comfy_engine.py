@@ -110,20 +110,17 @@ _COMFY_NEG_BASE = (
     "watermark, text, logo, signature, username, handle, caption"
 )
 _COMFY_NEG_SOLO = "duplicate person, multiple people"
-_COMFY_NEG_NO_PHONE = "holding phone, smartphone in hand, phone visible, camera in frame, third-person view, extra phone"
 _COMFY_NEG_ASYMMETRY = (
     "symmetrical composition, centered frontal pose, standing square to camera, level horizon, "
     "studio catalog pose, tripod photo, external photographer, mirrored symmetry, dead-center framing"
 )
 
 
-def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True, taken_mode: str = "in hand") -> str:
+def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True) -> str:
     """Build negative-prompt hygiene terms for local ComfyUI workflows."""
     parts = [_COMFY_NEG_BASE]
     if is_selfie:
         parts.append(_COMFY_NEG_SOLO)
-        if taken_mode != "mirror":
-            parts.append(_COMFY_NEG_NO_PHONE)
         if not face_in_photo:
             parts.append(_COMFY_NEG_ASYMMETRY)
     return ", ".join(parts)
@@ -522,14 +519,12 @@ def build_comfy_prompt_text(
             elif taken_mode == "set down":
                 lead = f"self-timer phone photo with the phone resting nearby at natural room height, {solo_cue}, {clean}"
             else:
-                lead = f"front-camera phone selfie at arm's length, no phone visible in frame, {solo_cue}, {_without_phone(clean)}"
+                lead = f"front-camera phone selfie at arm's length, {solo_cue}, {_without_phone(clean)}"
         parts.append(lead)
         clean_anchor = strip_ai_buzzwords(body_anchor or "")
         if use_lora and clean_anchor and clean_anchor.lower() not in clean.lower():
             parts.append(clean_anchor)
         expr_clean = strip_ai_buzzwords(expression or "") if (is_selfie and face_in_photo) else ""
-        if expr_clean and taken_mode != "mirror":
-            expr_clean = _without_phone(expr_clean)
         if expr_clean:
             parts.append(expr_clean)
     else:
@@ -897,7 +892,6 @@ def generate_via_comfyui(
         body_anchor=config.comfyui_body_anchor,
     )
     use_lora = is_selfie and _needs_character_lora(scene_description, face_in_photo)
-    taken_mode = how_taken(scene_description)
     ready_graph, final_prompt = prepare_comfy_prompt(
         api_graph,
         prompt_text,
@@ -908,7 +902,7 @@ def generate_via_comfyui(
         lora_override=_lora_name(base_url, config.comfyui_lora),
         lora_strength_override=config.comfyui_lora_strength,
         trigger_override=config.comfyui_trigger,
-        negative_extra=build_comfy_negative_extra(is_selfie=is_selfie, face_in_photo=face_in_photo, taken_mode=taken_mode),
+        negative_extra=build_comfy_negative_extra(is_selfie=is_selfie, face_in_photo=face_in_photo),
     )
 
     payload = {"prompt": ready_graph, "client_id": uuid.uuid4().hex}
