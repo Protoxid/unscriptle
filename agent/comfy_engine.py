@@ -453,6 +453,23 @@ def _subject_cue_from_trigger(trigger: str) -> str:
     return ", ".join(kept) if kept else worded("woman")
 
 
+_LOOSE_COVERING_RE = re.compile(
+    r"(?i)\b(?:oversized|chunky\s+knit|baggy|sweater|pullover|sweatshirt|hoodie|coat|jacket|parka|puffer|cardigan|robe|blanket|duvet)\b"
+)
+_FORM_FITTING_OR_REVEALING_RE = re.compile(
+    r"(?i)\b(?:lingerie|bra|bralette|bikini|swim\w*|bodysuit|camisole|slip\s+dress|mini\s+dress|crop(?:ped)?|plunge|cutout|"
+    r"open(?:\s+over|\s+off|\s+front)|unbuttoned|slipping\s+off|off\s+(?:one|both)\s+shoulders?|nude|naked|topless|"
+    r"underwear|panties|thong|corset|teddy|fitted|tight|sheer|lace|cleavage|bare\s+(?:waist|midriff|belly|chest|back|hips|shoulders))\b"
+)
+
+
+def _should_apply_body_anchor(scene_text: str) -> bool:
+    """Skip explicit body-proportion tokens under loose/bulky clothing so diffusion models do not cut holes in garments."""
+    if _FORM_FITTING_OR_REVEALING_RE.search(scene_text or ""):
+        return True
+    return not bool(_LOOSE_COVERING_RE.search(scene_text or ""))
+
+
 def build_comfy_prompt_text(
     scene_description: str,
     *,
@@ -526,7 +543,7 @@ def build_comfy_prompt_text(
                 lead = f"front-camera phone selfie at arm's length, {solo_cue}, {_without_phone(clean)}"
         parts.append(lead)
         clean_anchor = strip_ai_buzzwords(body_anchor or "")
-        if use_lora and clean_anchor and clean_anchor.lower() not in clean.lower():
+        if use_lora and clean_anchor and clean_anchor.lower() not in clean.lower() and _should_apply_body_anchor(f"{clean} {looks_natural}"):
             parts.append(clean_anchor)
         expr_clean = strip_ai_buzzwords(expression or "") if (is_selfie and face_in_photo) else ""
         if expr_clean:

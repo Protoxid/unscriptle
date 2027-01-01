@@ -233,7 +233,7 @@ _PHONE_PHRASE = re.compile(
 
 
 _HANDHELD_CLAUSE = re.compile(
-    r"(?i)[\s,]*(?:\b(?:arm'?s[\s-]+length\s+)?selfie\s+held(?:\s+(?:out|up))?\s+in\s+one\s+hand"
+    r"(?i)[\s,]*(?:\b(?:arm'?s[\s-]+length\s+)?selfie\s+held(?:\s+(?:out|up))?(?:\s+in\s+one\s+hand|\s+at\s+arm'?s\s+length)+"
     r"|\bheld(?:\s+(?:out|up))?\s+in\s+one\s+hand(?:\s+at\s+arm'?s\s+length)?)"
 )
 

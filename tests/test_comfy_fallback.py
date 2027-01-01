@@ -1227,6 +1227,11 @@ class TestComfyFallbackOrder(unittest.TestCase):
         self.assertIn("slightly high angle", cleaned.lower())
         self.assertIn("cream sweater on sofa", cleaned.lower())
 
+        cleaned_out = _without_phone("Selfie held out at arm's length, slightly high angle, cream sweater on sofa")
+        self.assertNotIn("held out at arm's length", cleaned_out.lower())
+        self.assertIn("slightly high angle", cleaned_out.lower())
+        self.assertIn("cream sweater on sofa", cleaned_out.lower())
+
         out = build_comfy_prompt_text(
             "Arm's-length selfie held in one hand, tilted off-center, cream sweater on a grey sofa",
             is_selfie=True,
@@ -1235,6 +1240,45 @@ class TestComfyFallbackOrder(unittest.TestCase):
         ).lower()
         self.assertIn("front-camera phone selfie at arm's length", out)
         self.assertNotIn("held in one hand", out)
+
+    def test_body_anchor_skipped_for_loose_covering_garments_and_kept_for_fitted_or_ordinary(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+        from agent.visual_identity import LOOKS
+
+        anchor = "curvy hourglass figure, large full bust"
+        for scene in (
+            "sitting on a sofa wearing an oversized cream chunky knit sweater",
+            "walking outside in a hoodie",
+            "standing on the street in a wool coat",
+            "curled up under a white duvet at night",
+            "sitting on a grey sofa" + LOOKS + "clothes: oversized cream chunky knit sweater",
+        ):
+            with self.subTest(loose=scene):
+                out = build_comfy_prompt_text(
+                    scene,
+                    is_selfie=True,
+                    face_in_photo=True,
+                    trigger="tok99",
+                    body_anchor=anchor,
+                ).lower()
+                self.assertNotIn(anchor, out)
+
+        for scene in (
+            "wearing a white lace bralette on bed",
+            "wearing a fitted satin camisole in warm light",
+            "wearing a cropped sweater over a lace bra",
+            "silk robe open over lingerie by the window",
+            "sitting near a window",
+        ):
+            with self.subTest(keep=scene):
+                out = build_comfy_prompt_text(
+                    scene,
+                    is_selfie=True,
+                    face_in_photo=True,
+                    trigger="tok99",
+                    body_anchor=anchor,
+                ).lower()
+                self.assertIn(anchor, out)
 
     def test_format_looks_natural_deduplicates_scene_head_and_redundant_labels(self):
         from agent.visual_identity import format_looks_natural

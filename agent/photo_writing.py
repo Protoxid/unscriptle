@@ -366,7 +366,7 @@ class PhotoWriting:
                 _remember_looks(looks, getattr(context, "date_display", ""), private_only)
                 raw_light = scene.get("light")
                 cleaned_light = strip_ai_buzzwords(raw_light) if isinstance(raw_light, str) else ""
-                scene["light"] = _short(cleaned_light, 80) if cleaned_light else None
+                scene["light"] = _short(cleaned_light, 120, ",") if cleaned_light else None
                 scene["aspect"] = normalize_aspect(scene.get("aspect"))
                 self.last_scene = scene
                 description = _short(scene["description"], 400)
