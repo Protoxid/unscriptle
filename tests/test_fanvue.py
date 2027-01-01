@@ -1219,6 +1219,41 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIn("hair styling", sys_prompt)
         self.assertIn("never slice off part of", sys_prompt)
 
+    def test_determine_image_scene_allow_adult_isolates_saved_looks_and_wearing_and_uses_post_model(self):
+        from agent.generator import generator
+
+        ctx = build_environment_context()
+        long_desc = (
+            "Kneeling sideways on rumpled crisp white linen sheets beside sheer curtains glowing with morning sun, "
+            "weight shifted onto one hip, loose dark wavy hair falling softly over one shoulder with wispy strands across her cheek, "
+            "wearing a delicate opaque white floral lace underwire bralette and matching lace briefs, warm sunlight tracing soft shadows "
+            "across the duvet, cream wooden nightstand with a water glass and small candle in sharp focus behind her, "
+            "natural candid slightly tilted framing capturing her full relaxed posture and soft welcoming gaze."
+        )
+        self.assertGreater(len(long_desc), 480)
+        scene_json = json.dumps({
+            "description": long_desc,
+            "is_selfie": True,
+            "location": None,
+            "place": "City",
+            "looks": {"living room": None, "oversized cream knit": None},
+        })
+        with patch.object(config, "post_text_model", "anthropic/claude-sonnet-5.6"), \
+             patch("agent.photo_writing._saved_looks", return_value={"living room": "grey sofa and heater", "oversized cream knit": "bulky sweater"}), \
+             patch("agent.photo_writing._remember_looks") as remember, \
+             patch("agent.mind_state.have_on", return_value={"what": "oversized cream sweater", "since": "2027-01-01T00:00:00Z"}), \
+             patch.object(generator, "_call_llm", return_value=(scene_json, "mock")) as llm:
+            out = generator.determine_image_scene("white lace bed", ctx, image_kind="selfie", allow_adult=True)
+
+        payload = json.loads(llm.call_args.args[1])
+        self.assertEqual(payload["saved_looks"], {})
+        self.assertNotIn("wearing", payload)
+        self.assertEqual(llm.call_args.kwargs.get("model_override"), "anthropic/claude-sonnet-5.6")
+        remember.assert_not_called()
+        self.assertNotIn("grey sofa and heater", out)
+        self.assertNotIn("bulky sweater", out)
+        self.assertIn("natural candid slightly tilted framing", out)
+
     def test_fanvue_order_allows_deep_night_while_autonomous_rules_still_block_it(self):
         from agent import mind
 

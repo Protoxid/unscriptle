@@ -134,7 +134,8 @@ class PhotoWriting:
         except Exception as error:
             hidden("life", error)
             her_life = []
-        saved_looks = _saved_looks(private_only)
+        fanvue_shoot = bool(allow_adult and not private_only)
+        saved_looks = {} if fanvue_shoot else _saved_looks(private_only)
         operator_kind = image_kind in {"selfie", "pov"}
         from .context_engine import prompt_context_without_mood
         payload = {
@@ -153,7 +154,7 @@ class PhotoWriting:
         now = life["right_now"]
         if now.get("location") and (private_only or not now.get("private")):
             payload["where_she_is_now"] = {"location": now["location"], "activity": now.get("activity", "")}
-        worn = have_on(life, private=private_only)
+        worn = None if fanvue_shoot else have_on(life, private=private_only)
         if worn:
             from .mind import _hours_ago
             payload["wearing"] = {"what": worn["what"], "since_hours": _hours_ago(worn["since"], datetime.now(timezone.utc))}
@@ -317,6 +318,7 @@ class PhotoWriting:
             json.dumps(payload, ensure_ascii=False),
             max_tokens=700,
             reasoning_effort="none",
+            **({"model_override": config.post_text_model} if fanvue_shoot and config.post_text_model else {}),
         )
         try:
             scene = parse_json_object(raw)
@@ -371,13 +373,16 @@ class PhotoWriting:
                     else None
                 )
                 looks = scene.pop("looks", None)
-                _remember_looks(looks, getattr(context, "date_display", ""), private_only)
+                if fanvue_shoot:
+                    looks = {k: v for k, v in looks.items() if isinstance(v, str) and v.strip()} if isinstance(looks, dict) else {}
+                else:
+                    _remember_looks(looks, getattr(context, "date_display", ""), private_only)
                 raw_light = scene.get("light")
                 cleaned_light = strip_ai_buzzwords(raw_light) if isinstance(raw_light, str) else ""
                 scene["light"] = _short(cleaned_light, 120, ",") if cleaned_light else None
                 scene["aspect"] = normalize_aspect(scene.get("aspect"))
                 self.last_scene = scene
-                description = _short(scene["description"], 400)
+                description = _short(scene["description"], 600, ",") if fanvue_shoot else _short(scene["description"], 400)
                 taken = scene.get("taken")
                 if isinstance(taken, str) and taken.strip():
                     description = f"{_short(taken, 240)}, {description}"

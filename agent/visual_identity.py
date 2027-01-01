@@ -264,6 +264,14 @@ _SEEN_FROM = {
     "mirror": "Mirror selfie ⟦{name}⟧ took holding her phone in front of her in an ordinary mirror. ",
 }
 _PHONE_SET_DOWN = re.compile(r"(?i)\b(propp?ed|timer|tripod|set down)\b|\bphone (stand|stood|lean|rest|on (the|a|her|his|their)\b)")
+_BODY_PROPPED = re.compile(
+    r"(?i)\bpropp?ed(?:\s+up)?(?:\s+lightly)?\s+(?:on|against)\s+"
+    r"(?:(?:her|his|their|one|an|a|the|crumpled|white|soft|fluffy|bed)\s+)*"
+    r"(?:elbow|elbows|arm|arms|hand|hands|pillow|pillows|cushion|cushions|bed|bolster|headboard)\b"
+)
+_EXPLICIT_HANDHELD = re.compile(
+    r"(?i)\b(?:front[- ]camera\s+selfie|handheld\s+(?:selfie|front[- ]camera)|arm'?s[- ]length\s+(?:selfie|front[- ]camera)|arm[- ]length\s+(?:selfie|front[- ]camera))\b"
+)
 
 
 def how_taken(scene: str) -> str:
@@ -271,7 +279,9 @@ def how_taken(scene: str) -> str:
     scene = scene.split(LOOKS)[0]
     if re.search(r"(?i)\b(mirror|reflect)", scene):
         return "mirror"
-    return "set down" if _PHONE_SET_DOWN.search(scene) else "in hand"
+    if _EXPLICIT_HANDHELD.search(scene):
+        return "in hand"
+    return "set down" if _PHONE_SET_DOWN.search(_BODY_PROPPED.sub("", scene)) else "in hand"
 
 
 def _snapshot_prompt(clean_scene: str, mood_str: str, is_selfie: bool, location_ref: bool,

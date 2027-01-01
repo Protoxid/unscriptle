@@ -1329,6 +1329,33 @@ class TestComfyFallbackOrder(unittest.TestCase):
                 ).lower()
                 self.assertIn(anchor, out)
 
+    def test_how_taken_distinguishes_body_propped_from_phone_set_down(self):
+        from agent.visual_identity import how_taken
+
+        self.assertEqual(how_taken("Propped on the shelf, whole outfit"), "set down")
+        self.assertEqual(how_taken("propped on crumpled white pillows, arm-length front-camera selfie"), "in hand")
+        self.assertEqual(how_taken("lounging on her side propped lightly on one elbow across satin sheets"), "in hand")
+        self.assertEqual(how_taken("Handheld selfie at arm's length, propped against pillows"), "in hand")
+
+    def test_closeup_omits_zoomed_in_on_for_camera_angle_lead(self):
+        from agent.comfy_engine import build_comfy_prompt_text
+
+        handheld_cu = build_comfy_prompt_text(
+            "Handheld held down toward the lower body, crooked diagonal angle",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="tok99",
+        ).lower()
+        self.assertNotIn("zoomed in on handheld", handheld_cu)
+
+        topdown_cu = build_comfy_prompt_text(
+            "Top-down view looking down from chest along thighs toward knees",
+            is_selfie=True,
+            face_in_photo=False,
+            trigger="tok99",
+        ).lower()
+        self.assertNotIn("zoomed in on top-down", topdown_cu)
+
     def test_format_looks_natural_deduplicates_scene_head_and_redundant_labels(self):
         from agent.visual_identity import format_looks_natural
 

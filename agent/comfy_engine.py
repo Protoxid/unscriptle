@@ -532,13 +532,23 @@ def build_comfy_prompt_text(
                     else:
                         lead = "crooked off-center mirror phone photo cropped from the neck down, asymmetrical angle, solo"
                 elif "neck down" in low_body or "out of frame" in low_body:
+                    body_is_angle = bool(re.match(r"(?i)^(?:handheld|top[- ]down|first[- ]person|pov|looking\s+down|cropped|downward)\b", body_desc))
                     lead = (
-                        f"tight close-up phone photo, crooked off-center asymmetrical angle, solo, zoomed in on {body_desc}"
-                        if body_desc
-                        else "tight close-up phone photo, crooked off-center asymmetrical angle, solo"
+                        f"tight close-up phone photo, crooked off-center asymmetrical angle, solo, {body_desc}"
+                        if (body_desc and body_is_angle)
+                        else (
+                            f"tight close-up phone photo, crooked off-center asymmetrical angle, solo, zoomed in on {body_desc}"
+                            if body_desc
+                            else "tight close-up phone photo, crooked off-center asymmetrical angle, solo"
+                        )
                     )
                 elif body_desc:
-                    lead = f"tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo, zoomed in on {body_desc}"
+                    body_is_angle = bool(re.match(r"(?i)^(?:handheld|top[- ]down|first[- ]person|pov|looking\s+down|cropped|downward)\b", body_desc))
+                    lead = (
+                        f"tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo, {body_desc}"
+                        if body_is_angle
+                        else f"tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo, zoomed in on {body_desc}"
+                    )
                 else:
                     lead = "tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo"
             else:
