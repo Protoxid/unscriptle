@@ -1205,6 +1205,20 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
             generator.determine_image_scene("coffee", ctx, allow_adult=True)
         self.assertEqual(llm.call_args.kwargs.get("reasoning_effort"), "none")
 
+    def test_determine_image_scene_fanvue_prompt_is_subject_first_and_outfit_varied(self):
+        from agent.generator import generator
+
+        ctx = build_environment_context()
+        with patch.object(generator, "_call_llm", return_value=('{"description":"bed","is_selfie":true,"location":null,"place":"City"}', "mock")) as llm, \
+             patch("agent.mind_state.have_on", return_value={"what": "oversized cream sweater", "since": "2027-01-01T00:00:00Z"}):
+            generator.determine_image_scene("cozy night", ctx, image_kind="selfie", allow_adult=True)
+        sys_prompt = llm.call_args.args[0].lower()
+        self.assertIn("not bound to your current everyday", sys_prompt)
+        self.assertIn("floral lace bralette", sys_prompt)
+        self.assertIn("describe yourself first", sys_prompt)
+        self.assertIn("hair styling", sys_prompt)
+        self.assertIn("never slice off part of", sys_prompt)
+
     def test_fanvue_order_allows_deep_night_while_autonomous_rules_still_block_it(self):
         from agent import mind
 

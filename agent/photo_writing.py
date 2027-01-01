@@ -248,7 +248,7 @@ class PhotoWriting:
             worded("Mention your phone only in a mirror selfie (and avoid the words mirror or reflection in other scenes), and call it that. "
             "In taken, say how this photo came about, under 120 characters: whether it is a selfie held out in one hand at arm's length, a mirror selfie, "
             "a self-timer photo from wherever you put it down, or what you simply pointed it at; the camera distance and angle (eye-level, slightly high/low, "
-            "tilted down), candid off-center placement or slight tilt, asymmetrical posture (body turned sideways or three-quarters, weight shifted onto one hip or lounging on one side, uneven shoulders, crooked or slightly tilted horizon — never dead-center square catalog symmetry), natural arm-length wide-angle perspective, lived-in clutter or mirror spots, and uneven mixed indoor lighting or window shadows, what the edge of the frame cuts off (shoulder, elbow, top of head, table edge), "
+            "tilted down), candid off-center placement or slight tilt, asymmetrical posture (body turned sideways or three-quarters, weight shifted onto one hip or lounging on one side, uneven shoulders, crooked or slightly tilted horizon — never dead-center square catalog symmetry), natural arm-length wide-angle perspective, lived-in clutter or mirror spots, and uneven mixed indoor lighting or window shadows, what the edge of the frame cuts off (shoulder, elbow, or table edge; never slice off part of her face), "
             "and where you look if your face is in it. Keep description and taken brief and plain: name only what belongs in the photo; less text makes a more natural photo. "
             "In light, state the real ambient light of this place at this hour and weather in under 10 plain words, with no camera or studio jargon. "
             "your_recent_photos, if given, are the ones you took before, oldest first, and whoever gets this one has seen them: make another picture, "
@@ -281,6 +281,14 @@ class PhotoWriting:
                 if private_only else (
                     f"This photo is for your adult Fanvue feed (never posted to Bluesky). "
                     f"You are always an adult of {age}; tasteful lingerie, boudoir, nudes, and alluring adult framing are acceptable. "
+                    "For Fanvue creator shoots, you are NOT bound to your current everyday `wearing` outfit or living-room sofa unless the caption or hint asks for them: "
+                    "choose a flattering, alluring outfit that fits the mood and hint (such as delicate floral lace bralette and briefs, fitted satin lace-trim camisole or mini slip dress, "
+                    "silk robe slipped off one shoulder over lace, fitted ribbed cotton bralette and lounge shorts, unbuttoned ribbed cardigan or henley over a lace bra, fitted low-cut tank top, or swimwear) "
+                    "and a varied lived-in setting (sunlit bedroom with sheer curtains, rumpled white linen bed with warm amber bedside lamp, lived-in bathroom vanity mirror, plush couch, or balcony window) "
+                    "that differs from your_recent_photos. "
+                    "Describe yourself FIRST in description: your pose and body angle, gaze/expression, hair styling (such as loose tousled waves over one shoulder, messy claw clip with stray tendrils, or wisps across one cheek), "
+                    "and the exact fit and texture of what you wear, followed by concise lived-in background and directional light contrast (never write a sterile list of empty walls or heaters, and never slice off part of your face at the frame edge). "
+                    "Keep looks empty or to at most 1-2 items relevant to this shoot so unrelated saved room/sweater looks do not hijack the photo. "
                     "Return {} for anything that frames you as a minor or youthful, for anything harmful or illegal, and for any other person. "
                     if allow_adult else ""
                 )

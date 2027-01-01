@@ -1313,6 +1313,10 @@ class TestComfyFallbackOrder(unittest.TestCase):
             "wearing a fitted satin camisole in warm light",
             "wearing a cropped sweater over a lace bra",
             "silk robe open over lingerie by the window",
+            "lounging in an ivory silk slip on a bed under a white duvet",
+            "wearing a ribbed tank top on a sofa with a blanket",
+            "wearing a satin nightgown with thin straps beside a duvet",
+            "wearing a low-cut scoop-neck top in warm lamp light",
             "sitting near a window",
         ):
             with self.subTest(keep=scene):

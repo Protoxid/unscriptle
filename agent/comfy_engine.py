@@ -459,7 +459,9 @@ _LOOSE_COVERING_RE = re.compile(
 _FORM_FITTING_OR_REVEALING_RE = re.compile(
     r"(?i)\b(?:lingerie|bra|bralette|bikini|swim\w*|bodysuit|camisole|slip\s+dress|mini\s+dress|crop(?:ped)?|plunge|cutout|"
     r"open(?:\s+over|\s+off|\s+front)|unbuttoned|slipping\s+off|off\s+(?:one|both)\s+shoulders?|nude|naked|topless|"
-    r"underwear|panties|thong|corset|teddy|fitted|tight|sheer|lace|cleavage|bare\s+(?:waist|midriff|belly|chest|back|hips|shoulders))\b"
+    r"underwear|panties|thong|corset|teddy|fitted|tight|sheer|lace|cleavage|bare\s+(?:waist|midriff|belly|chest|back|hips|shoulders)|"
+    r"tank\s+top|ribbed\s+(?:top|tank|henley)|satin|silk|velvet|sundress|slip|nightgown|babydoll|negligee|stockings|garter|swimsuit|"
+    r"low[- ]cut|scoop[- ]neck|v[- ]neck|spaghetti\s+strap|thin\s+strap)\b"
 )
 
 
