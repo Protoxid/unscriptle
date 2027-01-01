@@ -1,10 +1,10 @@
 # Handoff
 
-State on 29 December 2026. Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
+State on 1 January 2027 (version 0.4.0). Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
 
 ## In short
 
-Unscriptle is the empty base for an AI persona that lives on its own: it talks with its owner on Telegram, posts on Bluesky, and has a life, feelings and memories it builds itself. **Studio**, a local web page, makes the persona in seven steps. No persona, keys or chats are in this repository.
+Unscriptle is the empty base for an AI persona that lives on its own: it talks with its owner on Telegram, posts on Bluesky or Fanvue, and has a life, feelings and memories it builds itself. **Studio**, a local web page, makes the persona in seven steps. No persona, keys or chats are in this repository.
 
 It has been tested live with a real account. The automatic tests use stand-ins and send nothing.
 
@@ -12,7 +12,7 @@ It has been tested live with a real account. The automatic tests use stand-ins a
 | --- | --- |
 | Code | [GitHub](https://github.com/Protoxid/unscriptle), branch `main` |
 | Language | Python: 3.11 in GitHub's check, 3.13 on Windows. Four libraries, versions pinned in `requirements.txt` |
-| Tests | 1,616 in 105 test files (1 skipped), all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
+| Tests | 1,666 in 106 test files, all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
 | Runs on | Windows, Linux or macOS; day and night on a small Linux server |
 | Paid services | OpenRouter (thinking and writing; a local model can do it instead), Kie.ai (photos, optional) |
 | Free services | Telegram, and Bluesky if wanted |
@@ -45,6 +45,8 @@ Studio opens in the browser. Its address changes at every start, so a bookmark w
 | Change how local models are called | `agent/local_llm.py`, and `_query_local` in `agent/llm_transport.py` |
 | Change a default | `agent/config.py`; the ones Studio shows are listed in `studio/settings.json` |
 | Optional local voice notes | `agent/voice_stt.py` (`VOICE_STT=true`, requires `faster-whisper`) |
+| Fanvue | [FANVUE.md](FANVUE.md), `agent/fanvue_client.py`, `agent/fanvue_queue.py`, `agent/fanvue_orders.py`, `scripts/fanvue_auth.py` |
+| Local ComfyUI | [COMFYUI.md](COMFYUI.md), `agent/comfy_engine.py` |
 | Synthetic evals | `scripts/eval_live.py` and `scripts/eval_fixtures.json` (isolated, budget-capped, zero private data) |
 
 The prompts say "she" for the persona and "he" for the owner. `worded()` in `agent/persona.py` turns that into the right pronouns. It is a convention, not a leftover.
@@ -60,13 +62,13 @@ The prompts say "she" for the persona and "he" for the owner. `worded()` in `age
 
 `CHANGELOG.md` is the only place with the version number. While you work, collect what a user will notice under `## Unreleased` at the top, one line each, in plain words: Studio shows them to everybody. When it goes out:
 
-1. Turn that heading into `## 0.4.0 - 2027-01-31`: the next number and the date. The middle number goes up for something new, the last one for repairs only.
+1. Turn that heading into `## 0.5.0 - 2027-01-31`: the next number and the date. The middle number goes up for something new, the last one for repairs only.
 2. Run the tests; they check the list. Commit and push to `main`. From then on Studio tells people about it.
-3. Tag that commit `v0.4.0` and make a GitHub release with the same lines.
+3. Tag that commit `v0.5.0` and make a GitHub release with the same lines.
 
 ## Decisions to keep
 
-- **Openly an AI, always an adult, no sexual pictures.** Enforced in code and listed in the README under "What is fixed".
+- **Openly an AI, always an adult.** Enforced in code and listed in the README under "What is fixed". Public Bluesky stays non-sexual; optional Fanvue creator mode allows adult/boudoir creator themes under `allow_adult=True` while enforcing adult-only and all privacy checks.
 - **Nothing is scripted.** No preset hobbies, routines, moods, text lengths or sample lines. The persona decides. Now and then a feeling comes by itself, picked by a model from who the persona is (`agent/unprompted.py`).
 - **It never clings.** No guilt at a goodbye, nothing meant to keep someone chatting.
 - **When unsure, it stops.** An unclear delivery is held, not repeated; a memory that cannot be opened is never replaced.

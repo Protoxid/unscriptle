@@ -19,7 +19,8 @@ In Studio, open **Settings** and go to **Local extras**:
 | Local ComfyUI LoRA | The file name as ComfyUI shows it, or the whole path. Empty keeps the one in the workflow |
 | Local ComfyUI LoRA strength | Empty keeps the one in the workflow |
 | Local ComfyUI trigger words | The words the LoRA was trained with. Empty takes the ones the workflow's prompt starts with |
-| Local ComfyUI body anchor | Optional short proportion description added to selfies and body shots for local LoRA consistency. Empty by default; omitted on POV and hands/feet shots |
+| Local ComfyUI body anchor | Optional short proportion description added to selfies and body shots for local LoRA consistency. Empty by default; omitted on POV and hands/feet shots, and skipped automatically under loose or bulky clothing |
+| Local ComfyUI timeout (seconds) | `COMFYUI_TIMEOUT` (default `180`). How long to wait for a local render before falling back |
 
 Press **Test ComfyUI**. It checks the address, the workflow, its files and the LoRA, and makes no picture. Then save, and restart the character.
 
@@ -30,10 +31,11 @@ The app replaces the prompt, the picture's size and the seed, and leaves everyth
 - The sampler's positive input has to come from a **CLIP Text Encode** node. If the app cannot find that box, it does not use the workflow, because ComfyUI would draw the old prompt.
 - It has to end in a **Save Image** node.
 - The size is set in **Empty Latent Image** and **EmptySD3LatentImage** (or in **ResolutionSelector** when wired to the latent node). With another node, the size in the workflow stays.
-- Linked seeds from **Seed (rgthree)** or **RandomNoise** are updated at the provider node without breaking the link.
+- Linked seeds from **Seed (rgthree)** or **RandomNoise** are updated at the provider node in a 32-bit safe range without breaking the link.
 - Stale **PreviewBridge** temp image inputs are cleared automatically before submission.
 - **Power Lora Loader (rgthree)** is supported: helper LoRAs (`turbo`, `lightning`, `detail`, `4step`, etc.) stay untouched while the character LoRA slot is updated for selfies/body shots and turned off for POV or extremity-only close-ups.
 - Distinct negative **CLIP Text Encode** nodes are reinforced automatically with deduplicated plastic-skin, watermark/text, solo-subject, and (on headless body close-ups) anti-symmetry terms; shared positive/negative nodes and `ConditioningZeroOut` graphs are never modified.
+- Non-mirror selfies sanitize handheld, phone, and screen-light phrasing and add matte-skin and no-phone negatives automatically.
 - Custom nodes and subgraphs often lose their settings in a workflow that was saved the normal way. Save it with **Export (API)** and enter the path to that file.
 - With several LoRAs, the ones with names like `turbo`, `lightning` or `detail` count as helpers and stay as they are. The others count as the character's.
 

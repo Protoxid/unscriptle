@@ -4,6 +4,16 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.4.0 - 2027-01-01
+
+- Fanvue posting through the official OAuth 2.0 API (`scripts/fanvue_auth.py` and [guide](docs/FANVUE.md)): rotating single-use refresh tokens stay sealed in `.env`, and uncertain deliveries pause rather than duplicate
+- Autonomous Fanvue creator engine: the character decides when to post, picks audience tier and optional PPV pricing, generates coherent 1 to 3 photo sets on local ComfyUI when reachable, or falls back to single photos from `persona/pictures/fanvue_queue/` when offline
+- Open-ended Telegram requests for Fanvue (`/fanvue` or plain words), including late-night operator orders while autonomous posts keep their quiet hours and cooldowns
+- Adult-creator Fanvue pipeline: Fanvue captions, scene planning and visual checks allow adult creator themes while keeping every privacy rule intact, isolate Fanvue shoots from everyday clothes and saved looks, and prefer minimal neutral indoor backgrounds
+- Better ComfyUI and MOSS workflow support: linked `Seed (rgthree)` and `RandomNoise` seeds without 32-bit overflow, `ResolutionSelector` labels, `Power Lora Loader (rgthree)` helper LoRAs, automatic `PreviewBridge` cleanup, optional `COMFYUI_BODY_ANCHOR` and `COMFYUI_TIMEOUT` in Studio
+- More natural selfies and stricter photo review: asymmetric candid framing, matte skin and no-phone negatives, skipping body anchors under loose clothes, sanitizing phone and self-timer phrasing, rejecting visible phones in non-mirror selfies, and faster vision checks with logged rejection reasons
+- Natural Fanvue captions without em dashes or en dashes, and a fix for a `they/them` operator placeholder error in Mind
+
 ## 0.3.1 - 2026-12-29
 
 - Studio no longer opens a second time while it is open: on Windows, the link of the second one was refused. It now says that Studio is open already

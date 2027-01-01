@@ -8,6 +8,7 @@ How it operates:
   - When local **ComfyUI** is reachable (`GET /system_stats` returns HTTP 200, including over a reverse SSH tunnel to a VPS), the persona generates fresh coherent 1 to 3 photo sets directly on ComfyUI (carrying outfit, room, and lighting across frames; never calling Kie).
   - When ComfyUI is offline, it automatically falls back to single-photo posts from `persona/pictures/fanvue_queue/` (or text-only updates). Multi-photo sets fail closed when ComfyUI is offline so unrelated pool images are never stitched together.
   - Captions are screened with `allow_adult=True` so adult, flirty, lingerie, and boudoir creator themes are allowed while all real privacy rules remain enforced.
+  - Fanvue shoots (`allow_adult=True`) use `POST_TEXT_MODEL` for subject-first scene planning, stay isolated from everyday `wearing` and `saved_looks`, prefer minimal neutral indoor backgrounds for multi-photo consistency, and run visual review (`VISION_MODEL`) on generated frames.
 
 ## 1. Create a Fanvue OAuth 2.0 App
 
@@ -59,5 +60,6 @@ Optional `<stem>.json` sidecar file next to any image:
 | `FANVUE_AUDIENCE` | `subscribers` | Default post audience |
 | `FANVUE_POST_EVERY_HOURS` | `24` | Minimum interval between automatic posts (`0` disables) |
 | `FANVUE_LOW_QUEUE_ALERT` | `3` | Sends one Telegram note when unposted queue count drops to or below this number |
+| `FANVUE_REDIRECT_URI` | `http://127.0.0.1:8765/callback` | OAuth 2.0 callback URL used by `scripts/fanvue_auth.py` |
 
-Posts are skipped during `deep_night` in the persona's home timezone. If `POST /posts` times out or returns an uncertain status, Fanvue posting pauses automatically (`pending_uncertain`) instead of retrying and creating duplicates.
+Autonomous posts are skipped during `deep_night` in the persona's home timezone and respect `FANVUE_POST_EVERY_HOURS`. Explicit operator requests (`/fanvue` or plain-language Telegram orders) can run during `deep_night` and bypass the cooldown, while still pausing automatically (`pending_uncertain`) if `POST /posts` times out or returns an uncertain status.

@@ -2,7 +2,7 @@
 
 # Unscriptle
 
-An empty, openly artificial character that lives on its own. Nobody scripts it: it talks with you privately on Telegram, posts on Bluesky if you want it to, remembers, has moods, and decides for itself what to do. This repository has no character in it. You make one.
+An empty, openly artificial character that lives on its own. Nobody scripts it: it talks with you privately on Telegram, posts on Bluesky or Fanvue if you want it to, remembers, has moods, and decides for itself what to do. This repository has no character in it. You make one.
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/protoxide)
 
@@ -10,7 +10,7 @@ An empty, openly artificial character that lives on its own. Nobody scripts it: 
 
 ## Start
 
-You need [Python](https://www.python.org/downloads/) 3.11 or newer, an [OpenRouter](https://openrouter.ai) key or a [model on your own computer](#a-model-on-your-own-computer), and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and a Bluesky account are optional.
+You need [Python](https://www.python.org/downloads/) 3.11 or newer, an [OpenRouter](https://openrouter.ai) key or a [model on your own computer](#a-model-on-your-own-computer), and a Telegram account. A [Kie.ai](https://kie.ai) key (for photos) and Bluesky or Fanvue accounts are optional.
 
 **1. Open Studio**, the local page where you make the persona.
 
@@ -35,7 +35,7 @@ It opens in your browser and runs only on your own computer. The address is new 
 | Character | What they are like, in your own words |
 | Private chat | Who you are to them, and the Telegram bot |
 | Appearance (optional) | Reference pictures and the Kie key |
-| Accounts | The OpenRouter key if a model runs there, and Bluesky if you use it |
+| Accounts | The OpenRouter key if a model runs there, plus Bluesky or Fanvue if you use them |
 | Settings (optional) | Spending limits, models, a local model, what is allowed |
 | Test chat (optional) | Try the character out in the browser, before or without Telegram |
 | Launch | Creates the memory, then starts and stops the character |
@@ -71,6 +71,7 @@ The persona lives only while the Studio window it was started from, or its own `
 
 - **Private Telegram chat.** The heart of it. The persona answers you, in one message or several, with an emoji, later, or not at all. It remembers what you said, understands swipe-replies to earlier messages, can transcribe voice notes locally when `VOICE_STT=true`, keeps track of what you agreed on and what was left open, has feelings about it, texts you first when it wants to, and carries out what you ask it to do. How it writes is its own choice, shaped by your texts in Studio. Only your own Telegram account is answered. [docs/TELEGRAM.md](docs/TELEGRAM.md)
 - **Bluesky, if you want it.** Posts, replies, quotes, likes, follows and direct messages, each decided in the moment, with a second model checking a text before it goes out.
+- **Fanvue, if you want it.** Posts through Fanvue's official OAuth 2.0 API (autonomous timing, audience tier and optional PPV pricing, or open-ended Telegram requests). Generates coherent 1 to 3 photo sets via local ComfyUI when online and falls back to single photos from `persona/pictures/fanvue_queue/` when offline. [docs/FANVUE.md](docs/FANVUE.md)
 - **A life.** Home, work, friends and past start undecided. The persona chooses them, keeps them consistent, meets fictional people who know each other and have lives of their own, returns to recurring places, experiences delayed consequences from earlier events, and has things happen to it by chance.
 - **Real time and weather.** Both come from the place it lives in. Until its home names a town, they come from the city of its time zone. Studio suggests the time zone of your computer; choose another if the persona lives elsewhere.
 - **Photos.** Made by Kie.ai from your reference pictures, with optional local ComfyUI fallback and Seedream 5.5 fallback if GPT Image refuses; see below. [docs/COMFYUI.md](docs/COMFYUI.md) explains how to use your own ComfyUI.
@@ -84,7 +85,7 @@ Without reference pictures the persona takes no selfies. Two are needed: the **f
 - **What each photo uses:** a selfie at arm's length uses the face pictures. Mirror and self-timer photos use the face and the body. A close-up without the face uses the body picture.
 - **Rooms:** pictures of the persona's rooms are optional. They keep a room the same from photo to photo, until the persona moves home.
 - Image models follow references closely but not perfectly, so a photo can still differ.
-- Photos for Bluesky are checked by a second model before they are posted.
+- Photos for Bluesky and Fanvue are checked by a second model before they are posted.
 
 ## What it costs
 
@@ -132,7 +133,7 @@ A persona made before characters had their own folders lies loose in this folder
 | `studio.py`, `studio/` | The local web page |
 | `agent/` | The program |
 | `scripts/maintain.py` | Tools: memory key, uncertain deliveries, forgetting, moving. `--help` lists them |
-| `docs/` | [How it works, and what to do when something is stuck](docs/HOW_IT_WORKS.md), [the private chat](docs/TELEGRAM.md), [handoff](docs/HANDOFF.md) |
+| `docs/` | [How it works, and what to do when something is stuck](docs/HOW_IT_WORKS.md), [the private chat](docs/TELEGRAM.md), [ComfyUI](docs/COMFYUI.md), [Fanvue](docs/FANVUE.md), [handoff](docs/HANDOFF.md) |
 
 Tests run offline, without keys and without sending anything: `python scripts/run_tests.py`
 

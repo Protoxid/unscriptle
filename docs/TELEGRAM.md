@@ -45,6 +45,7 @@ In plain words, such as "post something about the rain" or "send me a selfie". A
 | `/private_photo TOPIC` | A photo for you only |
 | `/reply`, `/like`, `/dms` | Looks for something to reply to or like, or answers direct messages |
 | `/do ANYTHING` | Anything else on Bluesky: bio, pinned post, deleting, following |
+| `/fanvue REQUEST` | Open-ended Fanvue request (text post, coherent 1 to 3 photo ComfyUI set, or queued fallback when Fanvue is enabled) |
 | `/plan WHAT`, `/cancel_plan WHAT` | Something for the coming days |
 | `/search WHAT` | Looks something up (only with `WEB_SEARCH=true`) |
 | `/life`, `/life undo` | What its life looks like now (including people, recurring places, and upcoming ripples, and questions it is looking into); takes back the last change |
