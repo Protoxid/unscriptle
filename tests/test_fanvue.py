@@ -1110,6 +1110,35 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIs(pub.call_args.kwargs.get("comfy_available"), False)
         self.assertIn("ComfyUI is offline", report.call_args.args[2])
 
+    def test_generate_coherent_fanvue_photos_replans_scene_on_review_rejection(self):
+        from agent.fanvue_queue import generate_coherent_fanvue_photos
+
+        ctx = build_environment_context()
+        hints = []
+        n = {"i": 0}
+
+        def fake_determine(post_text, context, hint="", **kwargs):
+            hints.append(hint)
+            n["i"] += 1
+            fake_gen.last_scene = {"is_selfie": True, "description": f"plan {n['i']}", "aspect": "3:4", "face_in_photo": True}
+            return f"scene {n['i']}"
+
+        fake_gen = MagicMock()
+        fake_gen.determine_image_scene.side_effect = fake_determine
+        fake_gen.review_image.side_effect = [(False, ""), (True, "clean shot")]
+        with patch("agent.privacy_guard.screen", return_value=""):
+            frames, status, _ = generate_coherent_fanvue_photos(
+                "cozy sweater night",
+                1,
+                ctx,
+                gen=fake_gen,
+                comfy_fn=lambda desc, **k: (b"png", desc, "pid", "comfyui:wf"),
+            )
+        self.assertEqual(status, "ok")
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(fake_gen.determine_image_scene.call_count, 2)
+        self.assertIn("previous framing failed quality review", hints[1].lower())
+
 
 if __name__ == "__main__":
     unittest.main()
