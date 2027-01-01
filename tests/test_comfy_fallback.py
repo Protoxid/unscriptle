@@ -340,7 +340,18 @@ class TestComfyWorkflowConversion(unittest.TestCase):
         self.assertIn("mirror selfie holding a phone in front of an ordinary mirror", mirror)
 
         timer = build_comfy_prompt_text("propped on a shelf, full outfit", is_selfie=True, face_in_photo=True, trigger="tok99").lower()
-        self.assertIn("self-timer phone photo with the phone resting nearby", timer)
+        self.assertIn("candid self-timer photo at natural room height", timer)
+        self.assertNotIn("phone resting nearby", timer)
+
+        timer_prop = build_comfy_prompt_text("Self-timer propped on books on the bed, kneeling on white sheets", is_selfie=True, face_in_photo=True, trigger="tok99").lower()
+        self.assertNotIn("phone resting nearby", timer_prop)
+        self.assertNotIn("propped on books", timer_prop)
+        self.assertIn("kneeling on white sheets", timer_prop)
+
+        pov_legs = build_comfy_prompt_text("One-handed from chest height, tilted down along the legs, bare thighs in cream shorts", is_selfie=True, face_in_photo=False, trigger="tok99").lower()
+        self.assertTrue(pov_legs.startswith("tok99, first-person top-down pov"), pov_legs)
+        self.assertNotIn("cropped from the neck down", pov_legs)
+        self.assertNotIn("zoomed in on", pov_legs)
 
         closeup = build_comfy_prompt_text("waist and hips close-up", is_selfie=True, face_in_photo=False, trigger="tok99").lower()
         self.assertNotIn("selfie", closeup)

@@ -111,7 +111,7 @@ _COMFY_NEG_BASE = (
     "watermark, text, logo, signature, username, handle, caption"
 )
 _COMFY_NEG_SOLO = "duplicate person, multiple people"
-_COMFY_NEG_NO_PHONE = "phone in hand, holding phone, visible smartphone, smartphone in hand, phone screen, camera in hand"
+_COMFY_NEG_NO_PHONE = "phone in hand, holding phone, visible smartphone, smartphone in hand, phone screen, camera in hand, smartphone in foreground, phone propped on bed, phone on furniture"
 _COMFY_NEG_ASYMMETRY = (
     "symmetrical composition, centered frontal pose, standing square to camera, level horizon, "
     "studio catalog pose, tripod photo, external photographer, mirrored symmetry, dead-center framing"
@@ -483,6 +483,14 @@ def _clean_comfy_light(light: str, *, allow_phone: bool) -> str:
     return _without_phone(lit)
 
 
+_SELF_TIMER_PROP_RE = re.compile(
+    r"(?i)[\s,]*\bself[- ]timer(?:\s+(?:photo|shot))?\s+(?:propp?ed\s+(?:up\s+)?on|resting\s+on|from|on)\s+[^,;.]*"
+)
+_TOP_DOWN_POV_RE = re.compile(
+    r"(?i)\b(?:top[- ]down|first[- ]person|from\s+chest\s+height|tilted\s+down\s+along|looking\s+down(?:ward)?\s+(?:from|along))\b"
+)
+
+
 def _should_apply_body_anchor(scene_text: str) -> bool:
     """Skip explicit body-proportion tokens under loose/bulky clothing so diffusion models do not cut holes in garments."""
     if _FORM_FITTING_OR_REVEALING_RE.search(scene_text or ""):
@@ -531,6 +539,8 @@ def build_comfy_prompt_text(
                         lead = f"crooked off-center mirror phone photo cropped from the neck down, asymmetrical angle, solo, {body_desc}"
                     else:
                         lead = "crooked off-center mirror phone photo cropped from the neck down, asymmetrical angle, solo"
+                elif _TOP_DOWN_POV_RE.search(body_desc):
+                    lead = f"first-person top-down POV camera shot looking downward from her own chest, crooked off-center asymmetrical angle, solo, {body_desc}"
                 elif "neck down" in low_body or "out of frame" in low_body:
                     body_is_angle = bool(re.match(r"(?i)^(?:handheld|top[- ]down|first[- ]person|pov|looking\s+down|cropped|downward)\b", body_desc))
                     lead = (
@@ -567,7 +577,10 @@ def build_comfy_prompt_text(
             if taken_mode == "mirror":
                 lead = f"mirror selfie holding a phone in front of an ordinary mirror, {solo_cue}, angled off-center pose, {clean}"
             elif taken_mode == "set down":
-                lead = f"self-timer phone photo with the phone resting nearby at natural room height, {solo_cue}, {clean}"
+                clean_timer = _without_phone(_SELF_TIMER_PROP_RE.sub("", clean))
+                clean_timer = re.sub(r"\s*,\s*,+", ", ", clean_timer)
+                clean_timer = re.sub(r"\s{2,}", " ", clean_timer).strip(" ,")
+                lead = f"candid self-timer photo at natural room height, {solo_cue}, {clean_timer}"
             else:
                 lead = f"front-camera phone selfie at arm's length, {solo_cue}, {_without_phone(clean)}"
         parts.append(lead)
