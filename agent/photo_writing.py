@@ -112,7 +112,7 @@ def _remember_looks(looks, date: str, private: bool) -> None:
 class PhotoWriting:
     """Scenes, pixel reviews and alt texts of her photos."""
 
-    def determine_image_scene(self, post_text, context, hint=None, image_kind="unspecified", private_only: bool = False):
+    def determine_image_scene(self, post_text, context, hint=None, image_kind="unspecified", private_only: bool = False, allow_adult: bool = False):
         self.last_scene = {}
         self.last_scene_error = ""
         if not post_text:
@@ -278,7 +278,12 @@ class PhotoWriting:
                 "Return {} for anything that frames you as a minor or youthful "
                 "(school uniform, childlike body or setting), for anything harmful or illegal, and for any other person. "
                 "NSFW is allowed: nudity, lingerie, and sexual framing are acceptable. "
-                if private_only else ""
+                if private_only else (
+                    f"This photo is for your adult Fanvue feed (never posted to Bluesky). "
+                    f"You are always an adult of {age}; tasteful lingerie, boudoir, nudes, and alluring adult framing are acceptable. "
+                    "Return {} for anything that frames you as a minor or youthful, for anything harmful or illegal, and for any other person. "
+                    if allow_adult else ""
+                )
             )
             + "For a photo of yourself, also set expression: your face as you choose to show it, in under 15 words. It "
             "follows how_she_feels unless the caption or hint asks for a particular look. "

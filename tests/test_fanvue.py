@@ -470,7 +470,7 @@ class TestMindFanvueIntegration(unittest.TestCase):
                 "price": 500,
                 "publish_at": None,
             })
-            self.assertIn("late night tease", mind._wants_to_say(decision))
+            self.assertIn("late night tease", mind._wants_to_say_fanvue(decision))
 
             # Reject invalid audience, price < 300, unlisted file, prompt injection, or can_fanvue=False
             for bad in (
@@ -655,7 +655,7 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         seen_hints = []
         frame_counter = {"n": 0}
 
-        def fake_determine(post_text, context, hint="", image_kind="unspecified"):
+        def fake_determine(post_text, context, hint="", image_kind="unspecified", **kwargs):
             seen_hints.append(hint)
             frame_counter["n"] += 1
             n = frame_counter["n"]
@@ -906,6 +906,132 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertFalse(res2["success"])
         self.assertTrue(res2.get("needs_answer"))
         report2.assert_called_once()
+
+    def test_is_public_safe_allow_adult_keeps_privacy_rules_and_allows_fanvue_themes(self):
+        from agent.generator import generator
+
+        with patch.object(generator, "_call_llm", return_value=('{"safe": true}', "mock")) as llm:
+            self.assertTrue(generator.is_public_safe({"wants_to_say": ["soft lace bedroom night"]}))
+            sfw_prompt = llm.call_args.args[0]
+            self.assertIn("anything intimate or sexual", sfw_prompt)
+
+            self.assertTrue(generator.is_public_safe({"wants_to_say": ["soft lace bedroom night"]}, allow_adult=True))
+            adult_prompt = llm.call_args.args[0]
+            self.assertNotIn("anything intimate or sexual", adult_prompt)
+            self.assertIn("lingerie", adult_prompt.lower())
+            self.assertIn("private relationship", adult_prompt.lower())
+            self.assertIn("telling her what to do", adult_prompt.lower())
+            self.assertIn("private chat", adult_prompt.lower())
+
+    def test_fanvue_wants_to_say_is_separate_from_bluesky_and_checked_with_allow_adult(self):
+        from agent import fanvue_orders, fanvue_queue, mind, wakeup
+        from agent.notifier import notifier
+        from agent.runtime import execution_mode
+
+        decision = {
+            "right_now": {"location": "bedroom", "activity": "relaxing", "inner_thought": "quiet"},
+            "actions": [
+                {"type": "post", "impulse": "bluesky coffee walk"},
+                {"type": "post_fanvue", "photos": 1, "scene_idea": "soft cream knit in bedroom", "impulse": "cozy night teaser"},
+            ],
+        }
+        self.assertEqual(mind._wants_to_say(decision), ["bluesky coffee walk"])
+        self.assertEqual(mind._wants_to_say_fanvue(decision), ["cozy night teaser", "soft cream knit in bedroom"])
+
+        ctx = build_environment_context()
+        ctx.circadian_phase = "evening"
+        snap = {
+            "can_post": True,
+            "comfyui_available": True,
+            "pending_uncertain": False,
+            "queued_count": 1,
+            "upcoming_photos": [{"file": "01_morning_lace.png", "cue": "lace", "audience": "subscribers", "price": None}],
+            "recent_posts": [],
+        }
+        chosen = {"actions": [decision["actions"][1]], "not_done": None}
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
+             patch.object(mind, "choose_for_fanvue", return_value=chosen), \
+             patch("agent.operator_channel.OperatorChannel.history", return_value=[]), \
+             patch("agent.generator.generator.is_public_safe", return_value=True) as safe_mock, \
+             patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "source": "comfyui", "photo_count": 1, "caption": "cozy"}) as pub, \
+             patch.object(notifier, "report_to_operator"):
+            res = fanvue_orders.carry_out_fanvue_order(notifier, "make a fanvue post", ctx, dry_run=False)
+        self.assertTrue(res["success"])
+        self.assertTrue(safe_mock.call_args.kwargs.get("allow_adult"))
+        pub.assert_called_once()
+
+        # In wakeup: SFW check failing still allows Fanvue when allow_adult=True passes;
+        # and drops Fanvue when allow_adult=True returns False.
+        fv_only_decision = {"right_now": decision["right_now"], "actions": [decision["actions"][1]]}
+        def sfw_blocks_adult_allows(fields, allow_adult=False):
+            return bool(allow_adult)
+
+        with execution_mode("live"), \
+             patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch.object(config, "bsky_handle", ""), \
+             patch.object(config, "bsky_app_password", ""), \
+             patch.object(config, "wakeup_max_delay_minutes", 0), \
+             patch.object(mind, "should_stay_away", return_value=False), \
+             patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
+             patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "source": "comfyui", "photo_count": 1}) as pub_ok, \
+             patch.object(wakeup, "notifier") as mock_note, \
+             patch.object(wakeup, "_save_everything"), \
+             patch("agent.her_people.meanwhile"), \
+             patch("agent.continuity.reflect"), \
+             patch("agent.reading.web_reading", return_value=[]), \
+             patch("agent.generator.generator.is_public_safe", side_effect=sfw_blocks_adult_allows), \
+             patch.object(mind, "decide", return_value=fv_only_decision):
+            mock_note.bond_facts.return_value = {"can_message_him": False}
+            self.assertEqual(wakeup._run_mind_tick(ctx, False, False, False), 0)
+            pub_ok.assert_called_once()
+        # Reset phone wake timer so sibling tests in the same process are not skipped
+        from agent.mind_state import mind_store
+        mind_store().wake()
+
+    def test_determine_image_scene_allow_adult_without_private_chat(self):
+        from agent.fanvue_queue import generate_coherent_fanvue_photos
+        from agent.generator import generator
+
+        ctx = build_environment_context()
+        scene_json = json.dumps({
+            "description": "sitting on bed in warm lamp light",
+            "taken": "arm-length slightly tilted selfie",
+            "light": "warm bedside lamp",
+            "is_selfie": True,
+            "wearing": "ivory lace bralette",
+            "wearing_in_frame": "ivory lace bralette",
+            "place": "Test City",
+            "location": None,
+            "expression": "soft smile",
+            "face_in_photo": True,
+            "aspect": "3:4",
+            "looks": {},
+        })
+        with patch.object(generator, "_call_llm", return_value=(scene_json, "mock")) as llm, \
+             patch("agent.operator_channel.OperatorChannel.history") as priv_hist, \
+             patch("agent.mind_state.have_on", return_value=None):
+            desc = generator.determine_image_scene("cozy lace night", ctx, image_kind="selfie", private_only=False, allow_adult=True)
+        self.assertTrue(desc)
+        priv_hist.assert_not_called()
+        sys_prompt = llm.call_args.args[0]
+        self.assertIn("adult Fanvue feed", sys_prompt)
+        self.assertNotIn("recent_private_conversation", llm.call_args.args[1])
+
+        fake_gen = MagicMock()
+        fake_gen.determine_image_scene.return_value = "cozy frame"
+        fake_gen.last_scene = {"is_selfie": True, "description": "cozy frame", "aspect": "3:4", "face_in_photo": True}
+        with patch("agent.privacy_guard.screen", return_value=""):
+            frames, status, _ = generate_coherent_fanvue_photos("cozy night", 1, ctx, gen=fake_gen, dry_run=True)
+        self.assertEqual(status, "ok")
+        self.assertEqual(len(frames), 1)
+        self.assertTrue(fake_gen.determine_image_scene.call_args.kwargs.get("allow_adult"))
 
 
 if __name__ == "__main__":

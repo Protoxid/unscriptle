@@ -351,10 +351,14 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         # What she wanted to say may hint at something private: no own post, and replies are drafted without it.
         if any(a["type"] == "post" for a in actions):
             print(worded("[Mind] Her own post was left out: the review did not clear it."))
-        actions = [a for a in actions if a["type"] not in ("post", "edit_profile", "post_fanvue")]
+        actions = [a for a in actions if a["type"] not in ("post", "edit_profile")]
         for action in actions:
             if action["candidate"] is not None:
                 action["candidate"].target_data.pop("idea", None)
+    fv_words = mind._wants_to_say_fanvue(decision)
+    if any(a["type"] == "post_fanvue" for a in actions) and fv_words and not generator.is_public_safe({"wants_to_say": fv_words}, allow_adult=True):
+        print(worded("[Mind] Her Fanvue post was left out: the privacy review did not clear it."))
+        actions = [a for a in actions if a["type"] != "post_fanvue"]
     from .operator_channel import OperatorChannel
     next_look, for_him = now + dt.timedelta(minutes=next_check), OperatorChannel().look_for_him_at()
     # The time she had set herself to look because of him came since her last wakeup: he is a reason to pick it up now.

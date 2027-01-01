@@ -110,7 +110,8 @@ FANVUE_ORDER = (
     "When `fanvue.comfyui_available` is true, prefer fresh coherent ComfyUI generation (`photos`: 1..3, `scene_idea`). "
     "When it is false, pick a single photo from `fanvue.upcoming_photos` (`file`) or set `text_only`: true; do not try to combine unrelated "
     "queue photos into a multi-photo post. Put anything the API cannot do in `not_done`.\n"
-    "Everything in scene_idea and impulse is for fans to read: nothing private about him or your private conversation.\n"
+    "Everything in scene_idea and impulse is for fans to read: nothing private about him or your private conversation. "
+    "Write scene_idea and impulse strictly as your own public Fanvue creator thought for fans: never mention him, anyone asking you to post, or private chats.\n"
     "\nReturn ONLY one JSON object:\n{ actions:[at most 1 of") + FANVUE_ACTION_FORMAT + worded("],\n"
     " not_done:string|null (in plain words, what of his order cannot be done right now; null when actions cover all of it)}\n") + FANVUE_ACTION_RULES
 )
@@ -627,11 +628,16 @@ def timing(decision: dict, phase: str):
 
 
 def _wants_to_say(decision: dict) -> list:
-    """Everything in her actions that could reach strangers."""
+    """Everything in her Bluesky actions that could reach strangers."""
     return [text for a in _rows(decision, "actions") for text in (
-        ([a.get("impulse"), a.get("scene_idea")] if a.get("type") == "post_fanvue" else [a.get("impulse")])
-        if a.get("type") in ("post", "reply", "quote", "post_fanvue")
+        [a.get("impulse")] if a.get("type") in ("post", "reply", "quote")
         else [a[k] for k in ("name", "bio", "picture", "banner") if a.get(k)] if a.get("type") == "edit_profile" else []) if text]
+
+
+def _wants_to_say_fanvue(decision: dict) -> list:
+    """Text in her Fanvue actions that could reach fans (checked separately with allow_adult=True)."""
+    return [text for a in _rows(decision, "actions") if a.get("type") == "post_fanvue"
+            for text in (a.get("impulse"), a.get("scene_idea")) if text]
 
 
 def _asked(row: dict) -> list:

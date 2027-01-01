@@ -83,8 +83,8 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
         )
         return result
 
-    public_words = mind._wants_to_say({"actions": [a for a in answer.get("actions") or [] if isinstance(a, dict)]})
-    if public_words and not generator.is_public_safe({"wants_to_say": public_words}):
+    public_words = mind._wants_to_say_fanvue({"actions": [a for a in answer.get("actions") or [] if isinstance(a, dict)]})
+    if public_words and not generator.is_public_safe({"wants_to_say": public_words}, allow_adult=True):
         notifier.report_to_operator(
             context,
             worded("Nothing was done on Fanvue: the privacy review found something private in the planned post."),

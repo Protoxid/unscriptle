@@ -260,7 +260,7 @@ def generate_coherent_fanvue_photos(
                 f"(photo {index + 1} of {wanted}: same outfit, room, and lighting; "
                 "a slightly different angle or pose of the exact same moment)"
             )
-        scene_desc = gen.determine_image_scene(base_idea, context, hint=photo_hint, image_kind="selfie")
+        scene_desc = gen.determine_image_scene(base_idea, context, hint=photo_hint, image_kind="selfie", allow_adult=True)
         scene = dict(getattr(gen, "last_scene", {}) or {})
         if not scene_desc:
             return [], "scene_unavailable", earlier_scenes
