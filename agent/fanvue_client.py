@@ -23,7 +23,7 @@ from .config import config
 from .storage import file_lock
 
 VALID_AUDIENCES = frozenset({"subscribers", "followers-and-subscribers", "followers-only"})
-OAUTH_SCOPES = "openid offline_access offline read:self write:post write:media read:media read:post read:fan read:insights"
+OAUTH_SCOPES = "openid offline_access offline read:self write:post write:media read:media read:post read:insights"
 _MEDIA_TYPE_BY_EXT = {
     ".png": "image",
     ".jpg": "image",
@@ -559,31 +559,6 @@ class FanvueClient:
             "cursor": cursor,
             "includeUnpublished": "true" if include_unpublished else None,
         })
-
-    def get_post(self, post_uuid: str) -> Optional[dict]:
-        """Fetch a single post by UUID (requires ``read:post``)."""
-        return self._api_get(f"/posts/{urllib.parse.quote(str(post_uuid).strip(), safe='')}")
-
-    def list_post_comments(
-        self,
-        post_uuid: str,
-        *,
-        size: int = 20,
-        cursor: Optional[str] = None,
-    ) -> Optional[dict]:
-        """List comments on a post (requires ``read:post``)."""
-        return self._api_get(f"/posts/{urllib.parse.quote(str(post_uuid).strip(), safe='')}/comments", {
-            "size": max(1, min(int(size), 50)),
-            "cursor": cursor,
-        })
-
-    def list_followers(self, *, size: int = 20, cursor: Optional[str] = None) -> Optional[dict]:
-        """List followers excluding active subscribers (requires ``read:fan``)."""
-        return self._api_get("/followers", {"size": max(1, min(int(size), 50)), "cursor": cursor})
-
-    def list_subscribers(self, *, size: int = 20, cursor: Optional[str] = None) -> Optional[dict]:
-        """List active subscribers (requires ``read:fan``)."""
-        return self._api_get("/subscribers", {"size": max(1, min(int(size), 50)), "cursor": cursor})
 
     def get_earnings_summary(
         self,

@@ -19,6 +19,7 @@ from .persona import worded
 from . import shutdown
 from .config import config, LOGS_DIR
 from .context_engine import home_now
+from .storage import file_lock
 
 
 _MAX_PHOTO_BYTES = 10 * 1024 * 1024
@@ -179,10 +180,11 @@ class TelegramTransport:
 
     def _log_to_outbox(self, entry: Dict[str, Any]) -> None:
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
-        with open(TELEGRAM_OUTBOX_FILE, "a", encoding="utf-8") as f:
-            safe = {k:v for k,v in entry.items() if k != "text"}
-            safe["text"] = "[private message to my human]"
-            f.write(json.dumps(safe, ensure_ascii=False) + "\n")
+        with file_lock(TELEGRAM_OUTBOX_FILE):
+            with open(TELEGRAM_OUTBOX_FILE, "a", encoding="utf-8") as f:
+                safe = {k:v for k,v in entry.items() if k != "text"}
+                safe["text"] = "[private message to my human]"
+                f.write(json.dumps(safe, ensure_ascii=False) + "\n")
 
     def send_telegram_message(
         self,

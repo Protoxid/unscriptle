@@ -7,6 +7,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import threading
 
 from agent.places import ENDS_WITH_STUDIO, MOVED, ROOT
 from agent.storage import LockBusy, file_lock
@@ -33,8 +34,9 @@ def show_memory_key(store) -> None:
     if not WINDOWS:
         raise Refused("Studio can open that window on Windows only. Use the command.")
     shows = "import subprocess, sys; subprocess.call(sys.argv[1:]); input('\\nSave it in a password manager, then press Enter to close this window.')"
-    subprocess.Popen([sys.executable, "-c", shows, sys.executable, str(ROOT / "scripts" / "maintain.py"), *_persona(store), "show-memory-key"],
-                     cwd=ROOT, env=surroundings(store), creationflags=subprocess.CREATE_NEW_CONSOLE)
+    proc = subprocess.Popen([sys.executable, "-c", shows, sys.executable, str(ROOT / "scripts" / "maintain.py"), *_persona(store), "show-memory-key"],
+                            cwd=ROOT, env=surroundings(store), creationflags=subprocess.CREATE_NEW_CONSOLE)
+    threading.Thread(target=proc.wait, daemon=True).start()
 
 
 class Running:

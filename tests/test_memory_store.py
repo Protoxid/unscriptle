@@ -109,6 +109,51 @@ class TestMemoryStore(unittest.TestCase):
         self.assertAlmostEqual(self.store.get_hours_since_last_post(), 0.0, delta=0.1)
         self.assertTrue(self.store.has_replied_to_author_recently("a.bsky.social", hours=1.0))
 
+    def test_concurrent_recent_context_and_profile_updates_do_not_lose_writes(self):
+        import threading
+        threads = []
+        for i in range(10):
+            t = threading.Thread(
+                target=self.store.record_recent_post,
+                args=(f"post {i}", "t", f"pid_{i}"),
+            )
+            threads.append(t)
+            t2 = threading.Thread(
+                target=self.store.record_user_interaction,
+                args=("shared.bsky.social", f"in {i}", f"out {i}", "reply"),
+            )
+            threads.append(t2)
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        posts = self.store.get_recent_context().get("posts", [])
+        self.assertEqual(len({p["post_id"] for p in posts}), 10)
+        prof = self.store.get_user_profile("shared.bsky.social")
+        self.assertEqual(len(prof.history), 6)  # rolling cap of 6, zero JSON corruption or lost lock
+
+    def test_telegram_outbox_append_uses_file_lock(self):
+        from unittest.mock import patch
+        import contextlib
+        from agent import telegram_transport
+        locked = []
+
+        @contextlib.contextmanager
+        def spy_lock(path):
+            locked.append(pathlib.Path(path))
+            yield
+
+        notifier = telegram_transport.TelegramTransport()
+        with patch.object(telegram_transport, "LOGS_DIR", self.test_dir), \
+             patch.object(telegram_transport, "TELEGRAM_OUTBOX_FILE", self.test_dir / "telegram_outbox.jsonl"), \
+             patch.object(telegram_transport, "file_lock", side_effect=spy_lock):
+            notifier._log_to_outbox({"text": "secret", "status": "sent"})
+
+        self.assertEqual(locked, [self.test_dir / "telegram_outbox.jsonl"])
+        line = json.loads((self.test_dir / "telegram_outbox.jsonl").read_text(encoding="utf-8").strip())
+        self.assertEqual(line["text"], "[private message to my human]")
+
 
 if __name__ == "__main__":
     unittest.main()

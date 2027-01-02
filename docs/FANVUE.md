@@ -14,8 +14,8 @@ How it operates:
 ## 1. Create a Fanvue OAuth 2.0 App
 
 1. Open the Fanvue Developer Portal and create a confidential OAuth 2.0 app.
-2. Add redirect URI `http://127.0.0.1:8765/callback` (or your custom `FANVUE_REDIRECT_URI`).
-3. Enable scopes: `openid`, `offline_access`, `offline`, `read:self`, `write:post`, `write:media`, `read:media`, `read:post`, `read:fan`, `read:insights`. (`read:self` already provides your live profile, follower/subscriber/like/post counts, and notifications; `read:post`, `read:fan`, and `read:insights` add live post engagement, fan lists, and earnings summary.)
+2. Add redirect URI `http://127.0.0.1:8766/callback` (or your custom `FANVUE_REDIRECT_URI`).
+3. Enable scopes: `openid`, `offline_access`, `offline`, `read:self`, `write:post`, `write:media`, `read:media`, `read:post`, `read:insights`. (`read:self` already provides your live profile, follower/subscriber/like/post counts, and notifications; `read:post` and `read:insights` add live post engagement and earnings summary.)
 
 ## 2. Store Credentials & Authorize Once
 
@@ -61,6 +61,6 @@ Optional `<stem>.json` sidecar file next to any image:
 | `FANVUE_AUDIENCE` | `subscribers` | Default post audience |
 | `FANVUE_POST_EVERY_HOURS` | `24` | Minimum interval between automatic posts (`0` disables) |
 | `FANVUE_LOW_QUEUE_ALERT` | `3` | Sends one Telegram note when unposted queue count drops to or below this number |
-| `FANVUE_REDIRECT_URI` | `http://127.0.0.1:8765/callback` | OAuth 2.0 callback URL used by `scripts/fanvue_auth.py` |
+| `FANVUE_REDIRECT_URI` | `http://127.0.0.1:8766/callback` | OAuth 2.0 callback URL used by `scripts/fanvue_auth.py` |
 
 Autonomous posts are skipped during `deep_night` in the persona's home timezone and respect `FANVUE_POST_EVERY_HOURS`. Explicit operator requests (`/fanvue` or plain-language Telegram orders) can run during `deep_night` and bypass the cooldown, while still pausing automatically (`pending_uncertain`) if `POST /posts` times out or returns an uncertain status.

@@ -208,7 +208,7 @@ class AgentConfig:
     fanvue_auth_url: str = field(default_factory=lambda: _get_str("FANVUE_AUTH_URL", "https://auth.fanvue.com/oauth2/token"))
     fanvue_authorize_url: str = field(default_factory=lambda: _get_str("FANVUE_AUTHORIZE_URL", "https://auth.fanvue.com/oauth2/auth"))
     fanvue_api_version: str = field(default_factory=lambda: _get_str("FANVUE_API_VERSION", "2025-06-26"))
-    fanvue_redirect_uri: str = field(default_factory=lambda: _get_str("FANVUE_REDIRECT_URI", "http://127.0.0.1:8765/callback"))
+    fanvue_redirect_uri: str = field(default_factory=lambda: _get_str("FANVUE_REDIRECT_URI", "http://127.0.0.1:8766/callback"))
     # --- the mind: one decision per wakeup; false pauses her own wakeups (Telegram and forced actions keep working) ---
     enable_wakeups: bool = field(default_factory=lambda: _get_bool("ENABLE_WAKEUPS", True))
     orchestrator_model: str = field(

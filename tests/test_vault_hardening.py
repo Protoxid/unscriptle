@@ -65,6 +65,18 @@ class TestVaultHardening(unittest.TestCase):
             self.assertIn("Dedicated encryption key missing", str(ctx.exception))
             self.assertIn("Deterministic fallback is strictly prohibited in production", str(ctx.exception))
 
+    def test_bsky_password_is_never_used_as_vault_key_fallback(self):
+        """Even outside production and automated tests, Bluesky credentials must not derive the vault key."""
+        from agent.config import config
+        set_encryption_key_override(None)
+        with patch.dict(os.environ, {"ENV": "development", "DATA_ENCRYPTION_KEY": "", "VAULT_KEY": ""}, clear=True), \
+             patch.object(config, "bsky_app_password", "mock-bsky-app-password"), \
+             patch.object(config, "bsky_handle", "alice.bsky.social"), \
+             patch("agent.vault._is_test_environment", return_value=False):
+            with self.assertRaises(RuntimeError) as ctx:
+                _get_encryption_key()
+            self.assertIn("Dedicated encryption key missing", str(ctx.exception))
+
     def test_key_mismatch_flags_load_failure(self):
         """Verifies that loading with incorrect key flags _load_failed = True."""
         # Create vault with valid test key

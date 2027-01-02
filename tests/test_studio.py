@@ -524,6 +524,20 @@ class TestServer(WithStore):
         self.assertEqual((answer.status, json.loads(data)), (200, {}))
         self.assertEqual(show.call_args.args[0].name, "noa")
 
+    def test_show_memory_key_reaps_subprocess_on_daemon_thread(self):
+        import threading
+        from unittest.mock import MagicMock
+        from studio import running
+        proc = MagicMock()
+        waited = threading.Event()
+        proc.wait.side_effect = lambda: waited.set()
+        with patch.object(running, "WINDOWS", True), \
+             patch.object(running.subprocess, "Popen", return_value=proc) as popen, \
+             patch.object(running.subprocess, "CREATE_NEW_CONSOLE", 0x10, create=True):
+            running.show_memory_key(self.store)
+        self.assertTrue(popen.called)
+        self.assertTrue(waited.wait(timeout=2.0), "Popen handle was not waited on")
+
     def test_other_websites_cannot_use_it(self):
         body = json.dumps(GOOD).encode()
         for headers in ({}, {"X_Studio_Token": "wrong"}, self.good(host="evil.example"), self.good(Origin="https://evil.example")):

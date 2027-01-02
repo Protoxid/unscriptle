@@ -16,7 +16,7 @@ import datetime as dt
 import json
 from .persona import FULL_NAME, NATIVE_NAME, PERSONA, worded
 from .diagnostics import hidden
-from .storage import write_json
+from .storage import file_lock, read_json, serialized, write_json
 import pathlib
 from dataclasses import dataclass, field, asdict
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -165,6 +165,7 @@ class MemoryStore:
         return res if res else config.home_place
 
     # --- User Memory Access ---
+    @serialized("users_file")
     def get_user_profile(self, handle_or_did: str, did: str = "") -> UserProfile:
         target_did = did or (handle_or_did if handle_or_did.startswith("did:") else "")
         clean_handle = handle_or_did.lstrip("@").lower().strip()
@@ -198,7 +199,6 @@ class MemoryStore:
         return UserProfile(handle=clean_handle, did=target_did)
 
     def save_user_profile(self, profile: UserProfile) -> None:
-        from .storage import file_lock, read_json
         clean_handle = profile.handle.lstrip("@").lower().strip()
         with file_lock(self.users_file):
             data = read_json(self.users_file, {})
@@ -212,6 +212,7 @@ class MemoryStore:
             data[clean_handle] = asdict(profile)
             write_json(self.users_file, data)
 
+    @serialized("users_file")
     def record_user_interaction(
         self,
         handle: str,
@@ -298,7 +299,6 @@ class MemoryStore:
         return uris
 
     def get_recent_context(self) -> Dict[str, Any]:
-        from .storage import file_lock, read_json
         with file_lock(self.recent_context_file):
             ctx = read_json(self.recent_context_file, {"posts": [], "replies": [], "dms": []})
             if not isinstance(ctx, dict):
@@ -382,6 +382,7 @@ class MemoryStore:
                 return True
         return False
 
+    @serialized("recent_context_file")
     def mark_notification_handled(self, notif_uri: str, target_post_uri: str = "") -> None:
         if not notif_uri and not target_post_uri:
             return
@@ -397,6 +398,7 @@ class MemoryStore:
         ctx = self.get_recent_context()
         return message_id in ctx.get("replied_dm_message_ids", [])
 
+    @serialized("recent_context_file")
     def mark_dm_handled(self, message_id: str) -> None:
         """Records a direct message ID as handled to prevent duplicate replies."""
         if not message_id:
@@ -405,6 +407,7 @@ class MemoryStore:
         _keep_latest(ctx, "replied_dm_message_ids", message_id)
         write_json(self.recent_context_file, ctx)
 
+    @serialized("recent_context_file")
     def record_offered_candidates(self, uris) -> None:
         """Remember feed posts she was already shown, so the same posts are not offered at every wakeup."""
         uris = [u for u in uris if u]
@@ -423,6 +426,7 @@ class MemoryStore:
         cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat()
         return {u for u, t in self.get_recent_context().get("offered_candidates", {}).items() if t >= cutoff}
 
+    @serialized("recent_context_file")
     def record_notification_attempt(self, uri: str) -> int:
         """Tracks transient generation/delivery attempts for a direct notification."""
         if not uri:
@@ -437,6 +441,7 @@ class MemoryStore:
         write_json(self.recent_context_file, ctx)
         return count
 
+    @serialized("recent_context_file")
     def clear_notification_attempt(self, uri: str) -> None:
         if not uri:
             return
@@ -453,6 +458,7 @@ class MemoryStore:
         inspected = self.get_recent_context().get("inspected_followers", {})
         return {d for d, ts in inspected.items() if isinstance(ts, str) and ts >= cutoff}
 
+    @serialized("recent_context_file")
     def record_inspected_followers(self, dids) -> None:
         clean = [d for d in (dids or []) if isinstance(d, str) and d]
         if not clean:
@@ -469,6 +475,7 @@ class MemoryStore:
         ctx["inspected_followers"] = filtered
         write_json(self.recent_context_file, ctx)
 
+    @serialized("recent_context_file")
     def record_recent_post(self, text: str, topic: str, post_id: str = "", has_image: bool = False, is_selfie: bool = False) -> None:
         ctx = self.get_recent_context()
         posts = ctx.get("posts", [])
@@ -487,6 +494,7 @@ class MemoryStore:
         ctx["posts"] = posts[:25]
         write_json(self.recent_context_file, ctx)
 
+    @serialized("recent_context_file")
     def mark_deleted(self, uri: str) -> None:
         """She took a post or reply down. It still counts as made, so pace and limits stay true."""
         ctx = self.get_recent_context()
@@ -495,6 +503,7 @@ class MemoryStore:
                 row["deleted"] = True
         write_json(self.recent_context_file, ctx)
 
+    @serialized("recent_context_file")
     def record_recent_dm(self, message_id, created_at=None):
         """Count confirmed deliveries without storing private content."""
         if not message_id:
@@ -507,6 +516,7 @@ class MemoryStore:
         ctx["dms"] = rows[:200]
         write_json(self.recent_context_file, ctx)
 
+    @serialized("recent_context_file")
     def record_recent_reply(
         self,
         target_handle: str,
@@ -539,6 +549,7 @@ class MemoryStore:
 
         write_json(self.recent_context_file, ctx)
 
+    @serialized("recent_context_file")
     def record_recent_like(self, post_uri: str, target_handle: str = "") -> None:
         """Records a post like in recent context for cadence and quota tracking."""
         ctx = self.get_recent_context()
@@ -608,6 +619,7 @@ class MemoryStore:
         ctx = self.get_recent_context()
         return str(ctx.get("last_daily_report_date", ""))
 
+    @serialized("recent_context_file")
     def set_last_daily_report_date(self, date_str: str) -> None:
         ctx = self.get_recent_context()
         ctx["last_daily_report_date"] = date_str
@@ -620,6 +632,7 @@ class MemoryStore:
         ctx = self.get_recent_context()
         return int(ctx.get("telegram_last_update_id", 0))
 
+    @serialized("recent_context_file")
     def set_telegram_last_update_id(self, update_id: int) -> None:
         ctx = self.get_recent_context()
         ctx["telegram_last_update_id"] = update_id

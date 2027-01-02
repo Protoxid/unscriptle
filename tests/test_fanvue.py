@@ -73,7 +73,7 @@ class TestFanvuePKCEAndOAuth(unittest.TestCase):
         self.assertNotIn("=", challenge)
         self.assertNotEqual(verifier, challenge)
 
-        url = build_authorize_url("my-client", "http://127.0.0.1:8765/callback", challenge, "st123")
+        url = build_authorize_url("my-client", "http://127.0.0.1:8766/callback", challenge, "st123")
         self.assertTrue(url.startswith("https://auth.fanvue.com/oauth2/auth?"))
         self.assertIn("client_id=my-client", url)
         self.assertIn("code_challenge_method=S256", url)
@@ -133,7 +133,7 @@ class TestFanvuePKCEAndOAuth(unittest.TestCase):
             with patch("agent.fanvue_client.urllib.request.urlopen", return_value=_mock_resp({
                 "access_token": "acc-1", "refresh_token": "ref-1", "expires_in": 3600,
             })) as mock_open:
-                data = client.exchange_code("auth-code", "pkce-ver", redirect_uri="http://127.0.0.1:8765/callback", env_path=env_path)
+                data = client.exchange_code("auth-code", "pkce-ver", redirect_uri="http://127.0.0.1:8766/callback", env_path=env_path)
             self.assertEqual(data["access_token"], "acc-1")
             sent = mock_open.call_args.args[0].data
             self.assertIn(b"grant_type=authorization_code", sent)
@@ -1279,12 +1279,19 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
 
 
 class TestFanvueReadEndpoints(unittest.TestCase):
-    def test_oauth_scopes_include_read_scopes(self):
+    def test_oauth_scopes_include_read_scopes_and_default_port_avoids_studio(self):
         from agent.fanvue_client import OAUTH_SCOPES
+        from agent.config import AgentConfig
 
         scopes = set(OAUTH_SCOPES.split())
-        for expected in ("read:self", "read:media", "read:post", "read:fan", "read:insights"):
+        for expected in ("read:self", "read:media", "read:post", "read:insights"):
             self.assertIn(expected, scopes)
+        self.assertNotIn("read:fan", scopes)
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("FANVUE_REDIRECT_URI", None)
+            default_uri = AgentConfig().fanvue_redirect_uri
+        self.assertIn(":8766/", default_uri)
+        self.assertNotIn(":8765/", default_uri)
 
     def test_client_read_methods_hit_expected_paths_and_handle_403_gracefully(self):
         from agent.fanvue_client import FanvueClient
@@ -1307,10 +1314,6 @@ class TestFanvueReadEndpoints(unittest.TestCase):
         with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_open):
             self.assertTrue(client.get_me()["ok"])
             self.assertTrue(client.list_posts(size=5, cursor="c1", include_unpublished=True)["ok"])
-            self.assertTrue(client.get_post("p-1")["ok"])
-            self.assertTrue(client.list_post_comments("p-1", size=10, cursor="c2")["ok"])
-            self.assertTrue(client.list_followers(size=15, cursor="c3")["ok"])
-            self.assertTrue(client.list_subscribers(size=12, cursor="c4")["ok"])
             self.assertTrue(client.get_earnings_summary(start_date="2027-01-01", end_date="2027-01-02")["ok"])
             self.assertTrue(client.list_notifications(limit=8, cursor="c5")["ok"])
 
@@ -1320,15 +1323,11 @@ class TestFanvueReadEndpoints(unittest.TestCase):
         self.assertIn("size=5", urls[1])
         self.assertIn("cursor=c1", urls[1])
         self.assertIn("includeUnpublished=true", urls[1])
-        self.assertEqual(urls[2], "https://api.fanvue.com/posts/p-1")
-        self.assertIn("https://api.fanvue.com/posts/p-1/comments?", urls[3])
-        self.assertIn("https://api.fanvue.com/followers?", urls[4])
-        self.assertIn("https://api.fanvue.com/subscribers?", urls[5])
-        self.assertIn("https://api.fanvue.com/insights/earnings/summary?", urls[6])
-        self.assertIn("startDate=2027-01-01", urls[6])
-        self.assertIn("endDate=2027-01-02", urls[6])
-        self.assertIn("https://api.fanvue.com/notifications?", urls[7])
-        self.assertIn("limit=8", urls[7])
+        self.assertIn("https://api.fanvue.com/insights/earnings/summary?", urls[2])
+        self.assertIn("startDate=2027-01-01", urls[2])
+        self.assertIn("endDate=2027-01-02", urls[2])
+        self.assertIn("https://api.fanvue.com/notifications?", urls[3])
+        self.assertIn("limit=8", urls[3])
         for method, _, auth, ver in seen:
             self.assertEqual(method, "GET")
             self.assertEqual(auth, "Bearer tok")

@@ -83,12 +83,10 @@ def _get_encryption_key(key_override: Optional[str] = None) -> bytes:
       2. DATA_ENCRYPTION_KEY or VAULT_KEY environment variable
     In production (ENV == 'production' or GITHUB_ACTIONS == 'true'):
       Raises RuntimeError if dedicated secret is missing. Deterministic fallback is prohibited.
-    In local development:
-      Derives from BSKY_APP_PASSWORD if present.
     In automated test environments without credentials:
       Uses isolated test key.
     Otherwise:
-      Raises RuntimeError when no credentials are configured.
+      Raises RuntimeError when no dedicated encryption key is configured (no credential-derived fallback).
     """
     explicit = key_override or _OVERRIDE_KEY or os.environ.get("DATA_ENCRYPTION_KEY") or os.environ.get("VAULT_KEY")
     if explicit and explicit.strip():
@@ -101,12 +99,6 @@ def _get_encryption_key(key_override: Optional[str] = None) -> bytes:
             "Dedicated encryption key missing! Set DATA_ENCRYPTION_KEY or VAULT_KEY environment variable. "
             "Deterministic fallback is strictly prohibited in production."
         )
-
-    # Local development credential derivation
-    if config.bsky_app_password:
-        seed = f"{config.bsky_app_password}:{config.bsky_handle}:persona_base_test_key"
-        raw = hashlib.sha256(seed.encode("utf-8")).digest()
-        return base64.urlsafe_b64encode(raw)
 
     # Automated test environments only
     if _is_test_environment():
