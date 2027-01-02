@@ -245,3 +245,29 @@ code { font: .92em Consolas, ui-monospace, monospace; }
 .about-message span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .about-message small { margin-left: .5rem; color: var(--soft); font-size: inherit; }
 @media (max-width: 800px) { .chat { height: calc(100vh - 14.5rem); min-height: 24rem; } .chat header, .talk, .composer { padding-left: 1rem; padding-right: 1rem; } }
+
+/* Model presets & Diagnostics */
+.preset-box { display: grid; gap: .85rem; }
+.presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem; }
+.preset-card { display: grid; gap: .5rem; align-content: start; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
+.preset-card:hover { border-color: var(--brand); }
+.preset-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem; }
+.preset-card .help { margin: 0; font-size: .84rem; }
+.preset-card .button { justify-self: start; margin-top: .25rem; }
+.badge.ok { background: var(--wash); color: var(--ink); border: 1px solid var(--brand); }
+.badge.bad { background: var(--bad-wash); color: var(--bad); }
+.diag-toolbar { margin-top: 1.25rem; }
+.diag-window { width: auto; min-width: 10rem; height: 2.1rem; padding: 0 .65rem; font-size: .9rem; }
+.diag-body { display: grid; gap: 1.25rem; margin-top: 1.25rem; }
+.diag-sources { display: flex; flex-wrap: wrap; gap: .5rem; }
+.diag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .75rem; }
+.diag-card { display: grid; gap: .2rem; padding: .9rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--side); }
+.diag-card .help { margin: 0; font-size: .82rem; }
+.diag-card strong { font: 700 1.25rem/1.2 var(--display); font-variant-numeric: tabular-nums; color: var(--ink); }
+.diag-card small { color: var(--soft); font-size: .8rem; font-variant-numeric: tabular-nums; }
+.diag-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.diag-table-wrap { border: 1px solid var(--line); border-radius: 12px; overflow-x: auto; }
+.diag-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.diag-table th, .diag-table td { padding: .55rem .85rem; text-align: left; border-top: 1px solid var(--line); }
+.diag-table thead th { border-top: 0; color: var(--soft); font-size: .8rem; font-weight: 600; background: var(--side); }
+.diag-table th.diag-num, .diag-table td.diag-num { text-align: right; }

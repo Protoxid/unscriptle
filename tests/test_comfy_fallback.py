@@ -1698,6 +1698,109 @@ class TestComfyPrimaryFalseFallbackChain(unittest.TestCase):
         with self.assertRaises(FrozenInstanceError):
             req.mood = "loud"  # type: ignore[misc]
 
+    def test_wants_intentional_blur_and_blur_aware_comfy_optics_and_negative(self):
+        from agent import comfy_engine
+        from agent.comfy_engine import build_comfy_prompt_text, prepare_comfy_prompt
+        from agent.visual_identity import comfy_phone_optics, wants_intentional_blur
+
+        for blur_scene in (
+            "quick hallway selfie with slight motion blur",
+            "late night snap with hand-shake blur",
+            "walking home with camera shake",
+            "soft focus bedroom snap in dim lamp light",
+            "slightly blurry dark-room selfie",
+            "out-of-focus background shot in kitchen",
+        ):
+            with self.subTest(blur_scene=blur_scene):
+                self.assertTrue(wants_intentional_blur(blur_scene))
+                out = build_comfy_prompt_text(blur_scene, is_selfie=True, face_in_photo=True, trigger="tok99").lower()
+                self.assertNotIn("sharp background", out)
+                self.assertNotIn(",,", out)
+
+        for sharp_scene in (
+            "sitting at a cafe table by the window",
+            "front-camera selfie with no motion blur",
+            "mirror selfie, not blurry, crisp light",
+            "avoid blur in the kitchen",
+        ):
+            with self.subTest(sharp_scene=sharp_scene):
+                self.assertFalse(wants_intentional_blur(sharp_scene))
+                out = build_comfy_prompt_text(sharp_scene, is_selfie=True, face_in_photo=True, trigger="tok99").lower()
+                self.assertIn("sharp background", out)
+
+        self.assertIn("sharp background", comfy_phone_optics(allow_blur=False))
+        self.assertNotIn("sharp background", comfy_phone_optics(allow_blur=True))
+
+        graph = {
+            "1": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": "m.safetensors"}},
+            "2": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["1", 0], "lora_name": "char.safetensors", "strength_model": 1.0}},
+            "3": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "tok99, sample"}},
+            "4": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["1", 1], "text": "worst quality, blurry, out of focus, watermark, Text"}},
+            "5": {"class_type": "KSampler", "inputs": {"model": ["2", 0], "positive": ["3", 0], "negative": ["4", 0], "seed": 1}},
+            "6": {"class_type": "SaveImage", "inputs": {"images": ["5", 0], "filename_prefix": "x"}},
+        }
+        ready_blur, _ = prepare_comfy_prompt(
+            graph,
+            "quick hallway selfie with motion blur",
+            is_selfie=True,
+            negative_extra="plastic skin, watermark",
+            seed=9,
+        )
+        neg_blur = [t.strip().lower() for t in ready_blur["4"]["inputs"]["text"].split(",") if t.strip()]
+        self.assertNotIn("blurry", neg_blur)
+        self.assertNotIn("out of focus", neg_blur)
+        self.assertIn("worst quality", neg_blur)
+        self.assertIn("watermark", neg_blur)
+        self.assertIn("plastic skin", neg_blur)
+
+        ready_sharp, _ = prepare_comfy_prompt(
+            graph,
+            "sitting quietly by the window",
+            is_selfie=True,
+            negative_extra="plastic skin, watermark",
+            seed=9,
+        )
+        neg_sharp = [t.strip().lower() for t in ready_sharp["4"]["inputs"]["text"].split(",") if t.strip()]
+        self.assertIn("blurry", neg_sharp)
+        self.assertIn("out of focus", neg_sharp)
+
+        # End-to-end generate_via_comfyui omits "sharp background" and strips "blurry"/"out of focus"
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = pathlib.Path(tmp) / "wf.json"
+            wf_path.write_text(json.dumps(graph), encoding="utf-8")
+            sent = []
+            replies = iter([
+                _mock_http({"prompt_id": "pid-blur"}),
+                _mock_http({
+                    "pid-blur": {
+                        "status": {"status_str": "success"},
+                        "outputs": {"6": {"images": [{"filename": "ok.png", "subfolder": "", "type": "output"}]}},
+                    }
+                }),
+                _mock_http(b"blur-png", is_bytes=True),
+            ])
+
+            def fake_open(req, timeout=30):
+                sent.append(req)
+                return next(replies)
+
+            with patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", str(wf_path)), \
+                 patch("agent.comfy_engine.urllib.request.urlopen", side_effect=fake_open), \
+                 patch("agent.comfy_engine.time.sleep"):
+                img, _, _, _ = comfy_engine.generate_via_comfyui(
+                    "goofy hallway selfie with hand-shake blur",
+                    is_selfie=True,
+                    face_in_photo=True,
+                )
+            self.assertEqual(img, b"blur-png")
+            submitted = json.loads(sent[0].data)["prompt"]
+            self.assertNotIn("sharp background", submitted["3"]["inputs"]["text"].lower())
+            submitted_neg = [t.strip().lower() for t in submitted["4"]["inputs"]["text"].split(",") if t.strip()]
+            self.assertNotIn("blurry", submitted_neg)
+            self.assertNotIn("out of focus", submitted_neg)
+            self.assertIn("watermark", submitted_neg)
+
 
 if __name__ == "__main__":
     unittest.main()

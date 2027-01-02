@@ -24,15 +24,16 @@ from .config import PROJECT_ROOT, config
 from .net_utils import is_connection_refused as _is_conn_refused
 from .persona import worded
 from .visual_identity import (
-    _COMFY_PHONE_OPTICS,
     _COMFY_SELFIE_SKIN,
     LOOKS,
     _not_a_selfie,
     _strip_closeup_prefix,
     _without_phone,
+    comfy_phone_optics,
     format_looks_natural,
     how_taken,
     strip_ai_buzzwords,
+    wants_intentional_blur,
 )
 
 ASPECT_DIMS: dict[str, tuple[int, int]] = {
@@ -133,15 +134,33 @@ def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True, t
     return ", ".join(parts)
 
 
-def _merge_negative_prompt(existing: str, extra: str) -> str:
-    """Append deduplicated comma-separated negative terms while preserving existing order."""
-    if not (extra or "").strip():
+_BLUR_NEGATIVE_TERM_RE = re.compile(
+    r"(?i)^(?:very\s+|slightly\s+|too\s+|mild\s+|heavy\s+)?(?:"
+    r"blurry|blur|blurred|blurriness|motion\s+blur|hand[- ]?shake(?:\s+blur)?|"
+    r"camera\s+shake|out[- ]of[- ]focus|defocus(?:ed)?|soft\s+focus|unfocused"
+    r")$"
+)
+
+
+def _is_blur_negative_term(term: str) -> bool:
+    return bool(_BLUR_NEGATIVE_TERM_RE.match((term or "").strip()))
+
+
+def _merge_negative_prompt(existing: str, extra: str, *, allow_blur: bool = False) -> str:
+    """Append deduplicated comma-separated negative terms while preserving existing order.
+
+    When ``allow_blur`` is True, omit blur / out-of-focus terms so intentional motion blur,
+    hand-shake blur, or soft focus requested by the scene is not suppressed.
+    """
+    if not (extra or "").strip() and not allow_blur:
         return existing
     items: list[str] = []
     seen = set()
-    for raw in f"{existing or ''}, {extra}".split(","):
+    for raw in f"{existing or ''}, {extra or ''}".split(","):
         term = raw.strip()
         if not term:
+            continue
+        if allow_blur and _is_blur_negative_term(term):
             continue
         key = term.lower()
         if key not in seen:
@@ -597,7 +616,7 @@ def build_comfy_prompt_text(
     lit_clean = _clean_comfy_light(light or "", allow_phone=(not is_selfie or taken_mode == "mirror"))
     if lit_clean:
         parts.append(f"lit by {lit_clean}")
-    parts.append(_COMFY_PHONE_OPTICS)
+    parts.append(comfy_phone_optics(allow_blur=wants_intentional_blur(scene_head)))
     if is_selfie:
         parts.append(_COMFY_SELFIE_SKIN)
     return ", ".join(p for p in parts if p)
@@ -616,6 +635,7 @@ def prepare_comfy_prompt(
     trigger_override: str = "",
     seed: int | None = None,
     negative_extra: str = "",
+    allow_blur: bool | None = None,
 ) -> tuple[dict, str]:
     """Return a ready-to-enqueue API graph and the final prompt string used."""
     graph = copy.deepcopy(api_graph)
@@ -640,12 +660,13 @@ def prepare_comfy_prompt(
     if pos_id is not None:
         graph[pos_id].setdefault("inputs", {})["text"] = final_prompt
 
-    if negative_extra:
+    blur_ok = wants_intentional_blur(prompt_text) if allow_blur is None else bool(allow_blur)
+    if negative_extra or blur_ok:
         neg_id = _negative_encode_id(graph)
         if neg_id is not None and neg_id != pos_id:
             neg_inputs = graph[neg_id].setdefault("inputs", {})
             existing_neg = str(neg_inputs.get("text") or "")
-            neg_inputs["text"] = _merge_negative_prompt(existing_neg, negative_extra)
+            neg_inputs["text"] = _merge_negative_prompt(existing_neg, negative_extra, allow_blur=blur_ok)
 
     parsed_strength = _parse_lora_strength(lora_strength_override)
     target_loras = _character_lora_ids(graph, lora_override)
@@ -971,6 +992,7 @@ def generate_via_comfyui(
             face_in_photo=face_in_photo,
             taken_mode=how_taken(scene_description),
         ),
+        allow_blur=wants_intentional_blur(scene_description),
     )
 
     payload = {"prompt": ready_graph, "client_id": uuid.uuid4().hex}

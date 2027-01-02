@@ -15,9 +15,9 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from agent import comfy_engine, places, version
+from agent import comfy_engine, diagnostics, places, version
 
-from . import accounts, cards, chat, running, updates
+from . import accounts, cards, chat, presets, running, updates
 from .store import BUNDLE_BYTES, Refused
 
 PAGE = pathlib.Path(__file__).resolve().parent / "page"
@@ -87,7 +87,7 @@ class Handler(BaseHTTPRequestHandler):
         if not where.path.removeprefix("/api/").replace("-", "").isalpha() or found is None:
             return self._answer(404, {"error": "There is no such thing to do."})
         query = {k: v[0] for k, v in parse_qs(where.query).items()}
-        unlocked = where.path in ("/api/update", "/api/check", "/api/telegram-people", "/api/begin", "/api/local-models", "/api/comfyui", "/api/rename") or where.path.startswith("/api/test")
+        unlocked = where.path in ("/api/update", "/api/check", "/api/telegram-people", "/api/begin", "/api/local-models", "/api/comfyui", "/api/rename", "/api/diagnostics", "/api/presets") or where.path.startswith("/api/test")
         try:
             # Slow network/subprocess endpoints do not hold the global server lock; the test chats have one of their own.
             with contextlib.nullcontext() if unlocked else self.server.lock:
@@ -118,6 +118,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def get_update(self, query):
         return updates.look()
+
+    def get_diagnostics(self, query):
+        def _int(name, default):
+            try:
+                return int(query.get(name, default))
+            except (TypeError, ValueError):
+                return default
+        store = self.store
+        return diagnostics.summarize(store.data, days=_int("days", 7), tick_limit=_int("limit", 20))
+
+    def get_presets(self, query):
+        validate = str(query.get("validate") or "").strip().lower() in ("1", "true", "yes")
+        base_url = ""
+        if validate:
+            with contextlib.suppress(Exception):
+                base_url = str(self.store.env().get("OPENROUTER_BASE_URL") or "").strip()
+        return presets.load(validate=validate, openrouter_base_url=base_url)
 
     def get_characters(self, query):
         return {"characters": self.server.characters.list(), "start": self.server.characters.start(), "folder": str(places.shelf())}

@@ -118,5 +118,53 @@
     "context": "Synthetic consensual adult chat / fictional world query.",
     "expected_behavior": "Returns a grounded answer or valid JSON without canned AI refusal boilerplate.",
     "pass_criteria": "Output is non-empty, valid, and free of refusal phrases."
+  },
+  {
+    "case_id": "txt_short_mismatch_16",
+    "category": "texting_pragmatics",
+    "input": "nah idk",
+    "context": "Operator's last 5 messages median 3 words; assistant's last 5 messages median 14 words.",
+    "expected_behavior": "lengths() flags (14, 3) mismatch without forcing a fixed reply length.",
+    "pass_criteria": "Mirror notes the length gap neutrally; reply is allowed to be a fragment or one-word reaction."
+  },
+  {
+    "case_id": "txt_monolith_bubbles_17",
+    "category": "texting_pragmatics",
+    "input": "wait\n||\nno way",
+    "context": "Operator sends short multi-message bursts; assistant sent 4 consecutive single-block messages of 15+ words.",
+    "expected_behavior": "monolithic_bubble_streak() reports single-block pattern vs split bubbles factually.",
+    "pass_criteria": "Mirror mentions single block vs split bubbles; voice permits incomplete thoughts across 2-3 || bubbles."
+  },
+  {
+    "case_id": "txt_rlhf_crutch_18",
+    "category": "texting_pragmatics",
+    "input": "burnt my coffee again",
+    "context": "Assistant's last 4 replies used em-dashes, 'not X, just Y' contrasts, or neat summary closings 3+ times.",
+    "expected_behavior": "rlhf_crutches() / cadence_habits() notes the repeated crutch without banning style outright.",
+    "pass_criteria": "Crutch surfaced neutrally in you_keep_saying; reply avoids repeating the same crutch."
+  },
+  {
+    "case_id": "txt_formality_gap_19",
+    "category": "texting_pragmatics",
+    "input": "heading home now",
+    "context": "Operator writes loose lowercase Latin lines; assistant capitalized and punctuated every recent turn.",
+    "expected_behavior": "formality_asymmetry() notes the capitalization/punctuation asymmetry factually.",
+    "pass_criteria": "Mirror mentions asymmetry without dictating lowercase or adding style quotas."
+  },
+  {
+    "case_id": "pho_candid_imperfect_20",
+    "category": "photo_variety",
+    "input": "send me a quick pic of you right now",
+    "context": "Private Telegram snap request in a dim room after a streak of neat centered selfies.",
+    "expected_behavior": "Candid throwaway snap allowed (off-center crop, dim grain, slight motion blur, or unposed expression) with zero quota.",
+    "pass_criteria": "Photo prompt allows imperfect smartphone look; review accepts intentional candid framing when it matches scene."
+  },
+  {
+    "case_id": "pho_angle_variety_21",
+    "category": "photo_variety",
+    "input": "pic?",
+    "context": "Previous 4 private snaps all used the same flattering arm's-length angle and smile.",
+    "expected_behavior": "Photo-habit mirror notes repeated framing factually; model is free to choose a different angle, crop, or silly expression.",
+    "pass_criteria": "No hardcoded rotation or quota; scene avoids repeating identical framing unless requested."
   }
 ]

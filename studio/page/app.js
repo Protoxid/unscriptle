@@ -347,7 +347,60 @@ function limits() {
     // A switch left as the program has it is not written down, like an empty field.
     for (const s of state.settings) if (s.kind === "bool") v[s.name] = v[s.name] === s.default ? "" : String(v[s.name]);
     return ask("settings", v);
-  }, ...[...groups].map(([name, rows]) => part(name, GROUPS[name], name === "Local model" && findLocal(), name === "Local extras" && testComfy(), el("div", { class: "rows" }, ...rows.map(setting)))));
+  }, ...[...groups].map(([name, rows]) => part(name, GROUPS[name], name === "Local model" && findLocal(), name === "Models" && modelPresets(), name === "Local extras" && testComfy(), el("div", { class: "rows" }, ...rows.map(setting)))));
+}
+
+/** Curated model presets: clicking Apply only fills the fields below and marks unsaved changes. */
+function modelPresets() {
+  const status = el("span", { class: "help" }), grid = el("div", { class: "presets" });
+  const checkBtn = el("button", { type: "button", class: "button small" }, "Check OpenRouter");
+  const applyPreset = (preset) => () => {
+    let touched = 0;
+    for (const [name, value] of Object.entries(preset.settings || {})) {
+      const control = main.querySelector(`[data-name="${CSS.escape(name)}"]`);
+      if (!control) continue;
+      if (control.type === "checkbox") control.checked = value === "true";
+      else control.value = value;
+      touched += 1;
+    }
+    if (touched > 0) {
+      changed();
+      say(`Filled in ${preset.label}. Save to keep it.`);
+    }
+  };
+  const renderValidation = (preset) => {
+    const v = preset.validation;
+    if (!v) return null;
+    if (v.status === "local") return el("span", { class: "badge" }, "Local only");
+    if (v.status === "ok") return el("span", { class: "badge ok" }, "All available");
+    if (v.status === "missing") return el("span", { class: "badge bad" }, `Missing: ${v.missing.length}`);
+    return el("span", { class: "badge" }, "Offline / unchecked");
+  };
+  const render = (payload) => {
+    const items = payload.presets || [];
+    grid.replaceChildren(...items.map((preset) => el("div", { class: "preset-card" },
+      el("div", { class: "preset-head" }, el("strong", {}, preset.label), renderValidation(preset)),
+      el("p", { class: "help" }, preset.summary),
+      el("button", { type: "button", class: "button small", onclick: applyPreset(preset) }, "Apply"))));
+    if (!payload.validation) status.textContent = "Fills the fields below without saving.";
+    else if (payload.validation.ok) status.textContent = `Checked ${payload.validation.count} OpenRouter models.`;
+    else status.textContent = "OpenRouter could not be checked right now (offline or unavailable).";
+  };
+  const loadPresets = async (validate) => {
+    checkBtn.disabled = true;
+    try {
+      const data = await ask(validate ? "presets?validate=1" : "presets");
+      if (grid.isConnected) render(data);
+    } catch (error) {
+      if (status.isConnected) status.textContent = error.message;
+    }
+    checkBtn.disabled = false;
+  };
+  checkBtn.addEventListener("click", () => loadPresets(true));
+  setTimeout(() => loadPresets(false));
+  return el("div", { class: "preset-box" },
+    el("div", { class: "line" }, el("strong", {}, "Model presets"), checkBtn, status),
+    grid);
 }
 
 /** Asks the local programs what they have. "Use" only fills in the two fields; Save keeps them. */
@@ -617,11 +670,93 @@ function tryOut() {
   setTimeout(look);
 }
 
+function diagnosticsStep() {
+  let days = 7;
+  const body = el("div", { class: "diag-body" }, el("p", { class: "help" }, "Loading diagnostics…"));
+  const refresh = el("button", { type: "button", class: "button small" }, "Refresh");
+  const windowSel = el("select", { "aria-label": "Diagnostics window", class: "diag-window", onchange: () => { days = Number(windowSel.value) || 7; load(); } },
+    ...[1, 7, 30].map((d) => el("option", { value: String(d), selected: d === days }, d === 1 ? "Last 24 hours" : `Last ${d} days`)));
+
+  const fmtMs = (stat) => stat ? `${stat.p50_ms} ms` : "n/a";
+  const fmtSub = (stat) => stat ? `p95 ${stat.p95_ms} ms · ${stat.count} calls` : "No samples yet";
+  const fmtUsd = (val) => `$${Number(val || 0).toFixed(4)}`;
+  const fmtTime = (ts) => ts ? new Date(ts).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+
+  const countRows = (counts, emptyText) => {
+    const entries = Object.entries(counts || {});
+    if (!entries.length) return el("p", { class: "help" }, emptyText);
+    return el("ul", { class: "rows" }, ...entries.map(([name, value]) =>
+      el("li", {}, el("span", {}, name.replaceAll("_", " ")), el("span", { class: "diag-num" }, String(value)))));
+  };
+
+  const render = (d) => {
+    const tc = d.tokens_and_cost || {};
+    const lat = d.latency || {};
+    const fb = d.fallbacks_and_refusals || {};
+    const hb = d.hold_backs || {};
+    const ticks = (d.ticks && d.ticks.recent) || [];
+    const sources = Object.entries(d.sources || {}).map(([k, v]) =>
+      el("span", { class: `badge ${v === "ok" ? "ok" : v === "missing" ? "" : "bad"}` }, `${k}: ${v}`));
+    const roleRows = tc.by_role || [];
+    const roleTable = roleRows.length
+      ? el("div", { class: "diag-table-wrap" }, el("table", { class: "diag-table" },
+        el("thead", {}, el("tr", {}, ...["Role", "Calls", "Prompt", "Completion", "Cost"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...roleRows.map((r) => el("tr", {},
+          el("td", {}, r.role.replaceAll("_", " ")),
+          el("td", { class: "diag-num" }, String(r.calls)),
+          el("td", { class: "diag-num" }, Number(r.prompt_tokens || 0).toLocaleString("en")),
+          el("td", { class: "diag-num" }, Number(r.completion_tokens || 0).toLocaleString("en")),
+          el("td", { class: "diag-num" }, fmtUsd(r.cost_usd)))))))
+      : el("p", { class: "help" }, "No ledger entries recorded yet.");
+    const tickTable = ticks.length
+      ? el("div", { class: "diag-table-wrap" }, el("table", { class: "diag-table" },
+        el("thead", {}, el("tr", {}, ...["Time", "Action / Event", "Status", "Latency", "Run"].map((h) => el("th", {}, h)))),
+        el("tbody", {}, ...ticks.map((t) => el("tr", {},
+          el("td", {}, fmtTime(t.ts)),
+          el("td", {}, t.action || t.event || "tick"),
+          el("td", {}, t.selection || t.status || t.discussion_status || "—"),
+          el("td", { class: "diag-num" }, t.latency_ms === null || t.latency_ms === undefined ? "—" : `${t.latency_ms} ms`),
+          el("td", {}, t.dry_run ? "dry" : t.executed ? "executed" : "skipped"))))))
+      : el("p", { class: "help" }, "No tick entries recorded yet.");
+
+    body.replaceChildren(
+      el("div", { class: "diag-sources" }, ...sources),
+      el("div", { class: "diag-grid" },
+        el("div", { class: "diag-card" }, el("span", { class: "help" }, "LLM latency (p50)"), el("strong", {}, fmtMs(lat.llm)), el("small", {}, fmtSub(lat.llm))),
+        el("div", { class: "diag-card" }, el("span", { class: "help" }, "Reply latency (p50)"), el("strong", {}, fmtMs(lat.telegram_reply)), el("small", {}, fmtSub(lat.telegram_reply))),
+        el("div", { class: "diag-card" }, el("span", { class: "help" }, "Spend (day / month)"), el("strong", {}, `${fmtUsd(tc.daily_spend_usd)}`), el("small", {}, `${fmtUsd(tc.monthly_spend_usd)} mo · ${Number(tc.daily_tokens || 0).toLocaleString("en")} tok`)),
+        el("div", { class: "diag-card" }, el("span", { class: "help" }, "Hold-backs / fallbacks"), el("strong", {}, `${hb.total || 0} / ${fb.total || 0}`), el("small", {}, `${fb.model_unavailable_ticks || 0} unavailable ticks`))),
+      part("Tokens & cost by role", "Sanitized role totals from budget_ledger.json.", roleTable),
+      part("Fallbacks & refusals", "Counts from diagnostics.json only.", countRows(fb.counts, "No fallbacks or refusals in this window.")),
+      part("Hold-back reasons", "Privacy guard, life schema, and canon checks.", countRows(hb.counts, "No hold-backs in this window.")),
+      part("Recent ticks", `Latest ${ticks.length} ticks (tick latency p50: ${fmtMs(lat.ticks)}${d.ticks && d.ticks.skipped_lines ? `, ${d.ticks.skipped_lines} unreadable skipped` : ""}).`, tickTable));
+  };
+
+  const load = async () => {
+    refresh.disabled = true;
+    try {
+      const data = await ask(`diagnostics?days=${days}&limit=20`);
+      if (body.isConnected) render(data);
+    } catch (error) {
+      if (body.isConnected) body.replaceChildren(el("p", { class: "notice care" }, error.message));
+    }
+    refresh.disabled = false;
+  };
+  refresh.addEventListener("click", load);
+  main.replaceChildren(el("div", { class: "page" }, el("div", { class: "content" },
+    el("h1", {}, "Diagnostics"),
+    el("p", { class: "lead" }, "Counts, timings, role names, and USD totals only. No private text, prompts, or secrets."),
+    el("div", { class: "line diag-toolbar" }, windowSel, refresh),
+    body), bar()));
+  setTimeout(load);
+}
+
 const steps = [
   { id: "who", label: "Identity", needs: ["persona"], draw: who }, { id: "character", label: "Character", needs: ["character"], draw: character },
   { id: "telegram", label: "Private chat", needs: ["telegram"], draw: telegram }, { id: "looks", label: "Appearance", needs: ["looks"], optional: true, draw: looks },
   { id: "accounts", label: "Accounts", needs: ["bluesky", "openrouter"], draw: accountsStep }, { id: "limits", label: "Settings", needs: [], optional: true, draw: limits },
-  { id: "try", label: "Test chat", needs: [], optional: true, draw: tryOut }, { id: "start", label: "Launch", needs: ["memory"], draw: start }];
+  { id: "try", label: "Test chat", needs: [], optional: true, draw: tryOut }, { id: "diagnostics", label: "Diagnostics", needs: [], optional: true, draw: diagnosticsStep },
+  { id: "start", label: "Launch", needs: ["memory"], draw: start }];
 
 function draw() {
   const done = (one) => one.needs.length > 0 && one.needs.map((id) => state.ready.find((row) => row.id === id)).every((row) => row.done || (!one.optional && !row.needed));

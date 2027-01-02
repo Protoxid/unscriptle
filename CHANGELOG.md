@@ -4,6 +4,13 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.7.0 - 2027-01-02
+
+- Authentic smartphone photo realism: private snaps now allow candid throwaway frames (silly faces, partial crops, 0.5x wide lens distortion, dim grain, motion blur), ComfyUI optics and negative prompts adapt to requested blur, vision QC accepts intentional candid imperfections while rejecting real AI defects, photo habit mirroring stays purely observational, and large photo prompts moved to `agent/prompts/photo.py`
+- Natural human texting pragmatics: expanded observational mirrors in `agent/habits.py`, broadened casual bubble/fragment permission in `agent/voice.py`, simplified `op_instructions` and kept `private_life_block` terse in `agent/private_writing.py`, extracted private prompts to `agent/prompts/private.py`, and added `tests/test_texting_pragmatics.py` plus eval fixtures
+- Typed contracts, mypy, multi-Python CI, and packaging: added `agent/contracts.py` (`ScenePlan`, `MindDecision`, `FanvueSnapshot`, `OperatorTurn`), lightweight `agent/prompts/` package with extracted `agent/prompts/mind.py`, `[tool.mypy]` and `mypy agent/contracts.py` CI check, Python 3.11-3.13 matrix across Linux and Windows, `pip install --no-deps .` packaging smoke test, and a Mermaid architecture diagram plus commercial-licensing contact path in `README.md`
+- Studio observability and model presets: added local token-protected `GET /api/diagnostics` (counts, latency, token/cost breakdown, fallback/refusal counts, hold-back reasons with zero private text) and `GET /api/presets` (`Budget`, `Balanced`, `Best Quality`, `100% Local`) with optional live OpenRouter catalog validation
+
 ## 0.6.1 - 2027-01-02
 
 - CI lint gate: added `ruff check .` to `.github/workflows/ci.yml` and cleaned up lint findings across `agent/`, `studio/`, `scripts/`, and `tests/`

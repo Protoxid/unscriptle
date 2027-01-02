@@ -250,7 +250,38 @@ _COMFY_PHONE_OPTICS = (
     "candid handheld phone snapshot, slightly tilted imperfect off-center framing, sharp background, "
     "natural ambient exposure, subtle smartphone grain"
 )
+_COMFY_PHONE_OPTICS_BLUR = (
+    "candid handheld phone snapshot, slightly tilted imperfect off-center framing, "
+    "natural ambient exposure, subtle smartphone grain"
+)
 _COMFY_SELFIE_SKIN = "natural unretouched skin texture with visible pores, matte skin"
+
+_NEGATED_BLUR_RE = re.compile(
+    r"(?i)\b(?:no|not|without|never|avoid|free\s+of)\s+(?:any\s+)?"
+    r"(?:motion|hand[- ]?shake|camera[- ]?shake|lens|background)?\s*"
+    r"(?:blur\w*|out[- ]of[- ]focus|soft\s+focus|defocus\w*|smear\w*)\b"
+)
+_INTENTIONAL_BLUR_RE = re.compile(
+    r"(?i)\b(?:"
+    r"motion\s+blur\w*|hand[- ]?shake\s+blur\w*|camera[- ]?shake\s+blur\w*|"
+    r"hand[- ]?shake|camera\s+shake|soft\s+focus|slightly\s+blur\w*|"
+    r"intentional(?:ly)?\s+blur\w*|out[- ]of[- ]focus|"
+    r"blurry\s+(?:snap|photo|shot|frame|background|motion|selfie|dark[- ]room)|"
+    r"shaky\s+(?:snap|photo|shot|hand|frame)|smeared\s+motion"
+    r")\b"
+)
+
+
+def wants_intentional_blur(scene_text: str) -> bool:
+    """True when the planned scene explicitly asks for motion blur, hand-shake blur, or soft focus."""
+    head = (scene_text or "").partition(LOOKS)[0]
+    cleaned = _NEGATED_BLUR_RE.sub("", head)
+    return bool(_INTENTIONAL_BLUR_RE.search(cleaned))
+
+
+def comfy_phone_optics(*, allow_blur: bool = False) -> str:
+    """Return smartphone optics cues, omitting 'sharp background' when intentional blur is requested."""
+    return _COMFY_PHONE_OPTICS_BLUR if allow_blur else _COMFY_PHONE_OPTICS
 
 
 def _phone_picture(light: str | None = None) -> str:

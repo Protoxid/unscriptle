@@ -353,6 +353,119 @@ class TestCloseUps(unittest.TestCase):
         self.assertIn("accidental text watermarks or handles", system)
         self.assertIn("rigid dead-center catalog symmetry or wrong-way perspective on body-part close-ups", system)
 
+    def test_private_scene_prompt_allows_raw_throwaway_snaps_without_face_crop_ban(self):
+        from agent.generator import generator
+        ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
+        priv_sys, pub_sys, fanvue_sys = [], [], []
+        with patch.object(generator, "_call_operator_llm", side_effect=lambda s, *a, **k: (priv_sys.append(s), ("{}", "mock"))[1]):
+            generator.determine_image_scene("quick snap", ctx, image_kind="selfie", private_only=True)
+        with patch.object(generator, "_call_llm", side_effect=lambda s, *a, **k: (pub_sys.append(s), ("{}", "mock"))[1]):
+            generator.determine_image_scene("morning coffee", ctx)
+        with patch.object(generator, "_call_llm", side_effect=lambda s, *a, **k: (fanvue_sys.append(s), ("{}", "mock"))[1]):
+            generator.determine_image_scene("evening shoot", ctx, allow_adult=True)
+
+        priv_low = priv_sys[0].lower()
+        self.assertNotIn("never slice off part of", priv_low)
+        for wanted in ("silly", "goofy", "unflattering", "half-face", "0.5x", "motion", "hand-shake", "lopsided", "grainy"):
+            self.assertIn(wanted, priv_low)
+        # Must remain permission, never a quota/requirement
+        self.assertTrue("optional" in priv_low or "never required" in priv_low or "when it fits" in priv_low)
+        # Fanvue keeps its polished framing rule; public keeps face-crop guidance
+        self.assertIn("never slice off part of", fanvue_sys[0].lower())
+        self.assertIn("never slice off part of", pub_sys[0].lower())
+
+    def test_photo_habits_observational_mirror(self):
+        import json
+
+        from agent.generator import generator
+        from agent.photo_writing import photo_habits
+        from agent.runtime import MODE
+
+        self.assertEqual(photo_habits([]), [])
+        self.assertEqual(photo_habits(["mirror selfie in bedroom", "mirror selfie in hallway"]), [])
+        mixed = ["mirror selfie in bedroom", "coffee cup on table, no people", "close-up of hands on mug"]
+        self.assertEqual(photo_habits(mixed), [])
+
+        all_mirror = [
+            "mirror selfie in bedroom wearing sweater",
+            "mirror selfie in hallway, soft light",
+            "mirror photo in bathroom, calm look",
+        ]
+        mirror_obs = photo_habits(all_mirror)
+        self.assertTrue(any("mirror" in o.lower() for o in mirror_obs), mirror_obs)
+
+        # LOOKS suffix must not pollute framing detection
+        from agent.visual_identity import LOOKS
+        looks_pollution = [
+            f"sitting at a cafe table, no people{LOOKS}bedroom: tall mirror by bed",
+            f"rain on the bus window, no people{LOOKS}bedroom: tall mirror by bed",
+            f"tea mug on oak desk, no people{LOOKS}bedroom: tall mirror by bed",
+        ]
+        looks_obs = photo_habits(looks_pollution)
+        self.assertTrue(any("pov" in o.lower() for o in looks_obs), looks_obs)
+        self.assertFalse(any("mirror" in o.lower() for o in looks_obs), looks_obs)
+
+        all_neat = [
+            "front-camera selfie, soft smile, tidy bedroom",
+            "mirror selfie, warm smile, neat hallway",
+            "self-timer photo, calm posed look, clean living room",
+        ]
+        neat_obs = photo_habits(all_neat)
+        self.assertTrue(any("neat" in o.lower() or "flattering" in o.lower() for o in neat_obs), neat_obs)
+
+        # Any rough/raw cue cancels the neat/flattering observation
+        with_raw = [
+            "front-camera selfie, soft smile, tidy bedroom",
+            "mirror selfie, silly goofy face with motion blur in dim room",
+            "self-timer photo, calm posed look, clean living room",
+        ]
+        self.assertFalse(any("neat" in o.lower() or "flattering" in o.lower() for o in photo_habits(with_raw)))
+
+        # Wired into _recent_scene_payload cleanly without leaking private photos to public
+        ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
+        token = MODE.set("live")
+        self.addCleanup(MODE.reset, token)
+        public_hist = [
+            {"date": "2026-12-20", "shot": "soft_smile", "scene": "front-camera selfie by window, soft smile, tidy room"},
+            {"date": "2026-12-21", "shot": "soft_smile", "scene": "front-camera selfie on sofa, warm smile, neat room"},
+            {"date": "2026-12-22", "shot": "soft_smile", "scene": "front-camera selfie in kitchen, calm clean look"},
+        ]
+        seen = []
+        with patch.object(generator, "_call_llm", side_effect=lambda s, u, **k: (seen.append((s, u)), ("{}", "mock"))[1]), \
+             patch("agent.image_engine._load_visual_history", return_value=public_hist), \
+             patch("agent.operator_channel.OperatorChannel.history", return_value=[{"result": {"photo_shows": "SECRET mirror blur"}}]):
+            generator.determine_image_scene("morning", ctx, private_only=False)
+        payload = json.loads(seen[0][1])
+        self.assertIn("recent_photo_habits", payload)
+        self.assertNotIn("SECRET", json.dumps(payload))
+        self.assertIn("recent_photo_habits", seen[0][0])
+
+    def test_review_image_accepts_intentional_raw_snap_traits_and_keeps_defect_checks(self):
+        from agent.generator import generator
+        with patch.object(generator, "last_scene", {"is_selfie": True, "face_in_photo": True}, create=True), \
+             patch("agent.photo_writing._encode_review_image_data_url", return_value="data:"), \
+             patch("agent.image_engine.FRONT_PATH") as fp, \
+             patch("agent.image_engine.BODY_PATH") as bp, \
+             patch("agent.photo_writing.sealed.read", return_value=b"ref"), \
+             patch.object(generator, "_call_llm", return_value=('{"approved":true,"alt_text":"goofy close-up"}', "m")) as call:
+            fp.exists.return_value = True
+            bp.exists.return_value = True
+            generator.review_image(b"x", "ugh", "0.5x silly face with motion blur and dim grain, half-face crop")
+        system = call.call_args.args[0].lower()
+        for accepted in ("silly", "partial", "0.5x", "grain", "motion blur", "intended_scene"):
+            self.assertIn(accepted, system)
+        for rejected in ("malformed anatomy", "extra phones", "duplicate or cloned people", "garbled text"):
+            self.assertIn(rejected, system)
+
+    def test_prompts_photo_module_extracted_cleanly(self):
+        from agent.prompts import photo
+        self.assertTrue(callable(photo.build_scene_system_prompt))
+        self.assertTrue(callable(photo.build_review_system_prompt))
+        priv = photo.build_scene_system_prompt(image_kind="selfie", private_only=True, allow_adult=True, age=24)
+        self.assertNotIn("never slice off part of", priv.lower())
+        rev = photo.build_review_system_prompt(allow_adult=False, headless_closeup=True)
+        self.assertIn("headless", rev.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

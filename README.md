@@ -116,6 +116,23 @@ These are part of the base. Do not remove them:
 
 You are responsible for what your persona does: follow the terms of Bluesky, Telegram, OpenRouter and Kie.ai and the law where you live, and do not model a persona on a real person without their consent.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    Studio["Studio (local web UI)"] --> Config["characters/NAME (.env, persona/, data/)"]
+    Daemon["agent_runner.py --daemon"] --> Mind["Mind (agent/mind.py)"]
+    Mind --> Prompts["Prompt modules (agent/prompts/)"]
+    Mind --> Memory["Encrypted Vault + FTS5 Index"]
+    Daemon --> Private["Private Chat (Telegram)"]
+    Daemon --> Public["Public Life (Bluesky)"]
+    Daemon --> Fanvue["Fanvue OAuth + Queue"]
+    Private --> Images["Image Engine (GPT Image -> ComfyUI -> Seedream)"]
+    Public --> Images
+    Fanvue --> Comfy["Local ComfyUI (1-3 photo sets)"]
+    Daemon --> LLM["OpenRouter or Local LLM (LM Studio / llama.cpp / Ollama)"]
+```
+
 ## Where things are
 
 A character never mixes with the code. Each has its own folder, `characters/NAME`, and git ignores all of them; `UNSCRIPTLE_FOLDER` as an environment variable names another place.
@@ -156,4 +173,4 @@ To move a persona to another computer, follow step 3 of [deploy/README_VPS.md](d
 
 ## Licence
 
-Free to use, change and share for noncommercial purposes, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Personal, hobby, and noncommercial testing are permitted. Commercial use, including operating a monetized Fanvue creator account with this software, requires separate commercial permission from the author. The libraries in `requirements.txt` have licences of their own.
+Free to use, change and share for noncommercial purposes, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Personal, hobby, and noncommercial testing are permitted. Commercial use, including operating a monetized Fanvue creator account with this software, requires separate commercial permission from the author. To request a commercial license, open a [GitHub Issue](https://github.com/Protoxid/unscriptle/issues) labeled `licensing` or contact the repository owner via GitHub. The libraries in `requirements.txt` have licences of their own.

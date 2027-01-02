@@ -11,11 +11,27 @@ WORDS = range(8, 2, -1)  # longest phrase first
 SHOWN = 8
 MUCH_LONGER = 3
 LONG_TEXT = 20  # words; below this nobody minds the difference
+SHORT_HIS = 4  # words; when his median is this brief, a shorter threshold applies
+LONG_FOR_SHORT = 12  # words; hers compared with his <= SHORT_HIS
+MONOLITH_WORDS = 12  # words; single-block threshold for bubble-streak mirror
 
 _WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)*")
 _EMOJI = re.compile("[\U0001F1E6-\U0001FAFF\u2600-\u27BF\u2B50]")
 _NOTE = re.compile(r"\[[^\]]*\]?")  # what the code noted about a photo, not her words
 _TEMPERATURE = re.compile(r"(?<![\w.,])-\d{1,2}(?:\.\d+)?(?![\w:-])|(?<![\w.,])\d{1,2}(?:\.\d+)?\s?(?:°|degrees?\b|도(?![가-힣]))", re.I)
+_BUBBLE_SPLIT = re.compile(r"(?:\r?\n[ \t]*\|{2,}[ \t]*(?:\r?\n)?|\r?\n[ \t]*\r?\n)")
+_EM_DASH_RE = re.compile(r"\u2014|\s--\s")
+_NOT_JUST_RE = re.compile(
+    r"\b(?:not|isn't|wasn't|aren't|weren't|doesn't|don't|didn't)\s+[^.!?\n,;]{1,50}[,;]?\s+"
+    r"(?:just|only|simply|rather|actually)\b|\bit's not\b.{1,40}\bit's\b",
+    re.I,
+)
+_SUMMARY_CLOSING_RE = re.compile(
+    r"(?:^|[.!?\n]\s*)(?:overall|all in all|in short|either way|at the end of the day|"
+    r"so yeah|that said|long story short|anyway,?\s+(?:the point is|so yeah)|to sum up|in the end)\b"
+    r"[^.!?\n]*[.!]?\s*$",
+    re.I,
+)
 
 
 def _words(text) -> list:
@@ -57,7 +73,87 @@ def lengths(hers, his, last=5):
     if not all(counts):
         return None
     mine, theirs = (round(statistics.median(c)) for c in counts)
+    if theirs <= SHORT_HIS and mine >= LONG_FOR_SHORT:
+        return (mine, theirs)
     return (mine, theirs) if mine > LONG_TEXT and mine >= MUCH_LONGER * theirs else None
+
+
+def _clean_recent(texts, last: int) -> list[str]:
+    cleaned = [_NOTE.sub(" ", str(t or "")).strip() for t in texts]
+    return [t for t in cleaned if t][-last:]
+
+
+def _is_multi_bubble(text: str) -> bool:
+    return len([p.strip() for p in _BUBBLE_SPLIT.split(text) if p.strip()]) >= 2
+
+
+def monolithic_bubble_streak(hers, his=(), last: int = 5) -> str:
+    """Factual observation when her recent texts are all single blocks while his come in bursts or short lines."""
+    mine = _clean_recent(hers, last)
+    if len(mine) < 4 or any(_is_multi_bubble(t) for t in mine):
+        return ""
+    word_counts = [len(_words(t)) for t in mine]
+    if not word_counts or statistics.median(word_counts) < MONOLITH_WORDS:
+        return ""
+    theirs = _clean_recent(his, last)
+    if theirs:
+        if sum(1 for t in theirs if _is_multi_bubble(t)) >= 2:
+            return "sending every recent message as one single block while his came in split bubbles"
+        his_words = [len(_words(t)) for t in theirs if _words(t)]
+        if his_words and statistics.median(his_words) <= 6:
+            return "sending every recent message as one single block while his were short lines"
+    if sum(1 for c in word_counts if c >= MONOLITH_WORDS) >= 4:
+        return "sending every recent message as one single block"
+    return ""
+
+
+def _has_latin_letters(text: str) -> bool:
+    return any("a" <= ch.lower() <= "z" for ch in text)
+
+
+def _starts_capitalized(text: str) -> bool:
+    for ch in text:
+        if ch.isalpha():
+            return ch.isupper()
+    return False
+
+
+def _ends_with_formal_punct(text: str) -> bool:
+    return bool(text) and text[-1] in ".?!" and not text.endswith("..")
+
+
+def formality_asymmetry(hers, his, last: int = 6) -> str:
+    """Factual observation when her recent Latin texts are formally capitalized/punctuated while his are loose/lowercase."""
+    mine_latin = [t for t in _clean_recent(hers, last) if _has_latin_letters(t)]
+    theirs_latin = [t for t in _clean_recent(his, last) if _has_latin_letters(t)]
+    if len(mine_latin) < 4 or len(theirs_latin) < 2:
+        return ""
+    her_formal_caps = sum(1 for t in mine_latin if _starts_capitalized(t)) == len(mine_latin)
+    his_loose_caps = 2 * sum(1 for t in theirs_latin if _starts_capitalized(t)) < len(theirs_latin)
+    her_formal_punct = sum(1 for t in mine_latin if _ends_with_formal_punct(t)) * 4 >= len(mine_latin) * 3
+    his_loose_punct = 2 * sum(1 for t in theirs_latin if _ends_with_formal_punct(t)) < len(theirs_latin)
+    if her_formal_caps and his_loose_caps and her_formal_punct and his_loose_punct:
+        return "capitalizing and punctuating every recent message while his are loose and lowercase"
+    if her_formal_caps and his_loose_caps:
+        return "capitalizing every recent message while his are mostly lowercase"
+    if her_formal_punct and his_loose_punct:
+        return "closing most recent messages with formal punctuation while his do not"
+    return ""
+
+
+def rlhf_crutches(texts, *, last: int = 6) -> list[str]:
+    """Factual observations for repeated assistant-style crutches (dashes, 'not X, just Y', neat summaries)."""
+    recent = _clean_recent(texts, last)
+    if len(recent) < TIMES:
+        return []
+    found: list[str] = []
+    if sum(1 for t in recent if _EM_DASH_RE.search(t)) >= TIMES:
+        found.append("using em-dash breaks repeatedly")
+    if sum(1 for t in recent if _NOT_JUST_RE.search(t.replace("\u2019", "'"))) >= TIMES:
+        found.append("repeating 'not X, just Y' contrast phrasing")
+    if sum(1 for t in recent if _SUMMARY_CLOSING_RE.search(t.replace("\u2019", "'"))) >= TIMES:
+        found.append("wrapping up messages with a neat summary line")
+    return found
 
 
 def only_hers_close_with_a_period(hers, his, last=6) -> bool:
@@ -119,4 +215,5 @@ def cadence_habits(texts, *, last: int = 6) -> list[str]:
         top_word, top_count = max(opener_counts.items(), key=lambda item: item[1])
         if top_count >= 4 and (agree_count < 4 or top_word not in _AGREEMENT_OPENERS):
             found.append(f"opening messages with '{top_word}'")
+    found.extend(rlhf_crutches(recent, last=last))
     return found

@@ -20,11 +20,13 @@ OWN_POST_VOICE = (
     "and no closing line."
 )
 
-PRIVATE_TEXTING_VOICE = (
-    worded("You're texting him in a messaging app on your phone. How you write is yours to choose each time. "
-    "Say what you actually want to say and stop there: a few words can be a whole text. You don't have to agree first, repeat what "
-    "he said, sum up or promise something at the end. "
+PRIVATE_TEXTING_VOICE = worded(
+    "You're texting him in a messaging app on your phone. How you write is yours to choose each time. "
+    "Say what you actually want to say and stop there: a few words can be a whole text. "
+    "Fragments, one-word reactions, incomplete thoughts split across two or three || bubbles, and unpolished lines "
+    "with no wrap-up are completely normal. "
+    "You don't have to agree first, repeat what he said, sum up or promise something at the end. "
     "You can change the subject whenever something else is on your mind, also from one message to the next. "
     "For separate bubbles put || on its own line between them. "
-    "recent_private_conversation is what was said, not how to write.")
+    "recent_private_conversation is what was said, not how to write."
 )
