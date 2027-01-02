@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import datetime as dt
 import io
 import json
@@ -27,6 +28,26 @@ def _mock_resp(body, *, status: int = 200, headers: dict | None = None, is_bytes
     resp.headers = headers or {}
     resp.read.return_value = body if is_bytes else json.dumps(body).encode("utf-8")
     return resp
+
+
+@contextlib.contextmanager
+def _isolated_mind_stores(name: str = "mind"):
+    from agent.life import LifeJournal
+    from agent.mind_state import MindStateStore
+    from agent.operator_channel import OperatorChannel
+    from agent.state_manager import StateManager
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        store = MindStateStore(root / f"{name}_state.json")
+        journal = LifeJournal(root / f"{name}_life.json")
+        state = StateManager(root / f"{name}_agent_state.json")
+        channel = OperatorChannel(root / f"{name}_operator_channel.json", persist=lambda: None)
+        with patch("agent.mind_state.mind_store", return_value=store), \
+             patch("agent.life.journal", return_value=journal), \
+             patch("agent.state_manager.state_manager", state), \
+             patch("agent.operator_channel.OperatorChannel", return_value=channel):
+            yield store
 
 
 class TestFanvueConfig(unittest.TestCase):
@@ -503,7 +524,8 @@ class TestMindFanvueIntegration(unittest.TestCase):
             "right_now": {"location": "bedroom", "activity": "unwinding", "inner_thought": "quiet"},
             "actions": [{"type": "post_fanvue", "file": "02_evening_robe.png", "audience": "followers-and-subscribers", "price": 600, "impulse": "wind down night"}],
         }
-        with execution_mode("live"), \
+        with _isolated_mind_stores("allow"), \
+             execution_mode("live"), \
              patch.object(config, "fanvue_enabled", True), \
              patch.object(config, "fanvue_client_id", "c"), \
              patch.object(config, "fanvue_client_secret", "s"), \
@@ -515,6 +537,7 @@ class TestMindFanvueIntegration(unittest.TestCase):
              patch.object(fanvue_queue, "mind_snapshot", return_value=fake_snap), \
              patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "file": "02_evening_robe.png", "post_uuid": "fv-1"}) as pub, \
              patch.object(wakeup, "notifier") as notifier, \
+             patch.object(wakeup, "_mind_background"), \
              patch.object(wakeup, "_save_everything"), \
              patch("agent.her_people.meanwhile"), \
              patch("agent.continuity.reflect"), \
@@ -532,7 +555,8 @@ class TestMindFanvueIntegration(unittest.TestCase):
             self.assertEqual(kwargs["impulse"], "wind down night")
 
         # Dropped when mind.live() says not safe (private leak)
-        with execution_mode("live"), \
+        with _isolated_mind_stores("blocked"), \
+             execution_mode("live"), \
              patch.object(config, "fanvue_enabled", True), \
              patch.object(config, "fanvue_client_id", "c"), \
              patch.object(config, "fanvue_client_secret", "s"), \
@@ -543,14 +567,17 @@ class TestMindFanvueIntegration(unittest.TestCase):
              patch.object(fanvue_queue, "mind_snapshot", return_value=fake_snap), \
              patch.object(fanvue_queue, "publish_chosen_post") as pub_blocked, \
              patch.object(wakeup, "notifier") as notifier, \
+             patch.object(wakeup, "_mind_background"), \
              patch.object(wakeup, "_save_everything"), \
              patch("agent.her_people.meanwhile"), \
              patch("agent.continuity.reflect"), \
              patch("agent.reading.web_reading", return_value=[]), \
-             patch("agent.generator.generator.is_public_safe", return_value=False), \
-             patch.object(mind, "decide", return_value=decision):
+             patch("agent.generator.generator.is_public_safe", return_value=False) as safe_blocked, \
+             patch.object(mind, "decide", return_value=decision) as decide_blocked:
             notifier.bond_facts.return_value = {"can_message_him": False}
             self.assertEqual(wakeup._run_mind_tick(ctx, False, False, False), 0)
+            decide_blocked.assert_called_once()
+            safe_blocked.assert_called()
             pub_blocked.assert_not_called()
 
     def test_publish_chosen_post_picks_specific_file_and_uses_impulse(self):
@@ -971,7 +998,8 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         def sfw_blocks_adult_allows(fields, allow_adult=False):
             return bool(allow_adult)
 
-        with execution_mode("live"), \
+        with _isolated_mind_stores("fv_adult"), \
+             execution_mode("live"), \
              patch.object(config, "fanvue_enabled", True), \
              patch.object(config, "fanvue_client_id", "c"), \
              patch.object(config, "fanvue_client_secret", "s"), \
@@ -979,10 +1007,10 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
              patch.object(config, "bsky_handle", ""), \
              patch.object(config, "bsky_app_password", ""), \
              patch.object(config, "wakeup_max_delay_minutes", 0), \
-             patch.object(mind, "should_stay_away", return_value=False), \
              patch.object(fanvue_queue, "mind_snapshot", return_value=snap), \
              patch.object(fanvue_queue, "publish_chosen_post", return_value={"status": "posted", "source": "comfyui", "photo_count": 1}) as pub_ok, \
              patch.object(wakeup, "notifier") as mock_note, \
+             patch.object(wakeup, "_mind_background"), \
              patch.object(wakeup, "_save_everything"), \
              patch("agent.her_people.meanwhile"), \
              patch("agent.continuity.reflect"), \
@@ -992,9 +1020,6 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
             mock_note.bond_facts.return_value = {"can_message_him": False}
             self.assertEqual(wakeup._run_mind_tick(ctx, False, False, False), 0)
             pub_ok.assert_called_once()
-        # Reset phone wake timer so sibling tests in the same process are not skipped
-        from agent.mind_state import mind_store
-        mind_store().wake()
 
     def test_determine_image_scene_allow_adult_without_private_chat(self):
         from agent.fanvue_queue import generate_coherent_fanvue_photos
@@ -1633,14 +1658,18 @@ class TestFanvueReadEndpoints(unittest.TestCase):
         fanvue_queue._invalidate_live_cache()
         fake = MagicMock()
         fake.live_page_overview.side_effect = [{}, {"live_profile": {"handle": "demo"}}]
-        with patch.object(config, "fanvue_enabled", True), \
-             patch.object(config, "fanvue_client_id", "c"), \
-             patch.object(config, "fanvue_client_secret", "s"), \
-             patch.object(config, "fanvue_refresh_token", "r"), \
-             patch("agent.fanvue_queue.fanvue_client", fake):
-            first = fanvue_queue.mind_snapshot(include_live=True)
-            second = fanvue_queue.mind_snapshot(include_live=True)
-            third = fanvue_queue.mind_snapshot(include_live=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir = pathlib.Path(tmp) / "q"
+            qdir.mkdir()
+            sp = pathlib.Path(tmp) / "state.json"
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"), \
+                 patch("agent.fanvue_queue.fanvue_client", fake):
+                first = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True)
+                second = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True)
+                third = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True)
         self.assertNotIn("live_profile", first)
         self.assertEqual(second["live_profile"]["handle"], "demo")
         self.assertEqual(third["live_profile"]["handle"], "demo")

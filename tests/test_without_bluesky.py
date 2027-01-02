@@ -94,21 +94,35 @@ class TestOneRun(NoAccount):
 class TestAWholeWakeup(NoAccount):
     def test_nothing_on_the_way_reaches_for_bluesky(self):
         from agent.bsky_client import BlueskyClient
-        from agent.mind_state import mind_store
+        from agent.life import LifeJournal
+        from agent.mind_state import MindStateStore
+        from agent.operator_channel import OperatorChannel
+        from agent.state_manager import StateManager
         for name in ("xrpc_get", "_xrpc_post_raw", "authenticate"):
             self.use(patch.object(BlueskyClient, name, side_effect=AssertionError("asked Bluesky")))
         decision = {"right_now": {"location": "the kitchen", "activity": "making tea", "inner_thought": "quiet"},
                     "actions": [{"type": "message_him", "impulse": "tea"}, {"type": "post", "impulse": "tea is ready, finally"}]}
-        with execution_mode("live"), contextlib.redirect_stdout(io.StringIO()) as out, patch.object(wakeup, "notifier") as notifier, \
-             patch.object(wakeup, "_save_everything"), patch.object(wakeup, "_mind_background"), patch.object(config, "wakeup_max_delay_minutes", 0), \
-             patch("agent.her_people.meanwhile"), patch("agent.continuity.reflect"), patch.object(mind, "decide", return_value=decision), \
-             patch.object(generator, "is_public_safe", return_value=True), patch("agent.reading.web_reading", return_value=[]):
-            notifier.bond_facts.return_value = dict(BOND)
-            notifier.reach_out.return_value = True
-            self.assertEqual(wakeup._run_mind_tick(self.ctx, False, False, False), 0)
-        notifier.reach_out.assert_called_once()
-        self.assertNotIn("asked Bluesky", out.getvalue())
-        self.assertEqual(mind_store().load()["recent_stream"][-1]["did"], ["message_him"])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            store = MindStateStore(root / "mind_state.json")
+            journal = LifeJournal(root / "life.json")
+            state = StateManager(root / "agent_state.json")
+            channel = OperatorChannel(root / "operator_channel.json", persist=lambda: None)
+            with execution_mode("live"), contextlib.redirect_stdout(io.StringIO()) as out, \
+                 patch("agent.mind_state.mind_store", return_value=store), \
+                 patch("agent.life.journal", return_value=journal), \
+                 patch("agent.state_manager.state_manager", state), \
+                 patch("agent.operator_channel.OperatorChannel", return_value=channel), \
+                 patch.object(wakeup, "notifier") as notifier, \
+                 patch.object(wakeup, "_save_everything"), patch.object(wakeup, "_mind_background"), patch.object(config, "wakeup_max_delay_minutes", 0), \
+                 patch("agent.her_people.meanwhile"), patch("agent.continuity.reflect"), patch.object(mind, "decide", return_value=decision), \
+                 patch.object(generator, "is_public_safe", return_value=True), patch("agent.reading.web_reading", return_value=[]):
+                notifier.bond_facts.return_value = dict(BOND)
+                notifier.reach_out.return_value = True
+                self.assertEqual(wakeup._run_mind_tick(self.ctx, False, False, False), 0)
+            notifier.reach_out.assert_called_once()
+            self.assertNotIn("asked Bluesky", out.getvalue())
+            self.assertEqual(store.load()["recent_stream"][-1]["did"], ["message_him"])
 
 
 class TestWhatIsHeld(NoAccount):
