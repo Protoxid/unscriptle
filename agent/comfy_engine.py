@@ -112,6 +112,7 @@ _COMFY_NEG_BASE = (
 )
 _COMFY_NEG_SOLO = "duplicate person, multiple people"
 _COMFY_NEG_NO_PHONE = "phone in hand, holding phone, visible smartphone, smartphone in hand, phone screen, camera in hand, smartphone in foreground, phone propped on bed, phone on furniture"
+_COMFY_NEG_MIRROR_ONE_PHONE = "two phones, multiple phones, second phone, extra phone, holding two phones"
 _COMFY_NEG_ASYMMETRY = (
     "symmetrical composition, centered frontal pose, standing square to camera, level horizon, "
     "studio catalog pose, tripod photo, external photographer, mirrored symmetry, dead-center framing"
@@ -123,7 +124,9 @@ def build_comfy_negative_extra(*, is_selfie: bool, face_in_photo: bool = True, t
     parts = [_COMFY_NEG_BASE]
     if is_selfie:
         parts.append(_COMFY_NEG_SOLO)
-        if taken_mode != "mirror":
+        if taken_mode == "mirror":
+            parts.append(_COMFY_NEG_MIRROR_ONE_PHONE)
+        else:
             parts.append(_COMFY_NEG_NO_PHONE)
         if not face_in_photo:
             parts.append(_COMFY_NEG_ASYMMETRY)
@@ -491,11 +494,14 @@ _TOP_DOWN_POV_RE = re.compile(
 )
 
 
+_BURIED_UNDER_COVERS_RE = re.compile(
+    r"(?i)\b(?:buried|wrapped|tucked|curled\s+up)\s+(?:up\s+)?(?:under|in)\s+(?:a\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:duvet|blanket|comforter|quilt)\b"
+)
+
+
 def _should_apply_body_anchor(scene_text: str) -> bool:
-    """Skip explicit body-proportion tokens under loose/bulky clothing so diffusion models do not cut holes in garments."""
-    if _FORM_FITTING_OR_REVEALING_RE.search(scene_text or ""):
-        return True
-    return not bool(_LOOSE_COVERING_RE.search(scene_text or ""))
+    """Apply body proportions on clothed and revealing selfies; skip only when buried under bedding."""
+    return not bool(_BURIED_UNDER_COVERS_RE.search(scene_text or ""))
 
 
 def build_comfy_prompt_text(
@@ -585,7 +591,7 @@ def build_comfy_prompt_text(
                 lead = f"front-camera phone selfie at arm's length, {solo_cue}, {_without_phone(clean)}"
         parts.append(lead)
         clean_anchor = strip_ai_buzzwords(body_anchor or "")
-        if use_lora and clean_anchor and clean_anchor.lower() not in clean.lower() and _should_apply_body_anchor(f"{clean} {looks_natural}"):
+        if use_lora and clean_anchor and clean_anchor.lower() not in clean.lower() and _should_apply_body_anchor(clean):
             parts.append(clean_anchor)
         expr_clean = strip_ai_buzzwords(expression or "") if (is_selfie and face_in_photo) else ""
         if expr_clean:

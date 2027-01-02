@@ -54,6 +54,38 @@ class LooksTest(unittest.TestCase):
         self.assertNotIn("SECRET-LOOK", self.scene({"scarf": None}))
         self.assertNotIn("SECRET-LOOK", self.call.call_args.args[1])
 
+    def test_stale_other_room_and_unworn_clothes_looks_are_dropped(self):
+        self.scene({"living room": "grey fabric sofa and heater", "bedroom": "cream walls and white bed"}, private=True)
+        self.scene({"oversized cream knit": "Oversized cream chunky knit sweater", "cream knit shorts": "Cream ribbed knit shorts"}, private=True)
+        raw = json.dumps({
+            "description": "Bedroom mirror, standing turned sideways, bare from the waist up, wearing black thermal leggings",
+            "is_selfie": True,
+            "location": None,
+            "place": "Seoul",
+            "wearing": "black thermal leggings",
+            "wearing_in_frame": "black thermal leggings",
+            "looks": {
+                "bedroom": None,
+                "living room": None,
+                "oversized cream knit": None,
+                "cream knit shorts": None,
+            },
+        })
+        with patch.object(generator, "_call_operator_llm", return_value=(raw, "m")):
+            out = generator.determine_image_scene("mirror", build_environment_context(), image_kind="selfie", private_only=True)
+        self.assertIn("cream walls and white bed", out)
+        self.assertNotIn("grey fabric sofa", out)
+        self.assertNotIn("chunky knit sweater", out)
+        self.assertNotIn("ribbed knit shorts", out)
+
+    def test_remember_looks_truncates_on_word_or_comma_boundary(self):
+        long_val = "Small bedroom with cream painted walls, pale wood floor, bed against the inner wall, white cotton bedding, one wardrobe door blocked by the bed, dusty old biscuit tin of buttons sitting in the far corner"
+        self.scene({"bedroom": long_val}, private=True)
+        saved = self.journal.private_details()["how_bedroom_looks"]["value"]
+        self.assertLessEqual(len(saved), 200)
+        self.assertFalse(saved.endswith("butto"))
+        self.assertFalse(saved.endswith("of"))
+
 
 class ChatTest(unittest.TestCase):
     PHOTO = {"inbound": "a photo of your scarf?", "reply": "here", "when": "2 minutes ago",

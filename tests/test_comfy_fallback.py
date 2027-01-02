@@ -1297,19 +1297,17 @@ class TestComfyFallbackOrder(unittest.TestCase):
         self.assertIn("front-camera phone selfie at arm's length", out)
         self.assertNotIn("held in one hand", out)
 
-    def test_body_anchor_skipped_for_loose_covering_garments_and_kept_for_fitted_or_ordinary(self):
+    def test_body_anchor_kept_for_clothed_and_fitted_and_skipped_only_when_buried(self):
         from agent.comfy_engine import build_comfy_prompt_text
         from agent.visual_identity import LOOKS
 
         anchor = "curvy hourglass figure, large full bust"
         for scene in (
-            "sitting on a sofa wearing an oversized cream chunky knit sweater",
-            "walking outside in a hoodie",
-            "standing on the street in a wool coat",
+            "buried under a thick white duvet at night",
             "curled up under a white duvet at night",
-            "sitting on a grey sofa" + LOOKS + "clothes: oversized cream chunky knit sweater",
+            "wrapped in a blanket on the sofa",
         ):
-            with self.subTest(loose=scene):
+            with self.subTest(buried=scene):
                 out = build_comfy_prompt_text(
                     scene,
                     is_selfie=True,
@@ -1320,6 +1318,11 @@ class TestComfyFallbackOrder(unittest.TestCase):
                 self.assertNotIn(anchor, out)
 
         for scene in (
+            "sitting on a sofa wearing an oversized cream chunky knit sweater",
+            "walking outside in a hoodie",
+            "standing on the street in a wool coat",
+            "sitting on the bed edge in a grey cardigan over charcoal turtleneck, duvet half off behind",
+            "sitting on a grey sofa" + LOOKS + "clothes: oversized cream chunky knit sweater; duvet: white duvet",
             "wearing a white lace bralette on bed",
             "wearing a fitted satin camisole in warm light",
             "wearing a cropped sweater over a lace bra",
@@ -1339,6 +1342,14 @@ class TestComfyFallbackOrder(unittest.TestCase):
                     body_anchor=anchor,
                 ).lower()
                 self.assertIn(anchor, out)
+
+    def test_mirror_negative_extra_blocks_two_phones(self):
+        from agent.comfy_engine import build_comfy_negative_extra
+
+        neg = build_comfy_negative_extra(is_selfie=True, face_in_photo=True, taken_mode="mirror").lower()
+        self.assertIn("two phones", neg)
+        self.assertIn("multiple phones", neg)
+        self.assertNotIn("holding phone", neg)
 
     def test_how_taken_distinguishes_body_propped_from_phone_set_down(self):
         from agent.visual_identity import how_taken
