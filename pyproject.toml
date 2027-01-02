@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unscriptle"
-version = "0.7.1"
+version = "0.7.2"
 description = "An autonomous, openly artificial character that runs locally with encrypted memory, Telegram chat, Bluesky, Fanvue, and image generation."
 readme = "README.md"
 requires-python = ">=3.11"

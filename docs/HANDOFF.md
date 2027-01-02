@@ -1,6 +1,6 @@
 # Handoff
 
-State on 2 January 2027 (version 0.7.1). Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
+State on 2 January 2027 (version 0.7.2). Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
 
 ## In short
 

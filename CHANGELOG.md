@@ -4,6 +4,11 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.7.2 - 2027-01-02
+
+- Isolated `MindStateStore`, `LifeJournal`, `StateManager`, `OperatorChannel`, and `_mind_background` in `tests/test_fanvue.py` and `tests/test_without_bluesky.py` wakeup tests (plus temp queue/state paths for live-cache tests), fixing cross-test state leakage that failed `test_without_bluesky` and `test_engagement_improvements` when run in the same worker process
+- Added explicit `decide` and `is_public_safe` assertions to the blocked-privacy subcase of `test_wakeup_executes_mind_chosen_post_fanvue_and_skips_blind_background_posting` so it cannot silently pass via `should_stay_away`
+
 ## 0.7.1 - 2027-01-02
 
 - Expanded `mypy` type checking in CI across `agent/contracts.py`, `agent/app_context.py`, `agent/net_utils.py`, `agent/media_utils.py`, `agent/prompts`, `agent/habits.py`, `agent/voice.py`, `agent/diagnostics.py`, and `studio/presets.py`
