@@ -171,6 +171,51 @@ class TestWhatIsFound(GuardCase):
         (self.dir / "private_life.json").write_text("{broken", encoding="utf-8")
         self.assertEqual(privacy_guard.find("a quiet evening"), "unavailable")
 
+    def test_internal_scene_scaffolding_in_photo_shows_does_not_flag_unrelated_scene(self):
+        self.channel.update(
+            "1",
+            inbound="send a photo",
+            reply="here",
+            ack_sent=True,
+            stage="done",
+            directive={},
+            result={
+                "photo_shows": (
+                    "Sitting on the sofa. What things in the picture look like: "
+                    "clothes, as far as the frame shows them: oversized grey sweater; "
+                    "sofa: wearing the dark green corduroy sweater behind the hidden studio door"
+                )
+            },
+        )
+        for n in range(2, 10):
+            self.said("ok", "ok", key=str(n))
+
+        unrelated = (
+            "Standing by the window. What things in the picture look like: "
+            "clothes, as far as the frame shows them: white lace top"
+        )
+        self.assertEqual(privacy_guard.find(unrelated, ordered=True), "")
+        self.assertEqual(privacy_guard.find(unrelated, ordered=False), "")
+
+        # Real leaked phrase or private name inside photo_shows is STILL caught.
+        self.assertEqual(
+            privacy_guard.find("wearing the dark green corduroy sweater behind the hidden studio door", ordered=True),
+            "phrase",
+        )
+        self.assertEqual(
+            privacy_guard.find("wearing the dark green corduroy sweater behind the hidden studio door", ordered=False),
+            "phrase",
+        )
+        self.journal.change_life("2026-12-16", "cat", "a grey cat named Miso", private=True)
+        self.assertEqual(
+            privacy_guard.find(
+                "Standing by the window with Miso. What things in the picture look like: "
+                "clothes, as far as the frame shows them: white lace top",
+                ordered=True,
+            ),
+            "name",
+        )
+
 
 class SendingCase(GuardCase):
     """Nothing is frozen, sent, logged or paid for once something private is found."""

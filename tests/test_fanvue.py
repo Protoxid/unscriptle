@@ -1481,6 +1481,139 @@ class TestFanvueReadEndpoints(unittest.TestCase):
         notifier.report_to_operator.assert_called_once()
         self.assertIn("12 followers", notifier.report_to_operator.call_args.args[2])
 
+    def test_fanvue_set_not_blocked_by_internal_looks_scaffolding_in_private_history(self):
+        from agent.continuity import ContinuityStore
+        from agent.fanvue_queue import publish_chosen_post
+        from agent.life import LifeJournal
+        from agent.mind_state import MindStateStore
+        from agent.operator_channel import OperatorChannel
+
+        ctx = build_environment_context()
+        ctx.circadian_phase = "evening"
+        with tempfile.TemporaryDirectory() as tmp:
+            vdir = pathlib.Path(tmp)
+            qdir = vdir / "q"
+            qdir.mkdir()
+            state_path = vdir / "fanvue_state.json"
+            journal = LifeJournal(vdir / "life.json")
+            mind_st = MindStateStore(vdir / "mind_state.json")
+            channel = OperatorChannel(vdir / "operator_channel.json", persist=lambda: None)
+            continuity = ContinuityStore(vdir / "continuity.json")
+            channel.update(
+                "1",
+                inbound="send a photo",
+                reply="here",
+                ack_sent=True,
+                stage="done",
+                directive={},
+                result={
+                    "photo_shows": (
+                        "Sitting on bed. What things in the picture look like: "
+                        "clothes, as far as the frame shows them: oversized grey sweater; "
+                        "secret_prop: velvet curtain behind the locked cedar wardrobe door"
+                    )
+                },
+            )
+            for n in range(2, 10):
+                channel.update(str(n), inbound="ok", reply="ok", ack_sent=True, stage="done", directive={})
+
+            fake_gen = MagicMock()
+            fake_gen.determine_image_scene.return_value = (
+                "Lounging near neutral wall. What things in the picture look like: "
+                "clothes, as far as the frame shows them: white lace bralette"
+            )
+            fake_gen.last_scene = {"is_selfie": True, "aspect": "3:4", "place": "Seoul", "expression": "soft smile", "light": "warm lamp"}
+            fake_gen.review_image.return_value = (True, "clean frame")
+            fake_gen._call_llm.return_value = ("quiet evening set", "mock")
+
+            fake_client = MagicMock()
+            fake_client.upload_media.side_effect = ["m-1", "m-2"]
+            fake_client.create_post.return_value = {"uuid": "p-set"}
+            fake_client.last_outcome = "completed"
+
+            with patch("agent.life.journal", return_value=journal), \
+                 patch("agent.mind_state.mind_store", return_value=mind_st), \
+                 patch("agent.operator_channel.OperatorChannel", return_value=channel), \
+                 patch("agent.continuity.ContinuityStore", return_value=continuity), \
+                 patch("agent.vault.vault.vault_dir", vdir), \
+                 patch("agent.private_prompts._load", return_value={}), \
+                 patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"):
+                res = publish_chosen_post(
+                    ctx,
+                    photos=2,
+                    scene_idea="lace set by the wall",
+                    ordered=True,
+                    client=fake_client,
+                    gen=fake_gen,
+                    note=MagicMock(),
+                    queue_dir=qdir,
+                    state_path=state_path,
+                    comfy_available=True,
+                    comfy_fn=lambda *a, **k: (b"img", "p", "id", "comfy"),
+                )
+                self.assertEqual(res["status"], "posted")
+                self.assertEqual(res["photo_count"], 2)
+
+                # Genuine leaked phrase is still held back.
+                fake_gen.determine_image_scene.return_value = (
+                    "Standing by the velvet curtain behind the locked cedar wardrobe door. "
+                    "What things in the picture look like: clothes, as far as the frame shows them: white lace bralette"
+                )
+                held = publish_chosen_post(
+                    ctx,
+                    photos=2,
+                    scene_idea="lace set",
+                    ordered=True,
+                    client=fake_client,
+                    gen=fake_gen,
+                    note=MagicMock(),
+                    queue_dir=qdir,
+                    state_path=state_path,
+                    comfy_available=True,
+                    comfy_fn=lambda *a, **k: (b"img", "p", "id", "comfy"),
+                )
+                self.assertEqual(held["status"], "held_back")
+
+    def test_mind_valid_actions_normalizes_empty_strings_for_fanvue(self):
+        from agent import mind
+
+        bond = {"can_message_him": False}
+        limits = {"can_post": False, "can_photo": False, "can_fanvue": True, "fanvue_files": ["01_morning_lace.png"]}
+        decision = {
+            "actions": [
+                {
+                    "type": "post_fanvue",
+                    "photos": 2,
+                    "scene_idea": "soft neutral bedroom lace set",
+                    "file": "",
+                    "audience": "",
+                    "publish_at": "   ",
+                    "price": None,
+                    "impulse": "two quick ones",
+                }
+            ]
+        }
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch.object(config, "bsky_handle", ""), \
+             patch.object(config, "bsky_app_password", ""):
+            chosen = mind.valid_actions(decision, {}, limits, bond)
+            self.assertEqual(len(chosen), 1)
+            self.assertIsNone(chosen[0]["fanvue"]["file"])
+            self.assertIsNone(chosen[0]["fanvue"]["audience"])
+            self.assertIsNone(chosen[0]["fanvue"]["publish_at"])
+            for bad in (
+                {"type": "post_fanvue", "audience": "everyone", "impulse": "hi"},
+                {"type": "post_fanvue", "price": 200, "impulse": "hi"},
+                {"type": "post_fanvue", "file": "missing.png", "impulse": "hi"},
+            ):
+                self.assertEqual(mind.valid_actions({"actions": [bad]}, {}, limits, bond), [], bad)
+
 
 if __name__ == "__main__":
     unittest.main()

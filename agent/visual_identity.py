@@ -158,6 +158,7 @@ def build_image_prompt(
     hair: Optional[str] = None,
     face_in_photo: bool = True,
     light: Optional[str] = None,
+    include_body_ref: Optional[bool] = None,
 ) -> str:
     """
     Synthesizes a short, natural phone-snapshot prompt for the Kie.ai image models.
@@ -174,7 +175,17 @@ def build_image_prompt(
     mood_str = f", {mood}" if mood else ""
     if is_selfie and not face_in_photo:
         return _close_up_prompt(clean_scene, mood_str, location_ref, light=light) + " " + place_setting(place)
-    return _snapshot_prompt(clean_scene, mood_str, is_selfie, location_ref, shot, hair, light=light, taken_mode=taken_mode).rstrip() + " " + place_setting(place)
+    return _snapshot_prompt(
+        clean_scene,
+        mood_str,
+        is_selfie,
+        location_ref,
+        shot,
+        hair,
+        light=light,
+        taken_mode=taken_mode,
+        include_body_ref=include_body_ref,
+    ).rstrip() + " " + place_setting(place)
 
 
 def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref: bool, *, body: bool = True) -> str:
@@ -286,13 +297,15 @@ def how_taken(scene: str) -> str:
 
 def _snapshot_prompt(clean_scene: str, mood_str: str, is_selfie: bool, location_ref: bool,
                      shot: Optional[ShotVariant] = None, hair: Optional[str] = None,
-                     light: Optional[str] = None, taken_mode: Optional[str] = None) -> str:
+                     light: Optional[str] = None, taken_mode: Optional[str] = None,
+                     include_body_ref: Optional[bool] = None) -> str:
     if is_selfie:
         mode = taken_mode or how_taken(clean_scene)
         shown_scene = _without_phone(clean_scene) if (taken_mode is None and mode == "in hand") else clean_scene
+        body = (mode != "in hand") if include_body_ref is None else bool(include_body_ref)
         return (
             worded(_SEEN_FROM[mode].format(name=NAME)) + f"{shown_scene}{mood_str}. "
-            + _selfie_look(shot, hair, location_ref, body=(mode != "in hand"))
+            + _selfie_look(shot, hair, location_ref, body=body)
             + _phone_picture(light) + _SELFIE_SKIN_LINE
         )
     return (
@@ -380,4 +393,15 @@ def _not_a_selfie(scene: str) -> str:
 
 # Between the scene and how her things in it look. What a photo is (mirror, close-up, phone) is read from the scene alone.
 LOOKS = ". What things in the picture look like: "
+CLOTHES_LOOK_PREFIX = "clothes, as far as the frame shows them: "
+_SCENE_SCAFFOLDING_RE = re.compile(
+    r"(?i)(?:\.\s*)?what things in the picture look like:\s*|clothes,\s*as far as the frame shows them:\s*"
+)
+
+
+def split_scene_scaffolding(text: str) -> list[str]:
+    """Split scene text at internal code-generated look labels without dropping any real content words."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    return [part.strip() for part in _SCENE_SCAFFOLDING_RE.split(text) if part and part.strip()]
 

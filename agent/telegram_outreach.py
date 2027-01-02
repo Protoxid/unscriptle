@@ -19,7 +19,7 @@ ALERTS = {
     "operator_command_interrupted":"An operator command was interrupted. Review its delivery receipts before issuing another request.",
     "operator_command_unconfirmed":"The requested action was not confirmed. It will not be retried automatically. Check the delivery state before requesting a retry.",
     "model_unavailable":"Language model selection failed repeatedly. Check OpenRouter credentials, model configuration, or budget holds; no social action was taken.",
-    "private_detail_held":"A Bluesky text was held back: it contained something that is only in private records, or those could not be read. It was not sent. /health shows how often.",
+    "private_detail_held":"An outgoing text was held back: it contained something that is only in private records, or those could not be read. It was not sent. /health shows how often.",
     "daemon_failing":"The always-on process runs, but its wakeups keep failing. Check its log.",
     "backup_failing":worded("The encrypted backup to the state branch keeps failing. She goes on; check the server's access to GitHub."),
     "telegram_other_reader":"Another program is reading this bot's messages, such as a GitHub run or the Telegram watcher. Only one may.",

@@ -30,8 +30,20 @@ class TestProviderContracts(unittest.TestCase):
         self.assertEqual(payload["input"]["resolution"], "1K")
         self.assertEqual(payload["input"]["quality"], "medium")
         self.assertEqual(payload["input"]["background"], "opaque")
+        self.assertEqual(payload["input"]["moderation"], "low")
         self.assertIsNone(image)
         self.assertEqual(engine.last_outcome, "rejected")
+
+    def test_gpt_image_omits_background_above_1k(self):
+        engine = ImageEngine(api_key="dummy")
+        with patch.object(config, "kie_resolution", "2K"), \
+             patch("agent.image_engine.urllib.request.urlopen", return_value=response({"code": 422, "data": {}})) as request:
+            engine.generate_image("a chair", is_selfie=False, dry_run=False)
+        payload = json.loads(request.call_args.args[0].data)
+        self.assertEqual(payload["model"], "gpt-image-2-6/sunburst-text-to-image")
+        self.assertEqual(payload["input"]["resolution"], "2K")
+        self.assertEqual(payload["input"]["moderation"], "low")
+        self.assertNotIn("background", payload["input"])
 
     def test_selfie_uses_exact_documented_i2i_route(self):
         engine = ImageEngine(api_key="dummy")
@@ -47,6 +59,7 @@ class TestProviderContracts(unittest.TestCase):
         self.assertEqual(payload["input"]["resolution"], "1K")
         self.assertEqual(payload["input"]["quality"], "medium")
         self.assertEqual(payload["input"]["background"], "opaque")
+        self.assertEqual(payload["input"]["moderation"], "low")
         self.assertIsNone(image)
         self.assertEqual(engine.last_outcome, "rejected")
 
@@ -319,11 +332,67 @@ def _image_response(data: bytes):
 
 
 class TestSeedreamFallback(unittest.TestCase):
+    def test_mirror_selfie_refusal_retries_gpt_face_only_before_seedream(self):
+        engine = ImageEngine(api_key="dummy")
+        engine.reservation_id = "res-retry"
+        replies = [
+            response({"code": 200, "data": {"taskId": "gpt_1"}}),
+            response({"code": 200, "data": {
+                "state": "fail",
+                "failCode": "400",
+                "failMsg": "Your request was rejected as a result of our safety system.",
+            }}),
+            response({"code": 200, "data": {"taskId": "gpt_2"}}),
+            response({"code": 200, "data": {
+                "state": "success",
+                "resultJson": json.dumps({"resultUrls": ["https://example.com/gpt_2.png"]}),
+            }}),
+            _image_response(b"gpt-face-only"),
+        ]
+        with patch.object(config, "comfyui_url", ""), \
+             patch("agent.image_engine.get_or_upload_reference", side_effect=["https://example.com/a1", "https://example.com/c5", "https://example.com/shot"]), \
+             patch("agent.image_engine.urllib.request.urlopen", side_effect=replies) as req, \
+             patch("agent.image_engine.time.sleep"), \
+             patch("agent.budget_manager.budget_manager.mark_submitted") as mark_submitted, \
+             patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
+            image, prompt, error = engine.generate_image("morning mirror selfie", is_selfie=True, aspect="3:4", dry_run=False)
+
+        self.assertEqual(image, b"gpt-face-only")
+        self.assertIsNone(error)
+        self.assertTrue(prompt)
+        self.assertEqual(engine.last_outcome, "completed")
+        self.assertEqual(engine.last_task_id, "gpt_2")
+        self.assertEqual(engine.last_model, "gpt-image-2-6/sunburst-image-to-image")
+
+        create_payloads = [
+            json.loads(c.args[0].data)
+            for c in req.call_args_list
+            if getattr(c.args[0], "full_url", "").endswith("/api/v1/jobs/createTask")
+        ]
+        self.assertEqual(len(create_payloads), 2)
+        self.assertEqual(create_payloads[0]["model"], "gpt-image-2-6/sunburst-image-to-image")
+        self.assertEqual(create_payloads[0]["input"]["input_urls"], ["https://example.com/a1", "https://example.com/shot", "https://example.com/c5"])
+        self.assertEqual(create_payloads[1]["model"], "gpt-image-2-6/sunburst-image-to-image")
+        self.assertEqual(create_payloads[1]["input"]["input_urls"], ["https://example.com/a1", "https://example.com/shot"])
+        self.assertNotIn("body proportions", create_payloads[1]["input"]["prompt"])
+        self.assertEqual(
+            [c.args for c in mark_submitted.call_args_list],
+            [("res-retry", "gpt_1"), ("res-retry", ""), ("res-retry", "gpt_2")],
+        )
+        reconcile.assert_called_once()
+        self.assertEqual(reconcile.call_args.kwargs.get("model"), "gpt-image-2-6/sunburst-image-to-image")
+
     def test_selfie_refusal_during_polling_falls_back_to_seedream_i2i(self):
         engine = ImageEngine(api_key="dummy")
         engine.reservation_id = "res-selfie"
         replies = [
             response({"code": 200, "data": {"taskId": "gpt_1"}}),
+            response({"code": 200, "data": {
+                "state": "fail",
+                "failCode": "400",
+                "failMsg": "Your request was rejected as a result of our safety system.",
+            }}),
+            response({"code": 200, "data": {"taskId": "gpt_2"}}),
             response({"code": 200, "data": {
                 "state": "fail",
                 "failCode": "400",
@@ -336,7 +405,8 @@ class TestSeedreamFallback(unittest.TestCase):
             }}),
             _image_response(b"seedream-bytes"),
         ]
-        with patch("agent.image_engine.get_or_upload_reference", side_effect=["https://example.com/a1", "https://example.com/c5", "https://example.com/shot"]), \
+        with patch.object(config, "comfyui_url", ""), \
+             patch("agent.image_engine.get_or_upload_reference", side_effect=["https://example.com/a1", "https://example.com/c5", "https://example.com/shot"]), \
              patch("agent.image_engine.urllib.request.urlopen", side_effect=replies) as req, \
              patch("agent.image_engine.time.sleep"), \
              patch("agent.budget_manager.budget_manager.mark_submitted") as mark_submitted, \
@@ -355,9 +425,11 @@ class TestSeedreamFallback(unittest.TestCase):
             for c in req.call_args_list
             if getattr(c.args[0], "full_url", "").endswith("/api/v1/jobs/createTask")
         ]
-        self.assertEqual(len(create_payloads), 2)
+        self.assertEqual(len(create_payloads), 3)
         self.assertEqual(create_payloads[0]["model"], "gpt-image-2-6/sunburst-image-to-image")
-        sd = create_payloads[1]
+        self.assertEqual(create_payloads[1]["model"], "gpt-image-2-6/sunburst-image-to-image")
+        self.assertEqual(create_payloads[1]["input"]["input_urls"], ["https://example.com/a1", "https://example.com/shot"])
+        sd = create_payloads[2]
         self.assertEqual(sd["model"], "seedream/5-5-image-to-image")
         self.assertEqual(sd["input"]["image_urls"], ["https://example.com/a1", "https://example.com/shot", "https://example.com/c5"])
         self.assertEqual(sd["input"]["size"], "1K")
@@ -370,7 +442,7 @@ class TestSeedreamFallback(unittest.TestCase):
 
         self.assertEqual(
             [c.args for c in mark_submitted.call_args_list],
-            [("res-selfie", "gpt_1"), ("res-selfie", ""), ("res-selfie", "sd_1")],
+            [("res-selfie", "gpt_1"), ("res-selfie", ""), ("res-selfie", "gpt_2"), ("res-selfie", ""), ("res-selfie", "sd_1")],
         )
         reconcile.assert_called_once()
         self.assertEqual(reconcile.call_args.kwargs.get("model"), "seedream/5-5-image-to-image")

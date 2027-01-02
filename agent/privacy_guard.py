@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 
 from .life import _COMMON
 from .memory_index import _SMALL_WORDS
+from .visual_identity import split_scene_scaffolding
 
 RUN_WORDS, RUN_WORDS_KOREAN, RUN_TELLING = 7, 5, 5  # a shared run: at least this many words, and telling ones among them
 ORDER_TURNS = 6  # what an order to post something may draw on
@@ -197,7 +198,9 @@ def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
         r.keep_names(his_names(str(turn.get("inbound") or "")))
     for turn in turns[:-ORDER_TURNS] if ordered else turns:
         res = turn.get("result") or {}
-        r.texts += _strings([turn.get("inbound"), [e.get("first") for e in _dicts(turn.get("edits") or [])], turn.get("reply"), res.get("told"), res.get("photo_shows")])
+        r.texts += _strings([turn.get("inbound"), [e.get("first") for e in _dicts(turn.get("edits") or [])], turn.get("reply"), res.get("told")])
+        for ps in _strings(res.get("photo_shows")):
+            r.texts.extend(split_scene_scaffolding(ps))
     r.texts += _strings([channel.get("outreach"), channel.get("notes"), (channel.get("him_now") or {}).get("sense")])
     for coming in _dicts(channel.get("his_dates") or []):
         r.texts.append(str(coming.get("what") or ""))

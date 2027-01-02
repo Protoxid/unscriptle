@@ -16,7 +16,7 @@ from .llm_transport import _encode_review_image_data_url, parse_json_object
 from .memory_store import memory_store
 from .private_writing import _directive_history
 from .public_writing import _current_age
-from .visual_identity import LOOKS, _without_phone, has_face_cue, how_taken, is_body_closeup_without_face, strip_ai_buzzwords
+from .visual_identity import CLOTHES_LOOK_PREFIX, LOOKS, _without_phone, has_face_cue, how_taken, is_body_closeup_without_face, strip_ai_buzzwords
 
 
 def _home_matches_reference_rooms(home: str) -> bool:
@@ -84,7 +84,7 @@ def _short(text: str, most: int, at: str = " ") -> str:
 def _looks_text(looks, saved: dict, wearing=None) -> str:
     """How the things she named for this photo look, in words for whoever draws it."""
     known = {_thing(name): look for name, look in saved.items()}
-    lines = [f"clothes, as far as the frame shows them: {wearing}"] if wearing else []
+    lines = [f"{CLOTHES_LOOK_PREFIX}{wearing}"] if wearing else []
     for name, look in looks.items() if isinstance(looks, dict) else ():
         look = look.strip() if isinstance(look, str) and look.strip() else known.get(_thing(name))
         if look:

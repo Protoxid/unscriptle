@@ -806,6 +806,8 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
             if instruction_attempt(impulse):
                 continue
             chosen_file = action.get("file")
+            if isinstance(chosen_file, str) and not chosen_file.strip():
+                chosen_file = None
             allowed_files = limits.get("fanvue_files")
             if chosen_file is not None:
                 if not isinstance(chosen_file, str) or (allowed_files is not None and chosen_file not in allowed_files):
@@ -819,9 +821,13 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
             photos_n = raw_photos if type(raw_photos) is int and 1 <= raw_photos <= 3 else 1
             text_only = action.get("text_only") is True
             publish_at = action.get("publish_at")
-            if publish_at is not None and not isinstance(publish_at, str):
+            if isinstance(publish_at, str) and not publish_at.strip():
+                publish_at = None
+            elif publish_at is not None and not isinstance(publish_at, str):
                 publish_at = None
             audience = action.get("audience")
+            if isinstance(audience, str) and not audience.strip():
+                audience = None
             if audience is not None and audience not in VALID_AUDIENCES:
                 continue
             price = action.get("price")

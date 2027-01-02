@@ -24,6 +24,7 @@ from .fanvue_client import VALID_AUDIENCES, fanvue_client
 from .persona import NAME, PICTURES
 from .private_prompts import private_prompt
 from .storage import read_json, write_json
+from .visual_identity import split_scene_scaffolding
 
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 DEFAULT_QUEUE_DIR = PICTURES / "fanvue_queue"
@@ -288,7 +289,9 @@ def generate_coherent_fanvue_photos(
         if not scene_desc:
             return [], "scene_unavailable", earlier_scenes
 
-        screened_text = "\n".join(str(x) for x in (scene_desc, scene.get("place"), scene.get("expression"), scene.get("light")) if x)
+        screened_text = "\n".join(
+            [*split_scene_scaffolding(scene_desc), *(str(x) for x in (scene.get("place"), scene.get("expression"), scene.get("light")) if x)]
+        )
         if privacy_guard.screen(screened_text, ordered=ordered, dry_run=dry_run):
             return [], "held_back", earlier_scenes
 

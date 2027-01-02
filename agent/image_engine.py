@@ -97,8 +97,11 @@ def _build_task_input(model: str, prompt: str, aspect: str, ref_urls: List[str])
         "prompt": prompt,
         "aspect_ratio": aspect,
         "resolution": config.kie_resolution,
-        "background": "opaque",
     }
+    if str(config.kie_resolution or "1K").strip().upper() == "1K":
+        task_input["background"] = "opaque"
+    if _is_gpt_image_model(model):
+        task_input["moderation"] = "low"
     if config.kie_quality:
         task_input["quality"] = config.kie_quality
     if ref_urls and "image-to-image" in model_lower:
@@ -463,7 +466,9 @@ class ImageEngine:
 
         # 1. Identity references for selfies: a1 face, the shot's expression/angle reference, c5 body
         # The whole-body picture makes a selfie from her own hand a far one, head to toe.
-        ref_urls: List[str] = self._identity_reference_urls(shot, how_taken(scene_description) != "in hand") if with_face else []
+        want_body_ref = with_face and how_taken(scene_description) != "in hand"
+        ref_urls: List[str] = self._identity_reference_urls(shot, want_body_ref) if with_face else []
+        face_only_ref_urls: List[str] = list(ref_urls[:-1]) if (want_body_ref and len(ref_urls) >= 2) else []
         if part_of_her:
             body = get_or_upload_reference(BODY_PATH, self.api_key)
             ref_urls = [body] if body else []
@@ -479,6 +484,8 @@ class ImageEngine:
                                         face_in_photo=face_in_photo, light=light)
         if loc_url:
             ref_urls.append(loc_url)
+            if face_only_ref_urls:
+                face_only_ref_urls.append(loc_url)
         use_i2i = bool(ref_urls)
         model = config.kie_image_model if use_i2i else config.kie_pov_model
 
@@ -505,6 +512,7 @@ class ImageEngine:
             and _is_refusal(self.last_fail_code, self.last_fail_msg or err or "")
         ):
             from . import diagnostics
+            refusal_note = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
             diagnostics.count("image_refusal")
             reservation = getattr(self, "reservation_id", None)
             fallback_counted = False
@@ -512,7 +520,7 @@ class ImageEngine:
                 from .comfy_engine import generate_via_comfyui
                 diagnostics.count("image_fallback")
                 fallback_counted = True
-                print(f"[Kie ImageEngine] {model} refused the request; trying local ComfyUI before Seedream.")
+                print(f"[Kie ImageEngine] {model} refused ({refusal_note}); trying local ComfyUI before Seedream.")
                 comfy_bytes, comfy_prompt, comfy_id, comfy_label = generate_via_comfyui(
                     scene_description,
                     aspect=aspect,
@@ -538,11 +546,42 @@ class ImageEngine:
                             details="local comfyui completion; no API cost",
                             request_id=comfy_id,
                         )
-            fallback_model = "" if img_bytes else _fallback_model_for(model, use_i2i=use_i2i)
+            if not img_bytes and face_only_ref_urls:
+                print(f"[Kie ImageEngine] {model} refused ({refusal_note}); retrying {model} without body reference.")
+                self.last_task_id = ""
+                if reservation:
+                    from .budget_manager import budget_manager
+                    mgr = getattr(self, "budget_mgr", None) or budget_manager
+                    mgr.mark_submitted(reservation, "")
+                face_only_prompt = build_image_prompt(
+                    scene_description,
+                    mood=mood,
+                    is_selfie=is_selfie,
+                    location_ref=bool(loc_path),
+                    place=place,
+                    shot=shot,
+                    hair=hair,
+                    face_in_photo=face_in_photo,
+                    light=light,
+                    include_body_ref=False,
+                )
+                face_only_payload = {
+                    "model": model,
+                    "input": _build_task_input(model, face_only_prompt, aspect, face_only_ref_urls),
+                }
+                self.last_model = model
+                img_bytes, prompt_used, err = self._submit_and_poll_task(face_only_payload, model, face_only_prompt)
+                refusal_note = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
+            still_soft_refusal = (
+                not img_bytes
+                and self.last_outcome == "rejected"
+                and _is_refusal(self.last_fail_code, self.last_fail_msg or err or "")
+            )
+            fallback_model = _fallback_model_for(model, use_i2i=use_i2i) if still_soft_refusal else ""
             if fallback_model:
                 if not fallback_counted:
                     diagnostics.count("image_fallback")
-                print(f"[Kie ImageEngine] {model} refused the request; falling back to {fallback_model}.")
+                print(f"[Kie ImageEngine] {model} refused ({refusal_note}); falling back to {fallback_model}.")
                 self.last_task_id = ""
                 if reservation:
                     from .budget_manager import budget_manager
