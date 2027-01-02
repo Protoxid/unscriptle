@@ -86,6 +86,12 @@ class LooksTest(unittest.TestCase):
         self.assertFalse(saved.endswith("butto"))
         self.assertFalse(saved.endswith("of"))
 
+    def test_scene_prompt_forbids_forcing_chat_props_into_background(self):
+        self.scene({}, private=True)
+        system = self.call.call_args.args[0]
+        self.assertIn("do NOT force previously mentioned objects", system)
+        self.assertIn("background context only", system)
+
 
 class ChatTest(unittest.TestCase):
     PHOTO = {"inbound": "a photo of your scarf?", "reply": "here", "when": "2 minutes ago",

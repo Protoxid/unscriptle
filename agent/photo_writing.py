@@ -288,6 +288,8 @@ class PhotoWriting:
             "Avoid AI photography buzzwords (photorealistic, cinematic, 8k, bokeh, raw photo, dslr, editorial, studio lighting, golden hour). "
             "1. Follow any specific subject in the caption or hint. "
             "2. Stay consistent with where you are and what you are doing (where_she_is_now if given, environment, today_in_her_life, continuity). "
+            "Treat where_she_is_now, today_in_her_life, continuity, and recent_private_conversation as background context only: "
+            "do NOT force previously mentioned objects, clutter, or activity props onto the floor, shelves, or background unless this specific shot is about them or the caption/hint asks for them. "
             "3. No real brand or shop names, and no exact text on signs, packaging or notes. "
             "Whoever draws the picture knows nothing about your life, so say what each thing in it is and how it looks, "
             "the way her_life describes it if it does. "
