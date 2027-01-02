@@ -10,9 +10,9 @@ No vault imports or state rewrites: also usable by the workflow's final step.
 Git stderr is classified, never printed (it may contain authenticated URLs).
 """
 import os
-from pathlib import Path
 import subprocess
 import time
+from pathlib import Path
 
 from . import places
 

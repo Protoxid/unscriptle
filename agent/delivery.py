@@ -1,12 +1,13 @@
 """Durable action outbox. Ambiguous DM delivery is held for reconciliation."""
 from __future__ import annotations
+
 import hashlib
 import os
 import secrets
 import threading
 import time
-from .storage import read_json, write_json, file_lock
 
+from .storage import file_lock, read_json, write_json
 
 _tid_lock = threading.Lock()
 _tid_last = 0
@@ -181,6 +182,7 @@ def recover_delivery(*, include_bluesky: bool = True):
                 outbox.update(key, accounted=True)
         elif endpoint == "chat.bsky.convo.sendMessage" and item["status"] != "delivered":
             from datetime import timedelta
+
             from .context_engine import parse_utc
             prepared_dt = parse_utc(payload.get("_prepared_at"))
             cutoff = prepared_dt - timedelta(seconds=60) if prepared_dt is not None else None

@@ -2,19 +2,20 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from .persona import worded
 from .config import config
 from .net_utils import is_pre_connect_error
+from .persona import worded
 
 
-def _jwt_expiry(token: Optional[str]) -> float:
+def _jwt_expiry(token: str | None) -> float:
     """Decode the ``exp`` claim of a JWT without signature verification; returns 0.0 when unavailable."""
     if not token or not isinstance(token, str):
         return 0.0
@@ -35,9 +36,9 @@ class BskyTransport:
 
     def __init__(
         self,
-        handle: Optional[str] = None,
-        app_password: Optional[str] = None,
-        dry_run: Optional[bool] = None,
+        handle: str | None = None,
+        app_password: str | None = None,
+        dry_run: bool | None = None,
     ):
         self.handle = handle or config.bsky_handle
         self.app_password = app_password or config.bsky_app_password
@@ -46,14 +47,14 @@ class BskyTransport:
         if self.handle and "." not in self.handle:
             self.handle = f"{self.handle}.bsky.social"
 
-        self.jwt: Optional[str] = None
-        self.refresh_jwt: Optional[str] = None
+        self.jwt: str | None = None
+        self.refresh_jwt: str | None = None
         self._jwt_exp: float = 0.0
         self._session_handle: str = ""
-        self.did: Optional[str] = None
+        self.did: str | None = None
         self.dm_available: bool = True  # Track if app password has DM permission
-        self._did_cache: Dict[str, Optional[str]] = {}
-        self._saved_feed_uris: Optional[List[str]] = None
+        self._did_cache: dict[str, str | None] = {}
+        self._saved_feed_uris: list[str] | None = None
         self.held_back: str = ""  # why the last text was not sent: see agent/privacy_guard.py
 
     def _session_valid(self, margin: float = 120.0) -> bool:
@@ -147,7 +148,7 @@ class BskyTransport:
         return self.authenticate()
 
     # --- XRPC Helpers ---
-    def xrpc_get(self, endpoint: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def xrpc_get(self, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         if not self.ensure_session():
             return {}
         qs = urllib.parse.urlencode(params or {}, doseq=True)
@@ -161,10 +162,8 @@ class BskyTransport:
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
                 body = ""
-                try:
+                with contextlib.suppress(Exception):
                     body = e.read().decode("utf-8", errors="replace")
-                except Exception:
-                    pass
                 if attempt == 0 and self._is_expired_token(e, body) and (self.refresh_session() or self.authenticate()):
                     continue
                 print(f"[BlueskyClient XRPC GET] {endpoint} HTTPError {e.code}")
@@ -197,12 +196,12 @@ class BskyTransport:
         except Exception as error:
             print(f"[Canon] Not checked: {type(error).__name__}")
 
-    def lookup_record(self, saved: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def lookup_record(self, saved: dict[str, Any]) -> dict[str, Any] | None:
         """Look up a previously prepared ATProto record by its frozen repo/collection/rkey."""
         found = self.xrpc_get("com.atproto.repo.getRecord", {k: saved[k] for k in ("repo", "collection", "rkey")})
         return found if found.get("uri") else None
 
-    def xrpc_post(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def xrpc_post(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
         from .runtime import may_publish
         if self.dry_run or not may_publish():
             return {"simulated": True}
@@ -225,7 +224,7 @@ class BskyTransport:
             return Outbox().send(key, endpoint, payload, self._xrpc_post_raw, self.lookup_record, idempotent=True)
         return self._xrpc_post_raw(endpoint, payload)
 
-    def _xrpc_post_raw(self, endpoint: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def _xrpc_post_raw(self, endpoint: str, payload: dict[str, Any]) -> dict[str, Any]:
         from .delivery import NOT_SENT
         if not self.ensure_session():
             return NOT_SENT
@@ -244,10 +243,8 @@ class BskyTransport:
                     return json.loads(raw) if raw.strip() else {"success": True}
             except urllib.error.HTTPError as e:
                 body = ""
-                try:
+                with contextlib.suppress(Exception):
                     body = e.read().decode("utf-8", errors="replace")
-                except Exception:
-                    pass
                 if attempt == 0 and self._is_expired_token(e, body) and (self.refresh_session() or self.authenticate()):
                     continue
                 print(f"[BlueskyClient XRPC POST] {endpoint} HTTPError {e.code}")
@@ -263,10 +260,10 @@ class BskyTransport:
     def chat_xrpc(
         self,
         endpoint: str,
-        params: Optional[Dict[str, Any]] = None,
-        payload: Optional[Dict[str, Any]] = None,
+        params: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,
         method: str = "GET",
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Routes chat.bsky.convo.* requests with the required atproto-proxy header."""
         from .delivery import NOT_SENT
         from .runtime import may_publish
@@ -298,10 +295,8 @@ class BskyTransport:
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
                 err_body = ""
-                try:
+                with contextlib.suppress(Exception):
                     err_body = e.read().decode("utf-8", errors="replace")
-                except Exception:
-                    pass
                 if attempt == 0 and self._is_expired_token(e, err_body) and (self.refresh_session() or self.authenticate()):
                     continue
                 if e.code in (400, 401, 403) and (

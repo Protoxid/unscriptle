@@ -65,7 +65,7 @@ class WearingTest(unittest.TestCase):
         self.assertEqual((self.on(), self.on(private=False)), (DRESS, None))
 
     def test_her_day_knows_what_she_has_on_but_not_what_is_private(self):
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         self.assertIsNone(mind._wearing(self.store.load(), now))
         self.store.put_on(HOODIE)
         self.assertEqual(mind._wearing(self.store.load(), now)["what"], HOODIE)
@@ -210,7 +210,7 @@ class WearingTest(unittest.TestCase):
         self.assertIn(DRESS, privacy_guard._collect(True, False).public)
 
     def test_clothes_put_on_since_a_forgotten_moment_go(self):
-        cut = dt.datetime.now(dt.timezone.utc)
+        cut = dt.datetime.now(dt.UTC)
         self.store.put_on(HOODIE, private=True)
         forget.moments(self.store, cut - dt.timedelta(hours=1))
         self.assertIsNone(self.on())

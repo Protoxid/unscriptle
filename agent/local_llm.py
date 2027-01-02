@@ -11,7 +11,8 @@ import json
 import re
 import time
 import urllib.request
-from typing import Any, Dict, Iterable, List, Optional
+from collections.abc import Iterable
+from typing import Any
 from urllib.parse import urlsplit
 
 LOCAL = "local/"
@@ -24,7 +25,7 @@ SILENT_FOR = 30  # and a server that did not answer is left alone
 ENOUGH = 32_768  # tokens a model should be loaded with: her decisions come with much of her life
 SHORTEST_TOKEN = 5  # characters; no usual text has longer tokens than this on average
 _NAMES_AT_HOME = (".local", ".lan", ".home", ".internal", ".home.arpa", ".localhost")
-_seen: Dict[str, tuple] = {}
+_seen: dict[str, tuple] = {}
 
 
 def is_local(model: Any) -> bool:
@@ -36,9 +37,9 @@ def bare(model: str) -> str:
     return str(model or "").strip().removeprefix(LOCAL)
 
 
-def in_turn(models: Iterable[str]) -> List[str]:
+def in_turn(models: Iterable[str]) -> list[str]:
     """The models to try, in order. After a local one only local ones follow."""
-    order: List[str] = []
+    order: list[str] = []
     for model in dict.fromkeys(m for m in models if m):
         if is_local(model) or not any(is_local(m) for m in order):
             order.append(model)
@@ -67,13 +68,13 @@ def address(given: Any) -> str:
     return f"{parts.scheme}://{where}{f':{port}' if port else ''}{parts.path.rstrip('/') or '/v1'}"
 
 
-def needs_openrouter(env: Dict[str, str]) -> bool:
+def needs_openrouter(env: dict[str, str]) -> bool:
     """Whether any step still runs at OpenRouter with these settings."""
     everywhere = bool((env.get("LOCAL_LLM_MODEL") or "").strip())
     return any(not is_local(env[name]) if (env.get(name) or "").strip() else not everywhere and name != "REPLY_TEXT_MODEL" for name in ROLES)
 
 
-def used(env: Dict[str, str]) -> List[str]:
+def used(env: dict[str, str]) -> list[str]:
     """The local models these settings name, by the server's own names."""
     named = [env.get("LOCAL_LLM_MODEL") or ""] + [env.get(name) or "" for name in ROLES if is_local(env.get(name))]
     return list(dict.fromkeys(bare(n) for n in named if bare(n)))
@@ -81,7 +82,7 @@ def used(env: Dict[str, str]) -> List[str]:
 
 # --- What a server says about itself ---
 
-def _ask(url: str, body: Optional[dict] = None) -> Optional[dict]:
+def _ask(url: str, body: dict | None = None) -> dict | None:
     request = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=3) as answer:
@@ -91,12 +92,12 @@ def _ask(url: str, body: Optional[dict] = None) -> Optional[dict]:
         return None
 
 
-def _rows(found: Optional[dict], name: str) -> List[dict]:
+def _rows(found: dict | None, name: str) -> list[dict]:
     rows = (found or {}).get(name)
     return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
 
 
-def look(url: str) -> Optional[Dict[str, Any]]:
+def look(url: str) -> dict[str, Any] | None:
     """{app, url, models: [{id, sees, context}]}, or None when nobody answers. ``context``: tokens it can hold as it is loaded now; None is unknown."""
     root = url.removesuffix("/v1")
     studio = _rows(_ask(root + "/api/v0/models"), "data")
@@ -120,7 +121,7 @@ def look(url: str) -> Optional[Dict[str, Any]]:
     return {"app": "", "url": url, "models": [{"id": name, "sees": None, "context": None} for name in listed]}
 
 
-def find(also: str = "") -> List[Dict[str, Any]]:
+def find(also: str = "") -> list[dict[str, Any]]:
     """The servers that answer: at the usual places, and at the address given."""
     return [found for found in (look(url) for url in dict.fromkeys(filter(None, (address(also), *USUAL)))) if found]
 
@@ -129,12 +130,12 @@ def forget() -> None:
     _seen.clear()
 
 
-def called(models: List[Dict[str, Any]], name: str) -> Optional[Dict[str, Any]]:
+def called(models: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
     """The model with this name. Ollama lists one that was named without a tag as NAME:latest."""
     return next((m for wanted in (name, name + ":latest") for m in models if m["id"] == wanted), None)
 
 
-def about(model: str, fresh: bool = False) -> Dict[str, Any]:
+def about(model: str, fresh: bool = False) -> dict[str, Any]:
     """{sees, context} of a local model, as far as its server says. Never asks offline."""
     from .config import config
     from .context_engine import _is_offline_or_test
@@ -150,7 +151,7 @@ def about(model: str, fresh: bool = False) -> Dict[str, Any]:
     return called(models, bare(model)) or (models[0] if len(models) == 1 else {})  # a server with one model answers with it, whatever it is called
 
 
-def facts(model: str) -> Dict[str, Any]:
+def facts(model: str) -> dict[str, Any]:
     """The same facts as agent/model_catalog.py has about a model at OpenRouter."""
     return {"input_per_m": 0.0, "output_per_m": 0.0, "long_prompt": [], "keeps_an_hour": False, "thinks": False, "levels": [], "default_level": None,
             "temperature": True, "sees": about(model).get("sees") is True}

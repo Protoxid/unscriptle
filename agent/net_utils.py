@@ -10,10 +10,7 @@ _UNREACHABLE_ERRNOS = frozenset({errno.ENETUNREACH, errno.EHOSTUNREACH})
 
 def is_connection_refused(exc: BaseException) -> bool:
     """Return True when an exception or its URLError reason is ConnectionRefusedError."""
-    for candidate in (exc, getattr(exc, "reason", None)):
-        if isinstance(candidate, ConnectionRefusedError):
-            return True
-    return False
+    return any(isinstance(candidate, ConnectionRefusedError) for candidate in (exc, getattr(exc, "reason", None)))
 
 
 def is_pre_connect_error(exc: BaseException) -> bool:

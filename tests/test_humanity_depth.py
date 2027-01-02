@@ -12,8 +12,8 @@ from agent.life import LifeJournal
 from agent.memory_store import MemoryStore
 from agent.notifier import OperatorNotifier
 from agent.operator_channel import OperatorChannel
-from agent.state_manager import AgentState, StateManager
-from agent.voice import OWN_POST_VOICE, PRIVATE_TEXTING_VOICE, VOICE
+from agent.state_manager import StateManager
+from agent.voice import VOICE
 
 
 def _ctx(phase="morning", hours_idle=1.0):
@@ -78,9 +78,9 @@ class TestUnansweredOutreachAndAntiDisclaimers(unittest.TestCase):
             root = pathlib.Path(tmp)
             sm = StateManager(root / "state.json")
             chan = OperatorChannel(root / "operator_channel.json")
-            old_ts = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=10)).isoformat()
+            old_ts = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=10)).isoformat()
             chan.record("outreach", "k1", {"sent": True, "sent_at": old_ts, "date": "2026-12-15", "message": "hey"})
-            chan.record("turns", "1", {"ack_sent": True, "created_at": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=12)).isoformat()})
+            chan.record("turns", "1", {"ack_sent": True, "created_at": (dt.datetime.now(dt.UTC) - dt.timedelta(hours=12)).isoformat()})
 
             notifier = OperatorNotifier()
             her_choice = [({"stung": 0.4}, "he's quiet again", "private")]
@@ -108,12 +108,13 @@ class TestUnansweredOutreachAndAntiDisclaimers(unittest.TestCase):
                 generator.appraise_moment({"world": "rain"}, _ctx())
             self.assertNotIn("SECRET", call.call_args.args[0])
         # Causes saved as public before this rule existed are not shown either.
-        old = {"sad": {"level": 0.7, "cause": "SECRET old", "scope": "public", "at": dt.datetime.now(dt.timezone.utc).isoformat()}}
+        old = {"sad": {"level": 0.7, "cause": "SECRET old", "scope": "public", "at": dt.datetime.now(dt.UTC).isoformat()}}
         self.assertNotIn("SECRET", emotions.describe(old, "public"))
         self.assertIn("a cat", emotions.describe(emotions.feel({}, "amused", 0.6, "a cat", "public"), "public"))
 
     def test_telegram_prompt_has_one_mood_and_no_details_he_already_heard(self):
         import dataclasses
+
         from agent.generator import generator
         ctx = dataclasses.replace(_ctx(), internal_state_desc="- Current feeling: STALE even")
         snap = {"today": {"mood": "STALE steady", "moments": [

@@ -5,10 +5,10 @@ tests/test_notifier.py — Unit Tests for Telegram Operator Escalation & OpenRou
 import json
 import pathlib
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock, patch
 
 from agent.config import config
-from agent.generator import ContentGenerator, generator
+from agent.generator import generator
 from agent.memory_store import memory_store
 from agent.notifier import OperatorNotifier, notifier
 
@@ -17,7 +17,9 @@ class TestTelegramSendErrors(unittest.TestCase):
     """An unconfirmed send holds every action, so the log must say which error it was (never the text)."""
 
     def send_failing_with(self, error):
-        import contextlib, io, urllib.error
+        import contextlib
+        import io
+
         from agent.runtime import execution_mode
         outbox = MagicMock()
         outbox.return_value.send.side_effect = lambda key, endpoint, payload, transport, *a, **k: transport(endpoint, payload)
@@ -36,7 +38,8 @@ class TestTelegramSendErrors(unittest.TestCase):
         self.assertIn("TimeoutError", self.send_failing_with(TimeoutError("timed out")))
 
     def test_a_connection_error_names_its_reason(self):
-        import socket, urllib.error
+        import socket
+        import urllib.error
         line = self.send_failing_with(urllib.error.URLError(socket.gaierror("name resolution")))
         self.assertIn("URLError", line)
         self.assertIn("gaierror", line)
@@ -44,8 +47,8 @@ class TestTelegramSendErrors(unittest.TestCase):
 
 class TestTelegramNotifier(unittest.TestCase):
     def setUp(self):
-        import tempfile
         import shutil
+        import tempfile
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.orig_ctx_file = memory_store.recent_context_file
         self.test_ctx_file = pathlib.Path(self.tmp_dir.name) / "recent_context.json"
@@ -187,17 +190,22 @@ class TestTelegramNotifier(unittest.TestCase):
         mock_resp.read.return_value = json.dumps(fake_updates).encode("utf-8")
         mock_resp.__enter__.return_value = mock_resp
 
-        with patch("urllib.request.urlopen", return_value=mock_resp):
-            with patch.object(self.notifier, "bot_token", "fake_bot_token"):
-                with patch.object(config, "telegram_bot_token", "fake_bot_token"):
-                    with patch.object(self.notifier, "operator_handle", "test_operator"), patch.object(config, "telegram_chat_id", "999999999"):
-                        messages = self.notifier.get_operator_messages(dry_run=False)
-                        self.assertEqual(len(messages), 1)
-                        self.assertEqual(messages[0]["from"], "test_operator")
-                        self.assertEqual(messages[0]["text"], "hey mira, how are you feeling today?")
+        with (
+            patch("urllib.request.urlopen", return_value=mock_resp),
+            patch.object(self.notifier, "bot_token", "fake_bot_token"),
+            patch.object(config, "telegram_bot_token", "fake_bot_token"),
+            patch.object(self.notifier, "operator_handle", "test_operator"),
+            patch.object(config, "telegram_chat_id", "999999999"),
+        ):
+            messages = self.notifier.get_operator_messages(dry_run=False)
+            self.assertEqual(len(messages), 1)
+            self.assertEqual(messages[0]["from"], "test_operator")
+            self.assertEqual(messages[0]["text"], "hey mira, how are you feeling today?")
 
     def test_stranger_only_updates_are_acknowledged_without_logging_identity(self):
-        import contextlib, io
+        import contextlib
+        import io
+
         from agent.memory_store import memory_store
         fake_updates = {"ok": True, "result": [{"update_id": 9001, "message": {
             "message_id": 1, "from": {"username": "stranger_hacker", "id": 4242}, "chat": {"id": 4242}, "text": "hi"}}]}
@@ -219,6 +227,7 @@ class TestTelegramNotifier(unittest.TestCase):
     def test_fetched_updates_are_confirmed_with_telegram(self):
         """After queuing, getUpdates is called at the next offset so the watcher stops seeing them."""
         import tempfile
+
         from agent.memory_store import memory_store
         from agent.vault import vault
         fake_updates = {"ok": True, "result": [{"update_id": 9001, "message": {
@@ -252,15 +261,17 @@ class TestTelegramNotifier(unittest.TestCase):
             "chat_id": "999999999",
             "text": "did you have your barley tea yet?",
         }]
-        with patch.object(self.notifier, "get_operator_messages", return_value=fake_msg):
-            with patch.object(self.notifier, "send_telegram_message", return_value=True) as mock_send:
-                with patch.object(generator, "generate_operator_reply", return_value=("yes, my human. barley tea is ready on the counter.", "mock")):
-                    count = self.notifier.process_operator_inbox(ctx, dry_run=True)
-                    self.assertEqual(count, 1)
-                    mock_send.assert_called_once()
-                    reply = mock_send.call_args[0][0]
-                    self.assertIn("my human", reply)
-                    self.assertNotIn("!", reply)
+        with (
+            patch.object(self.notifier, "get_operator_messages", return_value=fake_msg),
+            patch.object(self.notifier, "send_telegram_message", return_value=True) as mock_send,
+            patch.object(generator, "generate_operator_reply", return_value=("yes, my human. barley tea is ready on the counter.", "mock")),
+        ):
+            count = self.notifier.process_operator_inbox(ctx, dry_run=True)
+            self.assertEqual(count, 1)
+            mock_send.assert_called_once()
+            reply = mock_send.call_args[0][0]
+            self.assertIn("my human", reply)
+            self.assertNotIn("!", reply)
 
     def test_determine_image_scene_is_empty_when_the_model_fails(self):
         from agent.context_engine import build_environment_context
@@ -307,15 +318,17 @@ class TestTelegramNotifier(unittest.TestCase):
             "topic_hint": "publish a post about roasted barley tea",
         }
 
-        with patch.object(generator, "generate_post", return_value=("autumn evening in seongsu flat", "mock")):
-            with patch.object(self.notifier, "send_telegram_message", return_value=True) as mock_tg:
-                res = self.notifier.execute_operator_directive(directive, ctx, dry_run=True)
-                self.assertTrue(res.get("success"))
-                self.assertEqual(res.get("action_type"), "PUBLISH_TEXT_POST")
-                mock_tg.assert_called_once()
-                confirm_text = mock_tg.call_args[0][0]
-                self.assertIn("done.", confirm_text)
-                self.assertIn("bsky.app/profile/", confirm_text)
+        with (
+            patch.object(generator, "generate_post", return_value=("autumn evening in seongsu flat", "mock")),
+            patch.object(self.notifier, "send_telegram_message", return_value=True) as mock_tg,
+        ):
+            res = self.notifier.execute_operator_directive(directive, ctx, dry_run=True)
+            self.assertTrue(res.get("success"))
+            self.assertEqual(res.get("action_type"), "PUBLISH_TEXT_POST")
+            mock_tg.assert_called_once()
+            confirm_text = mock_tg.call_args[0][0]
+            self.assertIn("done.", confirm_text)
+            self.assertIn("bsky.app/profile/", confirm_text)
 
     def test_process_operator_inbox_with_order(self):
         """process_operator_inbox must send immediate obedient acknowledgment, then execute and send confirmation."""
@@ -329,20 +342,22 @@ class TestTelegramNotifier(unittest.TestCase):
             "text": "/photo a portrait",
         }]
 
-        with patch.object(generator, "_call_llm", return_value=("yes, my human. taking the photo in the flat right now and putting it up on bluesky.", "mock")):
-            with patch.object(self.notifier, "get_operator_messages", return_value=fake_msg):
-                with patch.object(self.notifier, "send_telegram_message", return_value=True) as mock_send:
-                    with patch.object(self.notifier, "execute_operator_directive", return_value={"success": True}) as mock_exec:
-                        count = self.notifier.process_operator_inbox(ctx, dry_run=True)
-                        self.assertEqual(count, 1)
-                        # Immediate acknowledgment sent
-                        mock_send.assert_called_once()
-                        ack_msg = mock_send.call_args[0][0]
-                        self.assertIn("my human", ack_msg)
-                        # Directive executed
-                        mock_exec.assert_called_once()
-                        called_directive = mock_exec.call_args[0][0]
-                        self.assertEqual(called_directive.get("action_type"), "PUBLISH_IMAGE_POST")
+        with (
+            patch.object(generator, "_call_llm", return_value=("yes, my human. taking the photo in the flat right now and putting it up on bluesky.", "mock")),
+            patch.object(self.notifier, "get_operator_messages", return_value=fake_msg),
+            patch.object(self.notifier, "send_telegram_message", return_value=True) as mock_send,
+            patch.object(self.notifier, "execute_operator_directive", return_value={"success": True}) as mock_exec,
+        ):
+            count = self.notifier.process_operator_inbox(ctx, dry_run=True)
+            self.assertEqual(count, 1)
+            # Immediate acknowledgment sent
+            mock_send.assert_called_once()
+            ack_msg = mock_send.call_args[0][0]
+            self.assertIn("my human", ack_msg)
+            # Directive executed
+            mock_exec.assert_called_once()
+            called_directive = mock_exec.call_args[0][0]
+            self.assertEqual(called_directive.get("action_type"), "PUBLISH_IMAGE_POST")
 
 
 if __name__ == "__main__":

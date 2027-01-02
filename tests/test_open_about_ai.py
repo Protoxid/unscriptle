@@ -58,6 +58,7 @@ class TestOpenAboutAI(unittest.TestCase):
 
     def test_a_run_stays_off_bluesky_until_the_account_says_so(self):
         import inspect
+
         from agent import tick
         source = inspect.getsource(tick.run_tick)
         self.assertLess(source.index("open_about_ai"), source.index("recover_delivery"))

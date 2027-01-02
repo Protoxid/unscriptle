@@ -4,7 +4,6 @@ import unittest
 from unittest.mock import patch
 
 
-
 class TestCloseUps(unittest.TestCase):
     def test_scene_planner_names_the_place_and_does_not_furnish_it(self):
         from agent.generator import generator
@@ -46,6 +45,7 @@ class TestCloseUps(unittest.TestCase):
     def test_her_things_keep_the_look_she_gave_them_and_her_face_can_stay_out(self):
         import json
         import re
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-21"})()
         reply = json.dumps({
@@ -71,6 +71,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_public_photos_see_and_keep_only_public_life(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-21"})()
         reply = json.dumps({"description": "my cat asleep on the windowsill, no people", "is_selfie": False,
@@ -85,6 +86,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_scene_planner_infers_no_face_when_omitted_on_body_closeup(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-22"})()
         belly = json.dumps({
@@ -132,6 +134,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_scene_planner_coerces_headless_body_closeup_and_logs_safe_error_codes(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-22"})()
 
@@ -167,6 +170,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_llm_face_in_photo_true_is_overridden_on_body_closeup(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
         cases = [
@@ -196,6 +200,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_negated_face_wording_does_not_keep_face(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
         reply = json.dumps({
@@ -212,6 +217,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_closeup_cue_in_request_forces_no_face(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
         reply = json.dumps({
@@ -228,6 +234,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_coerces_is_selfie_false_on_body_closeup_even_without_face_flag(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
         reply = json.dumps({
@@ -270,6 +277,7 @@ class TestCloseUps(unittest.TestCase):
 
     def test_scene_planner_stores_grounded_light_and_strips_buzzwords(self):
         import json
+
         from agent.generator import generator
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: {}, "season": "winter", "date_display": "2026-12-23"})()
         reply = json.dumps({

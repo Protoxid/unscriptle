@@ -6,7 +6,6 @@ import datetime as dt
 import json
 import pathlib
 import urllib.request
-from typing import Optional
 
 from .config import DATA_DIR
 from .diagnostics import hidden
@@ -32,7 +31,7 @@ def _fetch(country: str, year: int) -> list:
 def _looked_up(country: str, year: int) -> dict:
     """{date: name} from the public list, asked once per country and year."""
     key = f"{country}-{year}"
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     if key in _failed and now - _failed[key] < RETRY_AFTER:
         return {}
     try:
@@ -51,7 +50,7 @@ def _looked_up(country: str, year: int) -> dict:
         return {}
 
 
-def on(day: dt.date, country: str) -> Optional[str]:
+def on(day: dt.date, country: str) -> str | None:
     """The holiday on ``day`` in the country (two-letter code), or None."""
     if not country:
         return None
@@ -65,7 +64,7 @@ def on(day: dt.date, country: str) -> Optional[str]:
     return " / ".join(n for n in names if n) or None
 
 
-def upcoming(day: dt.date, country: str, days_ahead: int = 3) -> Optional[str]:
+def upcoming(day: dt.date, country: str, days_ahead: int = 3) -> str | None:
     """The next holiday 1..days_ahead days away, or None (also when ``day`` is one)."""
     if on(day, country):
         return None

@@ -3,6 +3,7 @@
 The character runs in the background and holds a line to Studio: its standard input. When that closes it saves and ends by itself.
 Stop closes it, and so does the end of Studio, however that comes: nobody lives, or spends money, without a window that shows it.
 """
+import contextlib
 import os
 import pathlib
 import subprocess
@@ -11,6 +12,7 @@ import threading
 
 from agent.places import ENDS_WITH_STUDIO, MOVED, ROOT
 from agent.storage import LockBusy, file_lock
+
 from .store import Refused
 
 STUDIOS_OWN = ("PERSONA_MODE", "PERSONA_HOME")  # Studio itself is offline and for everybody; a character is neither
@@ -95,10 +97,8 @@ class Running:
     def launch(self, store, command, env) -> None:
         old = self._mine.get(store.data)
         if old and old["process"].stdin and not old["process"].stdin.closed:
-            try:
+            with contextlib.suppress(OSError):
                 old["process"].stdin.close()
-            except OSError:
-                pass
         with open(self._log(store), "wb") as log:
             # A console of its own (Windows) or a session of its own: Ctrl+C or closing Studio's window must not cut it off before it has saved.
             apart = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {"start_new_session": True}
@@ -116,10 +116,8 @@ class Running:
     def _ask(mine) -> None:
         mine["stop"] = True
         if mine["process"].stdin and not mine["process"].stdin.closed:
-            try:
+            with contextlib.suppress(OSError):
                 mine["process"].stdin.close()
-            except OSError:
-                pass
 
     def names(self) -> list:
         return [mine["name"] for mine in self._mine.values() if mine["process"].poll() is None]

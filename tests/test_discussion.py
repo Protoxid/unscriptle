@@ -1,19 +1,21 @@
 import datetime as dt
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
-from agent.discussion import ReferenceLibrary, grounded_draft, source_packet, fetch_page, safe_url, discovery_queries
-from agent.runtime import execution_mode
+
+from agent.discussion import ReferenceLibrary, discovery_queries, fetch_page, grounded_draft, safe_url, source_packet
 from agent.generator import ContentGenerator
+from agent.runtime import execution_mode
 from agent.validator import ContentValidator
+
 
 class TestDiscussion(unittest.TestCase):
 
     def test_discovery_receives_identity_and_public_activity_not_private_context(self):
-        from agent.memory_store import memory_store
         from agent.continuity import ContinuityStore
+        from agent.memory_store import memory_store
         with execution_mode("live"), patch.object(memory_store,"format_identity_prompt",return_value="Pilates instructor retraining"), \
              patch.object(memory_store,"get_recent_context",return_value={"posts":[{"text":"a public observation"}],"dms":[{"text":"PRIVATE SECRET"}]}), \
              patch.object(ContinuityStore,"context",return_value="public project") as context, \
@@ -26,7 +28,9 @@ class TestDiscussion(unittest.TestCase):
 
     def test_catalog_reference_available_without_leaking_private_research(self):
         source={"url":"https://www.unicode.org/faq/korean.html","topics":"hangul unicode jamo"}
-        catalog=patch("agent.discussion.CATALOG",[source]); catalog.start(); self.addCleanup(catalog.stop)
+        catalog = patch("agent.discussion.CATALOG", [source])
+        catalog.start()
+        self.addCleanup(catalog.stop)
         self.assertTrue(safe_url(source["url"]))
         self.assertFalse(safe_url(source["url"].replace("www.unicode.org","www.unicode.org.evil.test")))
         with patch("agent.discussion.ReferenceLibrary",return_value=self.lib), patch("agent.discussion.fetch_page",return_value=None) as fetch:
@@ -41,22 +45,24 @@ class TestDiscussion(unittest.TestCase):
             fetch.assert_not_called()
 
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.lib=ReferenceLibrary(Path(self.temp.name)/"refs.json")
         self.source={"id":"source1","url":"https://www.unicode.org/faq/korean.html",
                      "text":"Hangul syllables consist of jamo letters.","partial":False,
-                     "retrieved_at":dt.datetime.now(dt.timezone.utc).isoformat()}
+                     "retrieved_at":dt.datetime.now(dt.UTC).isoformat()}
     def draft(self, draft, review=None, sources=None, private=False):
         gen=ContentGenerator()
         values=[(json.dumps(draft),"mock"),(json.dumps(review or {"approved":True,"issue":"none"}),"mock")]*2  # a refusal is tried once more
-        with patch("agent.discussion.source_packet",return_value=sources or []) as packet, \
+        with patch("agent.discussion.source_packet", return_value=sources or []), \
              patch("agent.discussion.ReferenceLibrary",return_value=self.lib), \
              patch.object(gen,"_call_llm",side_effect=values) as call:
             result=grounded_draft(gen,"system","conversation",content_type="reply",private=private)
         return result,call,gen
     def test_social_fragment_needs_no_citation(self):
         result,call,_=self.draft({"text":"same","kind":"social","claims":[]})
-        self.assertEqual(result[0],"same"); self.assertEqual(call.call_count,2)
+        self.assertEqual(result[0], "same")
+        self.assertEqual(call.call_count, 2)
 
     def test_diagnostics_distinguish_failed_stages_without_exposing_text(self):
         cases = [
@@ -73,17 +79,21 @@ class TestDiscussion(unittest.TestCase):
     def test_supported_knowledge_stores_evidence(self):
         claim={"claim":"Hangul uses jamo.","source_id":"source1","quote":self.source["text"]}
         result,_,_=self.draft({"text":"hangul uses jamo.","kind":"knowledge","claims":[claim]},sources=[self.source])
-        self.assertTrue(result[0]); self.assertEqual(len(self.lib.load()["claims"]),1)
+        self.assertTrue(result[0])
+        self.assertEqual(len(self.lib.load()["claims"]), 1)
     def test_unknown_source_or_fabricated_quote_never_reaches_review(self):
         for source,quote in [("missing",self.source["text"]),("source1","this phrase is not in the source")]:
             result,call,_=self.draft({"text":"hangul uses jamo.","kind":"knowledge","claims":[{"claim":"test", "source_id":source,"quote":quote}]},sources=[self.source])
-            self.assertEqual(result[0],""); self.assertEqual(call.call_count,1)
+            self.assertEqual(result[0], "")
+            self.assertEqual(call.call_count, 1)
     def test_uncited_knowledge_rejected(self):
         result,call,_=self.draft({"text":"a factual claim","kind":"knowledge","claims":[]})
-        self.assertEqual(result[0],""); self.assertEqual(call.call_count,1)
+        self.assertEqual(result[0], "")
+        self.assertEqual(call.call_count, 1)
     def test_reviewer_can_reject_fact_disguised_as_social(self):
         result,_,gen=self.draft({"text":"an unsupported claim","kind":"social","claims":[]},{"approved":False,"issue":"unsupported"})
-        self.assertEqual(result[0],""); self.assertEqual(gen.last_discussion_status,"review_rejected")
+        self.assertEqual(result[0], "")
+        self.assertEqual(gen.last_discussion_status, "review_rejected")
     def test_review_unavailable_or_invalid_fails_closed(self):
         for verdict in ({"approved":"true","issue":"none"},{"approved":True,"issue":"advice"},{}):
             gen=ContentGenerator()
@@ -91,19 +101,23 @@ class TestDiscussion(unittest.TestCase):
                 self.assertEqual(grounded_draft(gen,"sys","prompt",content_type="reply")[0],"")
     def test_silence_is_not_rewritten(self):
         result,call,gen=self.draft({"text":"","kind":"silence","claims":[]})
-        self.assertEqual(result[0],""); self.assertEqual(call.call_count,1)
+        self.assertEqual(result[0], "")
+        self.assertEqual(call.call_count, 1)
         self.assertEqual(gen.last_discussion_status,"chosen_silence")
     def test_unprovided_link_rejected(self):
         result,call,_=self.draft({"text":"see https://invented.example/fact","kind":"social","claims":[]})
-        self.assertEqual(result[0],""); self.assertEqual(call.call_count,1)
+        self.assertEqual(result[0], "")
+        self.assertEqual(call.call_count, 1)
     def test_private_reply_does_not_write_shared_claims(self):
         claim={"claim":"Hangul uses jamo.","source_id":"source1","quote":self.source["text"]}
         self.draft({"text":"hangul uses jamo.","kind":"knowledge","claims":[claim]},sources=[self.source],private=True)
         self.assertFalse(self.lib.load()["claims"])
     def test_offline_and_private_research_never_fetch(self):
         with patch("agent.discussion.ReferenceLibrary",return_value=self.lib), patch("agent.discussion.fetch_page") as fetch:
-            with execution_mode("offline"): source_packet("hangul unicode")
-            with execution_mode("live"): source_packet("hangul unicode",private=True)
+            with execution_mode("offline"):
+                source_packet("hangul unicode")
+            with execution_mode("live"):
+                source_packet("hangul unicode", private=True)
             fetch.assert_not_called()
     def test_stale_sources_excluded(self):
         self.lib.save_source({**self.source,"retrieved_at":"2000-01-01T00:00:00+00:00"})
@@ -111,26 +125,34 @@ class TestDiscussion(unittest.TestCase):
     def test_correction_quarantines_source_and_refetch(self):
         self.lib.save_source(self.source)
         c={"claim":"Hangul uses jamo.","source_id":"source1","quote":self.source["text"]}
-        self.lib.remember([c],[self.source]); cid=next(iter(self.lib.load()["claims"]))
-        self.lib.dispute(cid,"correction"); self.lib.remember([c],[self.source])
+        self.lib.remember([c], [self.source])
+        cid = next(iter(self.lib.load()["claims"]))
+        self.lib.dispute(cid, "correction")
+        self.lib.remember([c], [self.source])
         self.assertEqual(self.lib.relevant("hangul"),[])
         with execution_mode("live"), patch("agent.discussion.ReferenceLibrary",return_value=self.lib), patch("agent.discussion.fetch_page") as fetch:
-            self.assertEqual(source_packet(self.source["url"]),[]); fetch.assert_not_called()
+            self.assertEqual(source_packet(self.source["url"]), [])
+            fetch.assert_not_called()
     def test_safe_fetch_boundary(self):
         for url in ("http://www.unicode.org/", "https://127.0.0.1/", "https://www.unicode.org.evil.test/", "https://u:p@www.unicode.org/", "https://www.unicode.org/?token=secret", "https://www.unicode.org:444/"):
             self.assertFalse(safe_url(url))
         self.assertTrue(safe_url(self.source["url"]))
         with execution_mode("offline"), patch("agent.discussion.requests.get") as request:
-            self.assertIsNone(fetch_page(self.source["url"])); request.assert_not_called()
+            self.assertIsNone(fetch_page(self.source["url"]))
+            request.assert_not_called()
     def test_redirect_cannot_escape_source_hosts(self):
         response=Mock(status_code=302,headers={"Location":"https://127.0.0.1/private"})
-        response.__enter__=Mock(return_value=response); response.__exit__=Mock(return_value=False)
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
         with execution_mode("live"), patch("agent.discussion.requests.get",return_value=response) as request:
-            self.assertIsNone(fetch_page(self.source["url"])); self.assertEqual(request.call_count,1)
+            self.assertIsNone(fetch_page(self.source["url"]))
+            self.assertEqual(request.call_count, 1)
     def test_large_page_and_nontext_rejected(self):
         for headers,chunks in [({"Content-Type":"application/octet-stream"},[]),({"Content-Type":"text/html"},[b"x"*400001])]:
-            response=Mock(status_code=200,headers=headers); response.iter_content.return_value=chunks
-            response.__enter__=Mock(return_value=response); response.__exit__=Mock(return_value=False)
+            response = Mock(status_code=200, headers=headers)
+            response.iter_content.return_value = chunks
+            response.__enter__ = Mock(return_value=response)
+            response.__exit__ = Mock(return_value=False)
             with execution_mode("live"), patch("agent.discussion.requests.get",return_value=response):
                 self.assertIsNone(fetch_page(self.source["url"]))
     def test_discovery_may_choose_no_queries(self):
@@ -151,7 +173,7 @@ class TestDiscussion(unittest.TestCase):
     def test_discovery_observations_do_not_starve_behind_timeline(self):
         from agent.bsky_client import BlueskyClient
         client=BlueskyClient()
-        record={"createdAt":dt.datetime.now(dt.timezone.utc).isoformat()}
+        record={"createdAt":dt.datetime.now(dt.UTC).isoformat()}
         timeline=[{"post":{"uri":f"timeline:{i}","record":record}} for i in range(15)]
         with patch.object(client,"get_timeline",return_value=timeline), patch.object(client,"search_posts",return_value=[{"uri":"search:1","record":record}]):
             items=client.get_discovery_feed(topics=["a topic"])
@@ -160,11 +182,13 @@ class TestDiscussion(unittest.TestCase):
     def test_operator_review_evicts_old_sources_and_retires_claims(self):
         self.lib.save_source(self.source)
         c={"claim":"Hangul uses jamo.","source_id":"source1","quote":self.source["text"]}
-        self.lib.remember([c],[self.source]); cid=next(iter(self.lib.load()["claims"]))
+        self.lib.remember([c], [self.source])
+        cid = next(iter(self.lib.load()["claims"]))
         self.lib.dispute(cid,"correction")
         self.lib.reopen_source(self.source["url"],"reviewed primary-source passage")
         data=self.lib.load()
-        self.assertFalse(data["sources"]); self.assertFalse(data["quarantined_urls"])
+        self.assertFalse(data["sources"])
+        self.assertFalse(data["quarantined_urls"])
         self.assertEqual(data["claims"][cid]["status"],"retired")
     def test_inbound_correction_is_scoped_and_never_becomes_new_fact(self):
         from agent.continuity import ContinuityStore, learn_interaction

@@ -21,7 +21,7 @@ from agent.config import AgentConfig, config
 from agent.context_engine import build_environment_context
 from agent.mind_state import MindStateStore
 
-NOW = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.UTC)
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 

@@ -5,6 +5,7 @@ keeps zero extra required dependencies.
 """
 from __future__ import annotations
 
+import contextlib
 import pathlib
 import tempfile
 
@@ -55,7 +56,5 @@ def transcribe_audio_bytes(audio_bytes: bytes, *, suffix: str = ".ogg") -> str:
         return ""
     finally:
         if tmp_path:
-            try:
+            with contextlib.suppress(OSError):
                 pathlib.Path(tmp_path).unlink(missing_ok=True)
-            except OSError:
-                pass

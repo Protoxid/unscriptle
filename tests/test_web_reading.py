@@ -12,7 +12,7 @@ from agent.config import config
 from agent.discussion import ReferenceLibrary
 from agent.runtime import execution_mode
 
-NOW = dt.datetime(2026, 12, 17, 9, 0, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 17, 9, 0, tzinfo=dt.UTC)
 GOOD = {"url": "https://example.org/bookshops", "title": "Bookshops in Seongsu", "content": "A small shop  opened in 2024."}
 
 

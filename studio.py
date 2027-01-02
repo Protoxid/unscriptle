@@ -5,6 +5,7 @@
   python studio.py --persona NAME  opens that one at once
 """
 import argparse
+import contextlib
 import os
 import sys
 import webbrowser
@@ -12,10 +13,8 @@ import webbrowser
 os.environ.setdefault("PERSONA_MODE", "offline")  # Studio never goes live and never loads the keys into its own process
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
-        try:
+        with contextlib.suppress(Exception):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def main() -> int:
@@ -39,10 +38,8 @@ def main() -> int:
           "Leave this window open while a character runs. Ctrl+C here stops everyone started from Studio, then closes it.", flush=True)
     if not args.no_browser:
         webbrowser.open(address)
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         http.serve_forever()
-    except KeyboardInterrupt:
-        pass
     try:
         if http.running.names():
             print(f"Stopping {', '.join(http.running.names())} and saving. This can take a minute, longer while a photo is being made.", flush=True)

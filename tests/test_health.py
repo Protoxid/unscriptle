@@ -8,15 +8,15 @@ import unittest
 from unittest.mock import patch
 
 from agent import diagnostics, health, runtime
-from agent.mind_state import MindStateStore
 from agent.generator import generator
 from agent.life import LifeJournal
+from agent.mind_state import MindStateStore
 from agent.notifier import OperatorNotifier
 from agent.operator_channel import OperatorChannel
 from agent.runtime import execution_mode
 from agent.storage import read_json, write_json
 
-NOW = dt.datetime(2026, 12, 16, 3, 0, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 16, 3, 0, tzinfo=dt.UTC)
 MONEY = {"daily_spend_usd": 0.412, "daily_budget_usd": 2.0, "monthly_spend_usd": 9.5, "monthly_budget_usd": 40.0,
          "active_reservations_usd": 0.02, "daily_images_count": 1, "max_daily_images": None}
 

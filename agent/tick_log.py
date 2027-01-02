@@ -2,17 +2,16 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict
+from typing import Any
 
-from .diagnostics import hidden
 from .config import LOGS_DIR
+from .diagnostics import hidden
 from .generator import generator
-
 
 TICK_LOG_FILE = LOGS_DIR / "tick_history.jsonl"
 
 
-def log_tick(entry: Dict[str, Any]) -> None:
+def log_tick(entry: dict[str, Any]) -> None:
     entry.setdefault("discussion_status", getattr(generator, "last_discussion_status", "not_attempted"))
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     with open(TICK_LOG_FILE, "a", encoding="utf-8") as f:

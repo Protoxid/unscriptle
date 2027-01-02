@@ -10,11 +10,12 @@ import json
 import sys
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 from . import local_llm
 from .config import DATA_DIR, config
-from .context_engine import _is_offline_or_test as offline, parse_utc
+from .context_engine import _is_offline_or_test as offline
+from .context_engine import parse_utc
 from .storage import write_json
 
 BUNDLED = Path(__file__).with_name("model_catalog.json")
@@ -24,15 +25,15 @@ LONG_THINKING = {"high", "xhigh", "max"}
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
-def _price(pricing: Dict[str, Any]) -> Dict[str, float]:
+def _price(pricing: dict[str, Any]) -> dict[str, float]:
     return {"input_per_m": round(float(pricing["prompt"]) * 1_000_000, 6),
             "output_per_m": round(float(pricing["completion"]) * 1_000_000, 6)}
 
 
-def _compact(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _compact(entry: dict[str, Any]) -> dict[str, Any] | None:
     """The few facts used here, or None for an entry without a usable price."""
     try:
         pricing = entry["pricing"]
@@ -56,7 +57,7 @@ def _compact(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _download() -> Dict[str, Any]:
+def _download() -> dict[str, Any]:
     request = urllib.request.Request(f"{config.openrouter_base_url.rstrip('/')}/models", headers={"User-Agent": "PersonaBase/1.0"})
     with urllib.request.urlopen(request, timeout=15) as answer:
         rows = json.loads(answer.read().decode("utf-8"))["data"]
@@ -68,13 +69,13 @@ def _download() -> Dict[str, Any]:
 
 
 class ModelCatalog:
-    def __init__(self, path: Optional[Path] = None):
+    def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else DATA_DIR / "model_catalog.json"
         self._bundled = json.loads(BUNDLED.read_text(encoding="utf-8"))
-        self._live: Dict[str, Any] = {}
-        self._tried: Optional[dt.datetime] = None
+        self._live: dict[str, Any] = {}
+        self._tried: dt.datetime | None = None
 
-    def _list(self) -> Dict[str, Any]:
+    def _list(self) -> dict[str, Any]:
         if not self._live and self.path.exists():
             try:
                 stored = json.loads(self.path.read_text(encoding="utf-8"))
@@ -97,7 +98,7 @@ class ModelCatalog:
         except Exception as exc:
             print(f"[Models] The live model list was not read: {type(exc).__name__}")
 
-    def get(self, model: str) -> Dict[str, Any]:
+    def get(self, model: str) -> dict[str, Any]:
         """The facts about a model, or {} when nothing is known. Also found without its maker or with a routing suffix."""
         name = str(model or "")
         if local_llm.is_local(name):
@@ -112,7 +113,7 @@ class ModelCatalog:
                         return match
         return {}
 
-    def price(self, model: str, prompt_tokens: int = 0) -> Dict[str, float]:
+    def price(self, model: str, prompt_tokens: int = 0) -> dict[str, float]:
         """Dollars per million tokens. An unknown model counts as the dearest bundled one, never as a cheap one."""
         facts = self.get(model) or max(self._bundled["models"].values(), key=lambda f: (f["output_per_m"], f["input_per_m"]))
         for tier in sorted(facts.get("long_prompt") or [], key=lambda t: t["over"], reverse=True):
@@ -121,7 +122,7 @@ class ModelCatalog:
                 break
         return {"input_per_m": facts["input_per_m"], "output_per_m": facts["output_per_m"]}
 
-    def thinking(self, model: str, wanted: Optional[str] = None) -> Optional[str]:
+    def thinking(self, model: str, wanted: str | None = None) -> str | None:
         """The thinking level to ask for, or None to leave the model as it is.
 
         ``wanted`` is used when the model has it (else its shortest one). Without it, only a model that would think long

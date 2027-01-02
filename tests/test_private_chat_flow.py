@@ -2,13 +2,13 @@
 
 import contextlib
 import datetime as dt
-from datetime import datetime, timedelta, timezone
 import json
 import pathlib
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta
 from unittest.mock import DEFAULT, patch
 
 from agent import emotions
@@ -20,7 +20,7 @@ from agent.runtime import execution_mode
 from agent.storage import read_json, write_json
 
 CHAT = {"is_order": False, "action_type": None, "topic_hint": None, "needs_clarification": False}
-NOW = dt.datetime(2026, 12, 16, 3, 0, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 16, 3, 0, tzinfo=dt.UTC)
 
 
 class TestHerOwnOlderTexts(unittest.TestCase):
@@ -112,9 +112,8 @@ class TestTypingWhileSheWrites(unittest.TestCase):
 
     def test_a_dry_run_shows_nothing(self):
         with patch.object(self.notifier, "bot_token", "t"), patch.object(self.notifier, "chat_id", "c"), \
-             patch.object(self.notifier, "_send_typing_action", side_effect=self.note):
-            with self.notifier.typing(True):
-                time.sleep(0.02)
+             patch.object(self.notifier, "_send_typing_action", side_effect=self.note), self.notifier.typing(True):
+            time.sleep(0.02)
         self.assertEqual(self.typed, [])
 
 
@@ -249,7 +248,7 @@ class TestLeavingHisMessageUnanswered(TestWaitingMessages):
 
 
 def _in(minutes):
-    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+    return (datetime.now(dt.UTC) + timedelta(minutes=minutes)).isoformat()
 
 
 class TestAnsweringLater(TestWaitingMessages):
@@ -262,7 +261,7 @@ class TestAnsweringLater(TestWaitingMessages):
 
     def test_nothing_is_sent_and_the_message_waits_for_her_time(self):
         from agent.private_writing import ANSWER_LATER
-        before = datetime.now(timezone.utc)
+        before = datetime.now(dt.UTC)
         _, send, _ = self.run_inbox({1: "hey"}, reply="", model=ANSWER_LATER, minutes=40)
         send.assert_not_called()
         self.assertEqual(self.channel.load()["turns"], {})

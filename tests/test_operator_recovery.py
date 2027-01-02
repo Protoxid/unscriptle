@@ -1,11 +1,10 @@
 import contextlib
 import io
 import json
-from pathlib import Path
-import re
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from agent.config import config
@@ -17,7 +16,6 @@ from agent.runtime import execution_mode
 from agent.storage import read_json, write_json
 from agent.vault import vault
 from scripts import maintain
-
 
 
 class TestOperatorRecovery(unittest.TestCase):

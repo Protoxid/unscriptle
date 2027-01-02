@@ -6,6 +6,7 @@ Never logs or prints tokens, secrets, or signed S3 URLs.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import math
@@ -16,7 +17,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Dict, List, Optional, Tuple
 
 from . import places, sealed
 from .config import config
@@ -37,7 +37,7 @@ _MEDIA_TYPE_BY_EXT = {
 }
 
 
-def generate_pkce() -> Tuple[str, str]:
+def generate_pkce() -> tuple[str, str]:
     """Generate a URL-safe PKCE code_verifier and S256 code_challenge."""
     verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
@@ -51,7 +51,7 @@ def build_authorize_url(
     code_challenge: str,
     state: str,
     *,
-    authorize_url: Optional[str] = None,
+    authorize_url: str | None = None,
     scopes: str = OAUTH_SCOPES,
 ) -> str:
     """Build the Fanvue OAuth 2.0 authorization URL with PKCE."""
@@ -72,7 +72,7 @@ def _default_env_path() -> pathlib.Path:
     return places.home() / ".env"
 
 
-def _persist_refresh_token(new_token: str, env_path: Optional[pathlib.Path] = None) -> None:
+def _persist_refresh_token(new_token: str, env_path: pathlib.Path | None = None) -> None:
     """Atomically store the rotated Fanvue refresh token sealed in ``.env``."""
     if not new_token:
         return
@@ -80,7 +80,7 @@ def _persist_refresh_token(new_token: str, env_path: Optional[pathlib.Path] = No
     sealed_val = sealed.seal_value(new_token)
     target.parent.mkdir(parents=True, exist_ok=True)
     with file_lock(target):
-        lines: List[str] = []
+        lines: list[str] = []
         replaced = False
         if target.exists():
             for line in target.read_text(encoding="utf-8").splitlines():
@@ -94,15 +94,13 @@ def _persist_refresh_token(new_token: str, env_path: Optional[pathlib.Path] = No
             lines.append(f"FANVUE_REFRESH_TOKEN={sealed_val}")
         tmp = target.with_name(target.name + ".new")
         tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        try:
+        with contextlib.suppress(Exception):
             sealed.only_me(tmp)
-        except Exception:
-            pass
         os.replace(tmp, target)
 
 
 def _basic_auth_header(client_id: str, client_secret: str) -> str:
-    raw = f"{client_id}:{client_secret}".encode("utf-8")
+    raw = f"{client_id}:{client_secret}".encode()
     return "Basic " + base64.b64encode(raw).decode("ascii")
 
 
@@ -122,12 +120,12 @@ class FanvueClient:
     def __init__(
         self,
         *,
-        client_id: Optional[str] = None,
-        client_secret: Optional[str] = None,
-        refresh_token: Optional[str] = None,
-        api_base: Optional[str] = None,
-        auth_url: Optional[str] = None,
-        api_version: Optional[str] = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        refresh_token: str | None = None,
+        api_base: str | None = None,
+        auth_url: str | None = None,
+        api_version: str | None = None,
         live_cache_ttl: float = LIVE_CACHE_TTL,
     ):
         self._client_id = client_id
@@ -139,7 +137,7 @@ class FanvueClient:
         self._access_token: str = ""
         self._expires_at: float = 0.0
         self._live_cache_ttl: float = max(0.0, float(live_cache_ttl))
-        self._live_cache: Dict[str, object] = {"at": 0.0, "data": None, "post_limit": None}
+        self._live_cache: dict[str, object] = {"at": 0.0, "data": None, "post_limit": None}
         self.last_outcome: str = "not_sent"
         self.last_error: str = ""
 
@@ -167,7 +165,7 @@ class FanvueClient:
     def api_version(self) -> str:
         return self._api_version or config.fanvue_api_version
 
-    def _api_headers(self, token: str, *, content_type: Optional[str] = None) -> Dict[str, str]:
+    def _api_headers(self, token: str, *, content_type: str | None = None) -> dict[str, str]:
         headers = {
             "Authorization": f"Bearer {token}",
             "X-Fanvue-API-Version": self.api_version,
@@ -182,11 +180,11 @@ class FanvueClient:
         code: str,
         code_verifier: str,
         *,
-        client_id: Optional[str] = None,
-        client_secret: Optional[str] = None,
-        redirect_uri: Optional[str] = None,
-        env_path: Optional[pathlib.Path] = None,
-    ) -> Dict[str, object]:
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        redirect_uri: str | None = None,
+        env_path: pathlib.Path | None = None,
+    ) -> dict[str, object]:
         """Exchange an OAuth authorization code + PKCE verifier for access & rotating refresh tokens."""
         cid = cid_val = self.client_id if client_id is None else client_id
         csec = self.client_secret if client_secret is None else client_secret
@@ -224,7 +222,7 @@ class FanvueClient:
             _persist_refresh_token(refresh, env_path=env_path)
         return data
 
-    def refresh_access_token(self, *, env_path: Optional[pathlib.Path] = None) -> Optional[str]:
+    def refresh_access_token(self, *, env_path: pathlib.Path | None = None) -> str | None:
         """Rotate the single-use refresh token and cache a fresh access token; fails closed on errors."""
         if not (self.client_id and self.client_secret and self.refresh_token):
             self.last_error = "missing_oauth_config"
@@ -268,12 +266,12 @@ class FanvueClient:
         self.last_error = ""
         return access
 
-    def ensure_access_token(self, *, env_path: Optional[pathlib.Path] = None) -> Optional[str]:
+    def ensure_access_token(self, *, env_path: pathlib.Path | None = None) -> str | None:
         if self._access_token and time.time() < self._expires_at - 60.0:
             return self._access_token
         return self.refresh_access_token(env_path=env_path)
 
-    def _fetch_part_urls(self, token: str, upload_id: str, total_parts: int) -> Optional[List[Tuple[int, str]]]:
+    def _fetch_part_urls(self, token: str, upload_id: str, total_parts: int) -> list[tuple[int, str]] | None:
         """Fetch presigned S3 PUT URLs for all parts; falls back to per-part URL endpoint on 404."""
         encoded_id = urllib.parse.quote(upload_id, safe="")
         bulk_url = f"{self.api_base}/media/uploads/{encoded_id}/parts/urls?from=1&to={total_parts}"
@@ -283,7 +281,7 @@ class FanvueClient:
                 data = json.loads(resp.read().decode("utf-8"))
             raw_urls = (data.get("parts") or data.get("urls") or data.get("data")) if isinstance(data, dict) else data
             if isinstance(raw_urls, list) and raw_urls:
-                parsed: List[Tuple[int, str]] = []
+                parsed: list[tuple[int, str]] = []
                 for idx, item in enumerate(raw_urls, start=1):
                     if isinstance(item, dict) and item.get("url"):
                         parsed.append((int(item.get("partNumber") or idx), str(item["url"])))
@@ -304,7 +302,7 @@ class FanvueClient:
             return None
 
         # Per-part fallback (may return a raw presigned URL string or JSON {"url": "..."})
-        singles: List[Tuple[int, str]] = []
+        singles: list[tuple[int, str]] = []
         for part_num in range(1, total_parts + 1):
             single_url = f"{self.api_base}/media/uploads/{encoded_id}/parts/{part_num}/url"
             sreq = urllib.request.Request(single_url, headers=self._api_headers(token), method="GET")
@@ -345,7 +343,7 @@ class FanvueClient:
         media_type: str = "",
         poll_timeout: float = 90.0,
         poll_interval: float = 2.0,
-    ) -> Optional[str]:
+    ) -> str | None:
         """Upload media via Fanvue's multipart session API and wait until status is ``ready``."""
         if not image_bytes:
             self.last_error = "empty_media"
@@ -390,7 +388,7 @@ class FanvueClient:
             print(f"[Fanvue] Media upload parts unavailable ({self.last_error or 'unknown'}).")
             return None
 
-        completed_parts: List[Dict[str, object]] = []
+        completed_parts: list[dict[str, object]] = []
         for part_num, signed_url in part_urls:
             start = (part_num - 1) * part_size
             chunk = image_bytes[start:start + part_size]
@@ -450,13 +448,13 @@ class FanvueClient:
     def create_post(
         self,
         text: str,
-        media_uuids: Optional[List[str]] = None,
+        media_uuids: list[str] | None = None,
         *,
-        audience: Optional[str] = None,
-        price_cents: Optional[int] = None,
-        publish_at: Optional[str] = None,
-        media_preview_uuid: Optional[str] = None,
-    ) -> Optional[dict]:
+        audience: str | None = None,
+        price_cents: int | None = None,
+        publish_at: str | None = None,
+        media_preview_uuid: str | None = None,
+    ) -> dict | None:
         """Create a Fanvue post via ``POST /posts``. Never retries on uncertain outcome."""
         self.last_outcome = "not_sent"
         self.last_error = ""
@@ -481,7 +479,7 @@ class FanvueClient:
             self.last_outcome = "rejected"
             return None
 
-        payload: Dict[str, object] = {"audience": chosen_audience}
+        payload: dict[str, object] = {"audience": chosen_audience}
         if (text or "").strip():
             payload["text"] = text.strip()[:5000]
         if uuids:
@@ -522,7 +520,7 @@ class FanvueClient:
             print(f"[Fanvue] Create post outcome uncertain: {type(exc).__name__}.")
             return None
 
-    def _api_get(self, path: str, params: Optional[Dict[str, object]] = None) -> Optional[dict]:
+    def _api_get(self, path: str, params: dict[str, object] | None = None) -> dict | None:
         """Perform an authenticated GET request against Fanvue's REST API."""
         token = self.ensure_access_token()
         if not token:
@@ -547,7 +545,7 @@ class FanvueClient:
             print(f"[Fanvue] GET {path} failed: {type(exc).__name__}.")
             return None
 
-    def get_me(self) -> Optional[dict]:
+    def get_me(self) -> dict | None:
         """Fetch the authenticated creator profile (requires ``read:self``)."""
         return self._api_get("/users/me")
 
@@ -555,9 +553,9 @@ class FanvueClient:
         self,
         *,
         size: int = 10,
-        cursor: Optional[str] = None,
+        cursor: str | None = None,
         include_unpublished: bool = False,
-    ) -> Optional[dict]:
+    ) -> dict | None:
         """List creator posts (requires ``read:post``)."""
         return self._api_get("/posts", {
             "size": max(1, min(int(size), 50)),
@@ -568,20 +566,20 @@ class FanvueClient:
     def get_earnings_summary(
         self,
         *,
-        start_date: Optional[str] = None,
-        end_date: Optional[str] = None,
-    ) -> Optional[dict]:
+        start_date: str | None = None,
+        end_date: str | None = None,
+    ) -> dict | None:
         """Fetch earnings summary in USD cents (requires ``read:insights``)."""
         return self._api_get("/insights/earnings/summary", {
             "startDate": start_date,
             "endDate": end_date,
         })
 
-    def list_notifications(self, *, limit: int = 15, cursor: Optional[str] = None) -> Optional[dict]:
+    def list_notifications(self, *, limit: int = 15, cursor: str | None = None) -> dict | None:
         """Fetch recent account notifications (requires ``read:self``)."""
         return self._api_get("/notifications", {"limit": max(1, min(int(limit), 50)), "cursor": cursor})
 
-    def live_page_overview(self, *, post_limit: int = 5) -> Dict[str, object]:
+    def live_page_overview(self, *, post_limit: int = 5) -> dict[str, object]:
         """Build a sanitized live snapshot of the creator's Fanvue page.
 
         Omits private account fields (such as email and KYC status) and degrades
@@ -593,7 +591,7 @@ class FanvueClient:
             return {}
         fan_counts = me.get("fanCounts") if isinstance(me.get("fanCounts"), dict) else {}
         content_counts = me.get("contentCounts") if isinstance(me.get("contentCounts"), dict) else {}
-        overview: Dict[str, object] = {
+        overview: dict[str, object] = {
             "live_profile": {
                 "handle": str(me.get("handle") or ""),
                 "display_name": str(me.get("displayName") or ""),
@@ -633,7 +631,7 @@ class FanvueClient:
         earnings = self.get_earnings_summary()
         totals = earnings.get("totals") if isinstance(earnings, dict) else None
         if isinstance(totals, dict):
-            compact_totals: Dict[str, object] = {}
+            compact_totals: dict[str, object] = {}
             for key_src, key_dst in (("allTime", "all_time"), ("thisMonth", "this_month")):
                 bucket = totals.get(key_src)
                 if isinstance(bucket, dict):
@@ -646,11 +644,11 @@ class FanvueClient:
 
         notifs = self.list_notifications(limit=8)
         if isinstance(notifs, dict) and isinstance(notifs.get("data"), list):
-            items: List[Dict[str, object]] = []
+            items: list[dict[str, object]] = []
             for n in notifs["data"][:8]:
                 if not isinstance(n, dict):
                     continue
-                row: Dict[str, object] = {
+                row: dict[str, object] = {
                     "event_type": n.get("eventType"),
                     "created_at": n.get("createdAt"),
                     "is_read": bool(n.get("isRead")),
@@ -671,8 +669,8 @@ class FanvueClient:
         self,
         *,
         post_limit: int = 5,
-        ttl: Optional[float] = None,
-    ) -> Dict[str, object]:
+        ttl: float | None = None,
+    ) -> dict[str, object]:
         """Return an instance-cached sanitized live page overview; never caches empty failures."""
         max_age = self._live_cache_ttl if ttl is None else max(0.0, float(ttl))
         limit = max(1, min(int(post_limit), 20))

@@ -22,6 +22,11 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements.txt
+      - name: Lint with ruff
+        if: runner.os == 'Linux'
+        run: |
+          pip install ruff
+          ruff check .
       - name: Run every test offline
         run: python scripts/run_tests.py
       - name: Verify clean working tree

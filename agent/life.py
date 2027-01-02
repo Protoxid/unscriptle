@@ -11,7 +11,6 @@ import re
 import uuid
 from pathlib import Path
 
-from .persona import worded
 from .storage import file_lock, read_json, write_json
 
 # Core parts of her life she can change herself, and the identity_memory.json key each replaces.
@@ -86,9 +85,7 @@ def _annotate_day_for_phase(day: dict, phase: str) -> dict:
 
 
 _WORD = re.compile(r"[a-z]{3,}|[가-힣]{2,}")
-_COMMON = set("the and her she for with that this from was were has had have not but you your are out into then than just "
-              "its it's about after before again over some more most very been while still today morning afternoon evening "
-              "night day time went goes going gets got".split())
+_COMMON = set(["the", "and", "her", "she", "for", "with", "that", "this", "from", "was", "were", "has", "had", "have", "not", "but", "you", "your", "are", "out", "into", "then", "than", "just", "its", "it's", "about", "after", "before", "again", "over", "some", "more", "most", "very", "been", "while", "still", "today", "morning", "afternoon", "evening", "night", "day", "time", "went", "goes", "going", "gets", "got"])
 
 
 def not_yet_told(items, told_texts, key):
@@ -178,7 +175,7 @@ def checked_changes(rows) -> list:
 
 
 def _utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
+    return dt.datetime.now(dt.UTC).isoformat()
 
 
 def _move_threads(data: dict, date: str, notes) -> None:
@@ -503,7 +500,7 @@ class LifeJournal:
 
     def wonder(self, rows, now=None) -> None:
         """Questions that something she really read left her with, and what she makes of them later. She asks, answers and drops them."""
-        now = now or dt.datetime.now(dt.timezone.utc)
+        now = now or dt.datetime.now(dt.UTC)
         with file_lock(self.path):
             data = self.load()
             questions = _questions(data)
@@ -528,7 +525,7 @@ class LifeJournal:
 
     def looked_into(self, question_id, pages, now=None) -> None:
         """She has the pages for this question in front of her; where they are from stays with it."""
-        now = now or dt.datetime.now(dt.timezone.utc)
+        now = now or dt.datetime.now(dt.UTC)
         with file_lock(self.path):
             data = self.load()
             for q in _questions(data):
@@ -540,7 +537,7 @@ class LifeJournal:
     def wondering(self, now=None) -> list:
         """Her open questions, oldest first. One that led nowhere for long is no longer on her mind."""
         from .context_engine import parse_utc
-        now = now or dt.datetime.now(dt.timezone.utc)
+        now = now or dt.datetime.now(dt.UTC)
         return [q for q in _questions(self.load()) if not q.get("closed_at")
                 and (since := parse_utc(q.get("since"))) is not None and now - since <= QUESTION_LASTS]
 

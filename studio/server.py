@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from agent import comfy_engine, places, version
+
 from . import accounts, cards, chat, running, updates
 from .store import BUNDLE_BYTES, Refused
 
@@ -64,7 +65,7 @@ class Handler(BaseHTTPRequestHandler):
         name, kind = FILES[where.path]
         # Any program or account on this computer can ask for the page, and the page carries the pass: only the printed address opens it.
         if name == "index.html" and not self._is_pass(parse_qs(where.query).get("open", [""])[0]):
-            return self._answer(403, "Open the address shown in the Studio window: it changes each time Studio starts.".encode(), "text/plain; charset=utf-8")
+            return self._answer(403, b"Open the address shown in the Studio window: it changes each time Studio starts.", "text/plain; charset=utf-8")
         self._answer(200, self.server.page[name], kind)
 
     def do_POST(self):

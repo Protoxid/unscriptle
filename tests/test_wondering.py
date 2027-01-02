@@ -17,7 +17,7 @@ from agent.mind_state import MindStateStore
 from agent.runtime import execution_mode
 from agent.state_manager import StateManager
 
-NOW = home_now().replace(hour=12, minute=0).astimezone(dt.timezone.utc)
+NOW = home_now().replace(hour=12, minute=0).astimezone(dt.UTC)
 DAY = dt.timedelta(days=1)
 PAGE = {"url": "https://example.org/eels", "title": "Where eels go", "content": "Nobody has seen them spawn."}
 ASKED = {"id": None, "question": "why has nobody seen eels spawn?", "search": "eel spawning sargasso", "found": None, "over": False}

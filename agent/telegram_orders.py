@@ -1,7 +1,7 @@
 """His orders from Telegram: posts, photos, replies, likes, plans and consolidation."""
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 from .config import config
 from .persona import PERSONA, worded
@@ -24,10 +24,10 @@ class TelegramOrders:
 
     def execute_operator_directive(
         self,
-        directive: Dict[str, Any],
+        directive: dict[str, Any],
         context: Any,
-        dry_run: Optional[bool] = None,
-    ) -> Dict[str, Any]:
+        dry_run: bool | None = None,
+    ) -> dict[str, Any]:
         """
         Executes an explicit order from my human on Bluesky.
         Maintains strict space-time and environmental coherence with her current moment.
@@ -37,7 +37,7 @@ class TelegramOrders:
         is_dry = (dry_run if dry_run is not None else config.dry_run) or not may_publish()
         action_type = directive.get("action_type")
         topic_hint = directive.get("topic_hint") or ""
-        result: Dict[str, Any] = {"action_type": action_type, "success": False}
+        result: dict[str, Any] = {"action_type": action_type, "success": False}
 
         from .operator_channel import BLUESKY_ACTIONS
         if action_type in BLUESKY_ACTIONS and not config.uses_bluesky:  # an order kept from when there was one
@@ -82,7 +82,7 @@ class TelegramOrders:
             return carry_out_order(self, topic_hint, context, dry_run)
         return result
 
-    def _directive_look_up(self, context: Any, is_dry: bool, dry_run: Optional[bool], request: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_look_up(self, context: Any, is_dry: bool, dry_run: bool | None, request: str, result: dict[str, Any]) -> dict[str, Any]:
         """Search the web for what he asked and tell him what the pages say. Never touches Bluesky or her public sources."""
         if is_dry:
             print(worded("[DRY-RUN] Would look up what he asked for."))
@@ -101,14 +101,14 @@ class TelegramOrders:
         sent = self.send_telegram_bubbles(answer, dry_run=dry_run)
         return {**result, "success": bool(sent), "did": ["looked up: " + q for q in looked], **({"told": answer[:800]} if sent else {})}
 
-    def _directive_image_post(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_image_post(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator image order: draft, scene, budgeted generation, pixel review, publish, confirm."""
-        from .generator import generator
         from .bsky_client import bsky_client
         from .budget_manager import budget_manager
-        from .memory_store import memory_store
+        from .generator import generator
         from .image_engine import image_engine
+        from .memory_store import memory_store
 
         print(f"[Operator Directive: Image Post] Generating image post coherent with {context.local_time_display}...")
         req_image_kind = directive.get("image_kind", "unspecified")
@@ -147,7 +147,7 @@ class TelegramOrders:
 
         for index in range(wanted):
             img_kind = req_image_kind if index == 0 else "unspecified"
-            frame_meta: Dict[str, Any] = {}
+            frame_meta: dict[str, Any] = {}
             img_bytes, alt_text, status = _generate_reviewed_photo(
                 post_text, context, topic_hint, index, wanted, is_dry,
                 image_kind=img_kind, earlier_scenes=tuple(earlier_scenes),
@@ -235,7 +235,7 @@ class TelegramOrders:
             )
         return result
 
-    def _make_private_photo(self, scene_desc: str, scene_meta: Dict[str, Any], *, is_dry: bool,
+    def _make_private_photo(self, scene_desc: str, scene_meta: dict[str, Any], *, is_dry: bool,
                             counts_toward_limit: bool, purpose: str):
         """One Telegram-only photo from the same engine as the public ones.
 
@@ -282,13 +282,13 @@ class TelegramOrders:
 
     def _directive_private_photo(
         self,
-        directive: Dict[str, Any],
+        directive: dict[str, Any],
         context: Any,
         is_dry: bool,
-        dry_run: Optional[bool],
+        dry_run: bool | None,
         topic_hint: str,
-        result: Dict[str, Any],
-    ) -> Dict[str, Any]:
+        result: dict[str, Any],
+    ) -> dict[str, Any]:
         """Private Telegram-only image order; never touches Bluesky."""
         from .generator import generator
         from .mind_state import wore
@@ -361,11 +361,11 @@ class TelegramOrders:
             )
         return result
 
-    def _directive_text_post(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_text_post(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator text order: draft, publish, confirm."""
-        from .generator import generator
         from .bsky_client import bsky_client
+        from .generator import generator
         from .memory_store import memory_store
         print(f"[Operator Directive: Text Post] Generating post coherent with {context.local_time_display}...")
         post_text, model_used = generator.generate_post(
@@ -404,13 +404,13 @@ class TelegramOrders:
             self._tell_not_done(context, "The post", self._why_unpublished(bsky_client), dry_run)
         return result
 
-    def _directive_answer_dm(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_answer_dm(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator order to answer one direct message that still waits."""
-        from .generator import generator
         from .bsky_client import bsky_client
-        from .memory_store import memory_store
         from .candidates import waits_for_answer
+        from .generator import generator
+        from .memory_store import memory_store
         print("[Operator Directive: Answer DM] Checking Bluesky conversations...")
         convos = bsky_client.list_convos(limit=10)
         answered = False
@@ -484,11 +484,11 @@ class TelegramOrders:
             self.report_to_operator(context, "No direct-message reply was confirmed. This does not mean the inbox is empty.", confirm_msg, dry_run=dry_run)
         return result
 
-    def _directive_reply(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_reply(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator order to reply to a recent mention/reply, else to a feed post."""
-        from .generator import generator
         from .bsky_client import bsky_client
+        from .generator import generator
         from .memory_store import memory_store
         print("[Operator Directive: Reply / Comments] Checking notifications and feed...")
         notifs = bsky_client.list_notifications(limit=25)
@@ -605,12 +605,12 @@ class TelegramOrders:
             self.report_to_operator(context, "No suitable reply was delivered from the items checked.", confirm_msg, dry_run=dry_run)
         return result
 
-    def _directive_like(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_like(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator order to like one recent, not-yet-liked feed post."""
         from .bsky_client import bsky_client
-        from .delivery import exclude_completed_candidates
         from .candidates import ActionCandidate, ActionType
+        from .delivery import exclude_completed_candidates
         feed_items = bsky_client.get_discovery_feed(limit=10)
         candidates = exclude_completed_candidates([
             ActionCandidate(ActionType.BROWSE_AND_LIKE, "", item)
@@ -637,8 +637,8 @@ class TelegramOrders:
             self.report_to_operator(context, "The feed was checked; no matching posts to like right now.", confirm_msg, dry_run=dry_run)
         return result
 
-    def _directive_consolidate(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_consolidate(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator order to run memory consolidation."""
         from .consolidator import consolidator
         res = consolidator.consolidate(context, dry_run=is_dry, force=True)
@@ -648,11 +648,11 @@ class TelegramOrders:
         self.report_to_operator(context, facts, confirm_msg, dry_run=dry_run)
         return result
 
-    def _directive_plan_life(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_plan_life(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator order to plan something in her own life. Saved before he is told."""
-        from .mind_state import mind_store
         from .generator import generator
+        from .mind_state import mind_store
         store = mind_store()
         open_plans = store.private_plans()
         plan = generator.write_life_plan(topic_hint, context, open_plans) if topic_hint.strip() else None
@@ -673,11 +673,11 @@ class TelegramOrders:
         self.report_to_operator(context, facts, f"{plan['title']} ({plan['start_date']} to {plan['end_date']}): {steps}", dry_run=dry_run)
         return result
 
-    def _directive_cancel_plan(self, directive: Dict[str, Any], context: Any, is_dry: bool, dry_run: Optional[bool],
-                topic_hint: str, result: Dict[str, Any]) -> Dict[str, Any]:
+    def _directive_cancel_plan(self, directive: dict[str, Any], context: Any, is_dry: bool, dry_run: bool | None,
+                topic_hint: str, result: dict[str, Any]) -> dict[str, Any]:
         """Operator order to call off one plan, chosen by exact id; asks when it is unclear which."""
-        from .mind_state import mind_store
         from .generator import generator
+        from .mind_state import mind_store
         store = mind_store()
         plans = store.private_plans()
         if not plans:

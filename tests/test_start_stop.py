@@ -1,5 +1,4 @@
 """Studio starts and stops a character: it always saves before it ends, also when Studio itself is gone, and never runs twice."""
-import json
 import os
 import pathlib
 import subprocess
@@ -107,9 +106,11 @@ class TestRunning(WithRunning):
             self.running.start(self.store)
 
     def test_an_unfinished_character_does_not_start(self):
-        with patch.object(Store, "ready", return_value=[{"id": "openrouter", "needed": True, "done": False, "label": "OpenRouter key"}]):
-            with self.assertRaisesRegex(Refused, "OpenRouter key"):
-                self.running.start(self.store)
+        with (
+            patch.object(Store, "ready", return_value=[{"id": "openrouter", "needed": True, "done": False, "label": "OpenRouter key"}]),
+            self.assertRaisesRegex(Refused, "OpenRouter key"),
+        ):
+            self.running.start(self.store)
 
     def test_why_it_did_not_start_or_ended_is_told(self):
         for script, says in ((REFUSES, "data/vault.enc could not be decrypted"), (BREAKS, "3")):

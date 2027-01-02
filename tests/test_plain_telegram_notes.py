@@ -17,7 +17,8 @@ class TestNoBracketedLabels(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_an_alert_is_kept_and_logged_but_never_sent_to_him(self):
-        import contextlib, io
+        import contextlib
+        import io
         with patch.object(notifier, "send_telegram_message") as send, \
              patch("agent.operator_channel.OperatorChannel.load", return_value={"alerts": {}}), \
              patch("agent.operator_channel.OperatorChannel.record") as record, \

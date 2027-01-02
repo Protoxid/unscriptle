@@ -33,8 +33,8 @@ def _usable(url) -> bool:
 
 
 def public_reading(feed_items):
-    from .runtime import MODE
     from .discussion import safe_url, source_packet
+    from .runtime import MODE
     if MODE.get() == "offline":
         return []
     urls = []
@@ -71,7 +71,7 @@ def search(query: str, *, private: bool = False, now=None) -> list:
     from .runtime import MODE
     if not config.web_search or MODE.get() != "live":
         return []
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or dt.datetime.now(dt.UTC)
     model = config.primary_text_model if private else config.fallback_text_model
     if local_llm.is_local(model):  # the search is OpenRouter's; its model only passes the pages on
         model = SEARCHER
@@ -116,7 +116,7 @@ def web_reading(*, now=None) -> list:
     from . import privacy_guard
     from .discussion import ReferenceLibrary
     from .life import journal
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or dt.datetime.now(dt.UTC)
     lib = ReferenceLibrary()
 
     def due(query):

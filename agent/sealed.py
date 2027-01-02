@@ -5,6 +5,7 @@ outside the program's folder, so a copy, a backup or a commit of that folder ope
 pictures are kept readable; an older version sealed those too, so sealed ones still open (``maintain.py unlock-files``).
 """
 import base64
+import contextlib
 import functools
 import os
 import pathlib
@@ -117,10 +118,8 @@ def only_me(path: pathlib.Path) -> None:
         os.chmod(path, 0o700 if path.is_dir() else 0o600)
         if path.is_dir():
             for child in path.rglob("*"):
-                try:
+                with contextlib.suppress(OSError):
                     os.chmod(child, 0o700 if child.is_dir() else 0o600)
-                except OSError:
-                    pass
         return
     rights = "(OI)(CI)F" if path.is_dir() else "F"
     done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{_account()}:{rights}", f"*S-1-5-18:{rights}", "/q"], capture_output=True)

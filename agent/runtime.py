@@ -1,9 +1,9 @@
 """Explicit offline / preview / live execution boundaries."""
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
-import os
 
-MODE = ContextVar("execution_mode", default=os.environ.get("PERSONA_MODE", "live"))
+MODE = ContextVar("execution_mode", default=os.environ.get("PERSONA_MODE", "live"))  # noqa: B039
 
 always_on = False  # set once by the always-on process (agent/daemon.py); shown by /health
 

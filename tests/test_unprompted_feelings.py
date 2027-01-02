@@ -14,7 +14,7 @@ from agent.config import config
 from agent.generator import generator
 from agent.state_manager import StateManager
 
-NOW = dt.datetime(2026, 12, 26, 12, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 26, 12, tzinfo=dt.UTC)
 
 
 class WithState(unittest.TestCase):
@@ -97,7 +97,7 @@ class TestWhichOne(WithState):
         self.state.record_feelings({"sad": 0.8}, "the shop closed", scope="public")
         before = dict(self.state.get_state().emotions["sad"])
         self.looked(5)
-        self.come({"feeling": "sad"}, now=dt.datetime.now(dt.timezone.utc))
+        self.come({"feeling": "sad"}, now=dt.datetime.now(dt.UTC))
         self.assertEqual(self.state.get_state().emotions["sad"], before)
 
     def test_the_last_ones_are_shown_so_that_it_does_not_repeat(self):

@@ -132,7 +132,7 @@ def shown(store, now: dt.datetime) -> list:
 
 def lines(store, now: dt.datetime | None = None) -> list:
     """Her people, places, pending ripples and what chance brought her, as /life shows them to her operator."""
-    now, out = now or dt.datetime.now(dt.timezone.utc), []
+    now, out = now or dt.datetime.now(dt.UTC), []
     for p in store.people():
         met = _time(p.get("last_contact"))
         parts = [p.get("between"), "lately: " + p["lately"] if p.get("lately") else None, f"last contact {_span(met, now)} ago" if met else None]
@@ -199,7 +199,7 @@ _RIPPLES = (
 
 def meanwhile(context, store, generator, now: dt.datetime | None = None) -> None:
     """What happened without her since the last look: in her people's own lives, recurring places, delayed follow-ups, and chance."""
-    now = now or dt.datetime.now(dt.timezone.utc)
+    now = now or dt.datetime.now(dt.UTC)
     state = store.load()
     last = _time(state.get("people_moved_at"))
     hours = (now - last).total_seconds() / 3600 if last else config.people_every_hours

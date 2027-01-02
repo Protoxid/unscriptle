@@ -1,14 +1,15 @@
 import json
-from pathlib import Path
 import tempfile
 import unittest
 import urllib.error
-from unittest.mock import patch, MagicMock
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
 from agent.budget_manager import BudgetManager
-from agent.model_catalog import catalog
 from agent.config import config
-from agent.image_engine import ImageEngine
 from agent.generator import ContentGenerator
+from agent.image_engine import ImageEngine
+from agent.model_catalog import catalog
 from agent.runtime import execution_mode
 
 
@@ -92,7 +93,7 @@ class TestProviderContracts(unittest.TestCase):
 
     def test_missing_reference_blocks_selfie_before_task_creation(self):
         for scene, missing in (("selfie", "front"), ("mirror selfie", "front"), ("mirror selfie", "body")):
-            with patch("agent.image_engine.get_or_upload_reference", side_effect=lambda path, key: None if path.stem == missing else "https://example.com/a"), \
+            with patch("agent.image_engine.get_or_upload_reference", side_effect=lambda path, key, _missing=missing: None if path.stem == _missing else "https://example.com/a"), \
                  patch("agent.image_engine.urllib.request.urlopen") as request:
                 image, _, error = ImageEngine(api_key="dummy").generate_image(scene, is_selfie=True, dry_run=False)
             self.assertIsNone(image)

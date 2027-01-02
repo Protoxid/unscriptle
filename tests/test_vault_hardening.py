@@ -10,13 +10,12 @@ Verifies:
   6. Runner stops safely with exit code 1 if existing vault cannot be decrypted.
 """
 
-import json
 import os
 import pathlib
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from agent.vault import PrivateVault, _get_encryption_key, set_encryption_key_override
 
@@ -130,8 +129,8 @@ class TestVaultHardening(unittest.TestCase):
 
     def test_runner_safely_halts_when_vault_decryption_fails(self):
         """Verifies runner.py halts with exit code 1 if vault.enc exists but cannot be decrypted."""
-        from agent.runner import run_tick
         import agent.vault as vault_module
+        from agent.runner import run_tick
 
         # Point global vault to test enc_file
         orig_vault = vault_module.vault

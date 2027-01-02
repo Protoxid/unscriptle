@@ -4,8 +4,9 @@ tests/test_image_engine.py — Unit tests for Visual Identity & Image Generation
 
 import json
 import unittest
-from agent.visual_identity import build_image_prompt, place_setting
+
 from agent.image_engine import ImageEngine
+from agent.visual_identity import build_image_prompt, place_setting
 
 
 class TestImageEngine(unittest.TestCase):
@@ -34,6 +35,7 @@ class TestImageEngine(unittest.TestCase):
 
     def test_every_prompt_variant_names_its_place(self):
         from unittest.mock import patch
+
         from agent.memory_store import memory_store
         for is_selfie in (True, False):
             for location_ref in (True, False):
@@ -57,6 +59,7 @@ class TestImageEngine(unittest.TestCase):
 
     def test_scene_planner_requests_simple_unlabeled_prompts_and_caps_length(self):
         from unittest.mock import patch
+
         from agent.context_engine import build_environment_context
         from agent.generator import generator
 
@@ -77,6 +80,7 @@ class TestImageEngine(unittest.TestCase):
 
     def test_scene_place_is_kept_and_bounded(self):
         from unittest.mock import patch
+
         from agent.context_engine import build_environment_context
         from agent.generator import generator
         reply = '{"description":"a beach boardwalk, no people","is_selfie":false,"location":null,"place":"Haeundae, Busan, South Korea"}'
@@ -192,7 +196,7 @@ class TestPhoneSnapshots(unittest.TestCase):
         self.assertIn("deep focus with sharp background", prompt)
 
     def test_every_picture_is_a_phone_photo_but_its_framing_is_the_scenes_own(self):
-        for prompt, is_selfie, face_in_photo in (
+        for prompt, is_selfie, _face_in_photo in (
             (build_image_prompt("on the bus home", is_selfie=True), True, True),
             (build_image_prompt("a wet street", is_selfie=False), False, False),
             (build_image_prompt("hands around a mug", is_selfie=True, face_in_photo=False), True, False),
@@ -271,6 +275,7 @@ if __name__ == "__main__":
 class TestExpressionFollowsFeelings(unittest.TestCase):
     def test_unsmiling_moods_never_get_a_smiling_reference(self):
         import random
+
         from agent.visual_identity import shot_for_expression
         for expression in ("red-rimmed eyes, no smile", "not smiling, jaw tight", "sulky pout", "tired blank look"):
             for seed in range(15):
@@ -280,6 +285,7 @@ class TestExpressionFollowsFeelings(unittest.TestCase):
 
     def test_smiling_mood_gets_a_smiling_reference(self):
         import random
+
         from agent.visual_identity import shot_for_expression
         shot = shot_for_expression("a wide grin", rng=random.Random(0))
         self.assertEqual(shot.key, "bright_smile")
@@ -295,8 +301,10 @@ class TestExpressionFollowsFeelings(unittest.TestCase):
 
 class TestSelfieVariety(unittest.TestCase):
     def test_shot_variants_have_reference_files(self):
-        import pathlib, tempfile
+        import pathlib
+        import tempfile
         from unittest.mock import patch
+
         from agent import image_engine
         from agent.visual_identity import SHOT_VARIANTS
         # Verify variant references map cleanly to flat portrait PNGs (and work with local checkouts when present).
@@ -325,6 +333,7 @@ class TestSelfieVariety(unittest.TestCase):
 
     def test_missing_variant_photo_falls_back_to_a1_and_c5(self):
         from unittest.mock import patch
+
         from agent.visual_identity import SHOT_VARIANTS
         engine = ImageEngine(api_key="k")
         with patch("agent.image_engine.get_or_upload_reference", side_effect=["a1", "c5", None]):
@@ -332,7 +341,8 @@ class TestSelfieVariety(unittest.TestCase):
 
     def test_expression_picks_matching_reference_and_avoids_repeats(self):
         import random
-        from agent.visual_identity import shot_for_expression, SHOT_VARIANTS
+
+        from agent.visual_identity import SHOT_VARIANTS, shot_for_expression
         self.assertEqual(shot_for_expression("laughing at the cafe", rng=random.Random(1)).key, "tilted_smile")
         keys = {shot_for_expression("calm", avoid=("glance_away",), rng=random.Random(i)).key for i in range(40)}
         self.assertNotIn("glance_away", keys)
@@ -343,7 +353,7 @@ class TestSelfieVariety(unittest.TestCase):
         engine = ImageEngine(api_key="k")
         picks = [engine._pick_look("selfie at home") for _ in range(4)]
         looks = [shot.key for shot, _ in picks]
-        for a, b in zip(looks, looks[1:]):
+        for a, b in zip(looks, looks[1:], strict=False):
             self.assertNotEqual(a, b)
         for shot, hair in picks:
             self.assertEqual((shot.expression, shot.angle, hair), ("", "", None))

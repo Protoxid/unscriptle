@@ -106,7 +106,7 @@ class TestLengths(unittest.TestCase):
 
 class TestPosts(unittest.TestCase):
     def post(self, *earlier):
-        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        now = dt.datetime.now(dt.UTC).isoformat()
         context = build_environment_context()
         context.local_place = "Seoul"
         context.weather.description, context.weather.temperature_c = "clear sky", -7

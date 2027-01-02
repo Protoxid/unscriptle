@@ -11,11 +11,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import pathlib
-from dataclasses import dataclass, asdict, field
-from typing import Any, Dict, Optional
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from .config import MEMORY_DIR
-
 
 STATE_FILE = MEMORY_DIR / "agent_state.json"
 
@@ -26,18 +25,18 @@ class AgentState:
     last_updated: str = ""
     last_consolidation_date: str = ""
     # Mixed feelings from real events; see agent/emotions.py.
-    emotions: Dict[str, Any] = field(default_factory=dict)
+    emotions: dict[str, Any] = field(default_factory=dict)
     # When it was last looked at whether a feeling came by itself, and the last ones that did; see agent/unprompted.py.
-    unprompted: Dict[str, Any] = field(default_factory=dict)
+    unprompted: dict[str, Any] = field(default_factory=dict)
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 class StateManager:
-    def __init__(self, state_file: Optional[pathlib.Path] = None):
+    def __init__(self, state_file: pathlib.Path | None = None):
         self.state_file = state_file or STATE_FILE
-        self._state: Optional[AgentState] = None
+        self._state: AgentState | None = None
 
     def get_state(self) -> AgentState:
         if self._state is None:
@@ -57,21 +56,21 @@ class StateManager:
                 )
             except Exception as e:
                 print(f"[StateManager] Failed to parse state file, using defaults: {e}")
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).isoformat()
         state = AgentState(last_updated=now_iso)
         self.save_state(state)
         return state
 
-    def save_state(self, state: Optional[AgentState] = None, now=None) -> None:
+    def save_state(self, state: AgentState | None = None, now=None) -> None:
         if state is not None:
             self._state = state
         cur = self._state or AgentState()
-        cur.last_updated = (now or dt.datetime.now(dt.timezone.utc)).isoformat()
+        cur.last_updated = (now or dt.datetime.now(dt.UTC)).isoformat()
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         from .storage import write_json
         write_json(self.state_file, cur.to_dict())
 
-    def record_feelings(self, feelings: Dict[str, object], cause: str, scope: str) -> None:
+    def record_feelings(self, feelings: dict[str, object], cause: str, scope: str) -> None:
         """Feelings she decided she has after a real event, each with how strong it is now (and how long it stays, if she said)."""
         from .emotions import apply_appraisal, short_mood
         st = self.get_state()

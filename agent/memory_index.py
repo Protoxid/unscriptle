@@ -11,7 +11,6 @@ in the private prompt anyway), her inner thoughts, raw evidence, and Bluesky pri
 """
 from __future__ import annotations
 
-from array import array
 import contextlib
 import datetime as dt
 import hashlib
@@ -19,9 +18,10 @@ import json
 import math
 import re
 import sqlite3
+from array import array
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Optional
 
 from .storage import file_lock
 from .vault import MEMORY_INDEX as FILE_NAME
@@ -44,14 +44,14 @@ _EMBEDDER_MODEL = ""
 _EMBEDDER_MISSING = False
 
 
-def _embed_texts(texts: list[str], *, model_name: str = "", is_query: bool = False) -> Optional[list[list[float]]]:
+def _embed_texts(texts: list[str], *, model_name: str = "", is_query: bool = False) -> list[list[float]] | None:
     """Optional lazy local embeddings via fastembed. Returns None cleanly when unavailable."""
     global _EMBEDDER, _EMBEDDER_MODEL, _EMBEDDER_MISSING
     if not texts or _EMBEDDER_MISSING:
         return None
     target = model_name or "intfloat/multilingual-e5-small"
     try:
-        if _EMBEDDER is None or _EMBEDDER_MODEL != target:
+        if _EMBEDDER is None or target != _EMBEDDER_MODEL:
             from fastembed import TextEmbedding  # lazy optional dependency
             _EMBEDDER = TextEmbedding(model_name=target)
             _EMBEDDER_MODEL = target
@@ -82,18 +82,14 @@ def _cosine(query_vec: list[float], blob: bytes) -> float:
     arr.frombytes(blob)
     if len(arr) != len(query_vec) or not arr:
         return 0.0
-    return sum(a * b for a, b in zip(query_vec, arr))
+    return sum(a * b for a, b in zip(query_vec, arr, strict=True))
 
 _WORDS = re.compile(r"[^\W_]+")
 _HANGUL = re.compile(r"[가-힣]{2,}")
 _SMALL_WORDS = set(
-    "the and her she for with that this from was were has had have not but you your are out into then than just its about after "
-    "before again over some more most very been while still today morning afternoon evening night day time went goes going gets got "
-    "did does what when where who whom how why can could would will shall should may might must like know think tell really yeah yes "
-    "okay him his they them their our ours mine too also there here now all any one lol haha don didn doesn isn wasn aren won ll ve re".split())
+    ["the", "and", "her", "she", "for", "with", "that", "this", "from", "was", "were", "has", "had", "have", "not", "but", "you", "your", "are", "out", "into", "then", "than", "just", "its", "about", "after", "before", "again", "over", "some", "more", "most", "very", "been", "while", "still", "today", "morning", "afternoon", "evening", "night", "day", "time", "went", "goes", "going", "gets", "got", "did", "does", "what", "when", "where", "who", "whom", "how", "why", "can", "could", "would", "will", "shall", "should", "may", "might", "must", "like", "know", "think", "tell", "really", "yeah", "yes", "okay", "him", "his", "they", "them", "their", "our", "ours", "mine", "too", "also", "there", "here", "now", "all", "any", "one", "lol", "haha", "don", "didn", "doesn", "isn", "wasn", "aren", "won", "ll", "ve", "re"])
 _SMALL_PIECES = set(
-    "했다 했어 했는 했던 하고 하는 하다 하면 하지 해서 해요 한다 할까 합니 니다 습니 입니 이다 이야 에서 에게 으로 까지 부터 이랑 는데 었다 았다 었어 았어 "
-    "어요 아요 세요 네요 지만 그리 리고 그래 래서 근데 있다 있어 있는 없다 없어 같아 같은 정말 진짜 너무 오늘 어제 내일 지금 그냥 뭐해 싶다 싶어 고싶".split())
+    ["했다", "했어", "했는", "했던", "하고", "하는", "하다", "하면", "하지", "해서", "해요", "한다", "할까", "합니", "니다", "습니", "입니", "이다", "이야", "에서", "에게", "으로", "까지", "부터", "이랑", "는데", "었다", "았다", "었어", "았어", "어요", "아요", "세요", "네요", "지만", "그리", "리고", "그래", "래서", "근데", "있다", "있어", "있는", "없다", "없어", "같아", "같은", "정말", "진짜", "너무", "오늘", "어제", "내일", "지금", "그냥", "뭐해", "싶다", "싶어", "고싶"])
 
 
 @dataclass(frozen=True)
@@ -172,7 +168,7 @@ class MemoryIndex:
                     if attempt == 2:
                         raise
                     self.path.unlink(missing_ok=True)  # only derived data: build it anew, once
-        now = now or dt.datetime.now(dt.timezone.utc)
+        now = now or dt.datetime.now(dt.UTC)
         if not sem_rows:
             found = [{"kind": kind, "date": date, "scope": scope, "key": key, "item": json.loads(item),
                       "score": score * _freshness(date, now) * WEIGHTS.get(kind, 1.0)}
@@ -209,7 +205,7 @@ class MemoryIndex:
                 return []
             db.execute("BEGIN")
             try:
-                for (doc_id, _), vec in zip(missing, embedded):
+                for (doc_id, _), vec in zip(missing, embedded, strict=False):
                     db.execute("INSERT OR REPLACE INTO vecs (doc_id, model, vec) VALUES (?, ?, ?)",
                                (doc_id, model_name, _pack_vec(vec)))
                 db.execute("COMMIT")
@@ -278,9 +274,9 @@ class MemoryIndex:
             path = Path(source.path)
             try:
                 st = path.stat()
-                mtime_ns: Optional[int] = st.st_mtime_ns
-                size: Optional[int] = st.st_size
-                ino: Optional[int] = st.st_ino
+                mtime_ns: int | None = st.st_mtime_ns
+                size: int | None = st.st_size
+                ino: int | None = st.st_ino
             except OSError:
                 mtime_ns = None
                 size = None
@@ -334,7 +330,7 @@ class MemoryIndex:
                 if config.semantic_memory and inserted:
                     embedded = _embed_texts([t for _, t in inserted], model_name=config.semantic_memory_model, is_query=False)
                     if embedded is not None:
-                        for (doc_id, _), vec in zip(inserted, embedded):
+                        for (doc_id, _), vec in zip(inserted, embedded, strict=False):
                             db.execute("INSERT OR REPLACE INTO vecs (doc_id, model, vec) VALUES (?, ?, ?)",
                                        (doc_id, config.semantic_memory_model, _pack_vec(vec)))
                 db.execute(
@@ -531,7 +527,7 @@ def _bounded(found, shown, limit, max_chars) -> list:
     return out
 
 
-def recall_life(journal, query, limit) -> Optional[list]:
+def recall_life(journal, query, limit) -> list | None:
     """Her earlier life from one journal, or None when the index cannot be used."""
     try:
         found = MemoryIndex(journal.path.with_name(FILE_NAME)).search_public([_life_source(journal)], query, limit)
@@ -543,8 +539,8 @@ def recall_life(journal, query, limit) -> Optional[list]:
 
 def recall_public(query, *, shown="", limit=6, max_chars=2400) -> list:
     """What fits ``query`` from her public life. Safe for anything that may reach Bluesky."""
-    from .mind_state import mind_store
     from .life import journal
+    from .mind_state import mind_store
     her_life = journal()
     try:
         found = MemoryIndex(her_life.path.with_name(FILE_NAME)).search_public([_life_source(her_life), _mind_source(mind_store())], query, CANDIDATES)
@@ -556,8 +552,8 @@ def recall_public(query, *, shown="", limit=6, max_chars=2400) -> list:
 
 def recall_private(query, *, shown="", limit=5, max_chars=1800) -> list:
     """What fits ``query`` from her life and from what she and her operator shared. Private Telegram side only."""
-    from .mind_state import mind_store
     from .life import journal
+    from .mind_state import mind_store
     from .operator_channel import OperatorChannel
     from .vault import vault
     try:
@@ -592,7 +588,7 @@ def status() -> str:
     return f"ready ({rows} {'entry' if rows == 1 else 'entries'}{suffix})"
 
 
-def continuity_scores(store, query, scope) -> Optional[dict]:
+def continuity_scores(store, query, scope) -> dict | None:
     """{(collection, id): relevance} for a continuity search, or None when the index cannot be used."""
     index, sources = MemoryIndex(store.path.with_name(FILE_NAME)), [Source("continuity", store.path, lambda: continuity_rows(store))]
     try:

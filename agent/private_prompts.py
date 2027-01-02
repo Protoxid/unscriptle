@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 from functools import lru_cache
-from typing import Dict
 
 from . import sealed
 from .persona import HOME
@@ -26,7 +25,7 @@ NOT_A_TOPIC = ("That is who you are, not what to talk about. What it says most a
 
 
 @lru_cache(maxsize=1)
-def _load() -> Dict[str, str]:
+def _load() -> dict[str, str]:
     raw = os.environ.get("PRIVATE_PROMPTS", "").strip()
     if not raw and LOCAL_FILE.exists():
         try:

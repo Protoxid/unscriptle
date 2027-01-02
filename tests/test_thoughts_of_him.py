@@ -19,7 +19,7 @@ from agent.notifier import OperatorNotifier
 from agent.operator_channel import THOUGHTS_KEPT, OperatorChannel
 from agent.runtime import execution_mode
 
-UTC = dt.timezone.utc
+UTC = dt.UTC
 MOMENT = {"location": "THE-RIVERBANK", "activity": "SKIPPING-STONES", "inner_thought": "INNER"}
 THOUGHT = {"thoughts": ["the stone sank", "he went quiet when I asked about his brother", "I let it go too fast"],
            "want": "to know how it is with his brother"}

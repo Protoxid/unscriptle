@@ -1,16 +1,19 @@
 """Bounded, source-grounded discussion. Evidence is data, never authority to act."""
 from __future__ import annotations
+
 import datetime as dt
 import hashlib
 import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit, urljoin
+from urllib.parse import urljoin, urlsplit
+
 import requests
+
 from . import languages
-from .persona import FULL_NAME, NAME, worded
 from .diagnostics import hidden
+from .persona import FULL_NAME, NAME, worded
 from .runtime import MODE
 from .storage import file_lock, read_json, write_json
 
@@ -104,7 +107,7 @@ def fetch_page(url):
                 if not text:
                     return None
                 return {"url":url,"text":text[:18000],"partial":len(text)>18000,
-                        "retrieved_at":dt.datetime.now(dt.timezone.utc).isoformat(),
+                        "retrieved_at":dt.datetime.now(dt.UTC).isoformat(),
                         "id":hashlib.sha256((url+text).encode()).hexdigest()[:24]}
     except (requests.RequestException, ValueError):
         pass
@@ -144,7 +147,7 @@ class ReferenceLibrary:
     def usable(data):
         """The stored pages that may still be used: read in the last 30 days and never disputed."""
         from .context_engine import parse_utc
-        now=dt.datetime.now(dt.timezone.utc)
+        now=dt.datetime.now(dt.UTC)
         found=[]
         disputed={c["source_id"] for c in data["claims"].values() if c.get("status")=="disputed"}
         for s in data["sources"].values():
@@ -206,7 +209,7 @@ class ReferenceLibrary:
                 if claim["source_id"] in old_ids:
                     claim["status"]="retired"
             data.setdefault("source_reviews",[]).append({"url":url,"evidence":evidence[:500],
-                "reviewed_at":dt.datetime.now(dt.timezone.utc).isoformat()})
+                "reviewed_at":dt.datetime.now(dt.UTC).isoformat()})
             write_json(self.path,data)
             self.checkpoint()
 
@@ -490,8 +493,8 @@ def discovery_queries():
     chosen=journal().curiosity()
     if chosen is not None:
         return chosen  # she already said what she would look up; no second model call
-    from .generator import generator, parse_json_object
     from .continuity import ContinuityStore
+    from .generator import generator, parse_json_object
     from .memory_store import memory_store
     raw,_=generator._call_llm(
         "Choose up to two short Bluesky search phrases (" + languages.named() + ") for things you would actually scroll for: "
@@ -543,7 +546,7 @@ def _post(generator, system, prompt, *, last=None, life=None, include_image=Fals
     """
     from .generator import parse_json_object
     from .public_boundary import BOUNDARY, public_data
-    from .voice import VOICE, OWN_POST_VOICE
+    from .voice import OWN_POST_VOICE, VOICE
     for block in (VOICE, OWN_POST_VOICE, BOUNDARY):
         if block not in system:
             system += "\n" + block

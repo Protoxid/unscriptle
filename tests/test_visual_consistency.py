@@ -99,6 +99,7 @@ class TestVisualConsistency(unittest.TestCase):
     def test_review_image_downscales_oversized_selfie_references_and_parses_fenced_json(self):
         import tempfile
         from pathlib import Path
+
         from PIL import Image
         generator.last_scene = {"is_selfie": True}
         fenced_review = '```json\n{"approved": true, "alt_text": "A candid selfie of Mira."}\n```'

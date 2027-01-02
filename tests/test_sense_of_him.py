@@ -15,7 +15,7 @@ from agent.runtime import execution_mode
 from agent.storage import read_json, write_json
 
 CHAT = {"is_order": False, "action_type": None, "topic_hint": None, "needs_clarification": False}
-UTC = dt.timezone.utc
+UTC = dt.UTC
 
 
 class SenseCase(unittest.TestCase):

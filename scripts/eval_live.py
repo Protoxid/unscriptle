@@ -16,7 +16,7 @@ import pathlib
 import sys
 import tempfile
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
@@ -117,7 +117,7 @@ def _eval_cadence() -> list[dict]:
 def _eval_world() -> list[dict]:
     from agent import her_people, privacy_guard
     from agent.mind_state import MindStateStore
-    now = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.timezone.utc)
+    now = dt.datetime(2026, 12, 23, 12, 0, tzinfo=dt.UTC)
     with tempfile.TemporaryDirectory() as td:
         store = MindStateStore(pathlib.Path(td) / "mind_state.json")
         store.change_people([

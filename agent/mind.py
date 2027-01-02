@@ -11,14 +11,13 @@ import json
 import math
 import re
 
-from . import languages
-from .persona import FULL_NAME, worded
-from .diagnostics import hidden
+from . import languages, own_page
+from .candidates import ActionCandidate, ActionType
 from .config import config
 from .context_engine import home_now
-from .candidates import ActionCandidate, ActionType
+from .diagnostics import hidden
 from .mind_state import parse_time
-from . import own_page
+from .persona import FULL_NAME, worded
 from .public_boundary import BOUNDARY, instruction_attempt, public_data
 
 MAX_PICTURE_CHARS = 30_000  # a smaller limit would cost less but pushes out her feed
@@ -416,12 +415,12 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
     """(prompt data, {ref: [candidates]}). Everything in it may be seen by the model that also reads strangers' posts."""
     from .candidates import post_cards, read_threads
     from .continuity import ContinuityStore, plain
-    from .mind_state import mind_store
     from .life import journal
     from .memory_index import recall_public
     from .memory_store import memory_store
+    from .mind_state import mind_store
     from .state_manager import state_manager
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     store = ContinuityStore()
     cards, card_refs, people = post_cards(candidates, store, read_threads(candidates))
     people = {who: {**known, "continuity": plain(known["continuity"])} if known.get("continuity") else known for who, known in people.items()}
@@ -549,8 +548,8 @@ def _shorten(picture: dict, refs: dict) -> None:
 
 def decide(picture: dict):
     """Her decision as a dict, or None when no usable answer came back."""
-    from .mind_state import mind_store
     from .generator import generator, parse_json_object
+    from .mind_state import mind_store
     from .private_prompts import NOT_A_TOPIC, private_prompt
     store = mind_store()
     him = private_prompt("who_he_is", worded("He is her human, who made her and runs her account."))
@@ -600,9 +599,9 @@ def choose_for_him(order: str, picture: dict, history: list, looked_up=None):
 
     ``looked_up``: pages she asked for the first time round; None when she has not looked anything up.
     """
-    from .public_boundary import public_data
     from .generator import generator, parse_json_object
     from .private_prompts import NOT_A_TOPIC, private_prompt
+    from .public_boundary import public_data
     character = private_prompt("public_personality", "")
     raw, _ = generator._call_operator_llm(
         BOUNDARY + ORDER + (f"\nWHAT YOU ARE LIKE IN PUBLIC:\n{character}\n{NOT_A_TOPIC}\n" if character else ""),
@@ -647,7 +646,7 @@ def _rows(decision: dict, key: str) -> list:
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
 
-def _opt_str(value) -> Optional[str]:
+def _opt_str(value) -> str | None:
     if isinstance(value, str):
         stripped = value.strip()
         return stripped or None
@@ -741,9 +740,9 @@ def live(decision: dict, context) -> bool:
     Her journal, her public feelings and the places in her photos feed public drafts, so they only take text that an
     independent check found to say nothing private. Otherwise the moment stays on the private side.
     """
-    from .mind_state import mind_store
     from .generator import generator
     from .life import checked_changes, journal
+    from .mind_state import mind_store
     from .state_manager import state_manager
     store = mind_store()
     today = home_now().date().isoformat()
@@ -772,7 +771,7 @@ def live(decision: dict, context) -> bool:
         journal().add_moment(context.date_display, context.circadian_phase, f"{activity} ({location})", safe_notes)
     elif safe_notes:
         journal().add_moment(context.date_display, context.circadian_phase, "", safe_notes)
-    for change, is_pub in zip(life_changes, change_safety):
+    for change, is_pub in zip(life_changes, change_safety, strict=True):
         journal().change_life(
             context.date_display,
             change["what"],
@@ -784,7 +783,7 @@ def live(decision: dict, context) -> bool:
         journal().set_curiosity(safe_searches)
     if wondering:
         journal().wonder(wondering)
-    for (feeling, level, because, _about, lasts), is_pub in zip(felt[:6], feeling_safety):
+    for (feeling, level, because, _about, lasts), is_pub in zip(felt[:6], feeling_safety, strict=True):
         state_manager.record_feelings({feeling: with_lasts(level, lasts)}, because, scope="public" if is_pub else "private")
     _apply_plan_updates(store, _rows(decision, "plan_updates"), today)
     _keep_new_plan(decision.get("new_plan"), store, generator)
@@ -799,7 +798,7 @@ def live(decision: dict, context) -> bool:
     if isinstance(note, str) and note.strip():
         from .vault import vault
         vault.append_journal({"date": context.date_display, "source": "mind", "entry": note.strip()[:600],
-                              "at": dt.datetime.now(dt.timezone.utc).isoformat()})  # lets a fresh start place it in time
+                              "at": dt.datetime.now(dt.UTC).isoformat()})  # lets a fresh start place it in time
     return moment_safe
 
 

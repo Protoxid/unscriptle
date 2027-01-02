@@ -27,7 +27,7 @@ STATUSES = OPEN_STATUSES + ("completed", "cancelled")
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
 def _today() -> str:

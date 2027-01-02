@@ -9,26 +9,26 @@ Setup and the switch from GitHub Actions: deploy/README_VPS.md.
 """
 from __future__ import annotations
 
+import _thread
 import contextlib
 import datetime as dt
 import os
 import signal
 import threading
 import time
-import _thread
 
-from .persona import worded
 from . import runtime, shutdown
 from .bsky_client import bsky_client
-from .config import config, DATA_DIR, PROJECT_ROOT
-from .mind_state import mind_store, parse_time
+from .config import DATA_DIR, PROJECT_ROOT, config
 from .generator import generator
 from .git_checkpoint import CheckpointError, prune_old_states, publish_state, state_moved
 from .memory_store import memory_store
+from .mind_state import mind_store, parse_time
 from .notifier import notifier
+from .persona import worded
 from .places import DO_NOT_RESTART, ENDS_WITH_STUDIO, MOVED
 from .runner import run_tick
-from .storage import file_lock, LockBusy
+from .storage import LockBusy, file_lock
 from .vault import vault
 
 MINUTE = 60
@@ -47,7 +47,7 @@ def _growing(failures, first, most):
 
 
 class Daemon:
-    def __init__(self, root, *, backup_minutes=0, clock=time.monotonic, now=lambda: dt.datetime.now(dt.timezone.utc), sleep=time.sleep):
+    def __init__(self, root, *, backup_minutes=0, clock=time.monotonic, now=lambda: dt.datetime.now(dt.UTC), sleep=time.sleep):
         self.root, self.clock, self.now, self.sleep = root, clock, now, sleep
         self.backup = backup_minutes > 0
         self.sync_every = backup_minutes * MINUTE if self.backup else STATE_CHECK_EVERY

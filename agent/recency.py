@@ -14,7 +14,7 @@ def post_recency(post, now=None):
     if created is None:
         return "unknown_date"
     try:
-        age = (now or dt.datetime.now(dt.timezone.utc)) - created
+        age = (now or dt.datetime.now(dt.UTC)) - created
     except (ValueError, TypeError, OverflowError):
         return "unknown_date"
     if age < -FUTURE_TOLERANCE:

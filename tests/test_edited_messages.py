@@ -4,7 +4,7 @@ import io
 import json
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,11 +12,11 @@ from agent.config import config
 from agent.context_engine import build_environment_context
 from agent.generator import generator
 from agent.llm_transport import _as_chat_parts
+from agent.notifier import OperatorNotifier
 from agent.operator_channel import OperatorChannel
 from agent.private_writing import ANSWER_LATER, _chat_now
 from agent.runtime import execution_mode
 from agent.storage import read_json
-from agent.notifier import OperatorNotifier
 
 HIM = {"from": {"username": "m", "id": 7}, "chat": {"id": 7}}
 ORDER = {"is_order": True, "action_type": "PUBLISH_TEXT_POST", "topic_hint": "x"}
@@ -114,7 +114,7 @@ class TestEditedMessages(unittest.TestCase):
         self.assertEqual(item["text"], "at 6?")
         self.assertIn("at 6?", item["heard"])
         self.assertIn("at 5?", item["heard"])  # she had read it: she knows it was changed
-        self.assertGreater(datetime.fromisoformat(item["answer_after"]), datetime.now(timezone.utc) + timedelta(minutes=25))
+        self.assertGreater(datetime.fromisoformat(item["answer_after"]), datetime.now(UTC) + timedelta(minutes=25))
 
     def test_an_edit_never_starts_or_repeats_an_order(self):
         self.arrives(said(1, 11, "how are you"), said(2, 12, "do post a cat"))
@@ -157,7 +157,7 @@ class TestEditedMessages(unittest.TestCase):
         self.arrives(edited(2, 11, "never mind"))
         with patch("agent.operator_channel.OperatorChannel", return_value=self.channel):
             self.assertNotIn(privacy_guard.find("the clinic on harbour street called about tuesday"), ("", "unavailable"))
-        forget.chat(self.channel, datetime.now(timezone.utc) - timedelta(hours=1))
+        forget.chat(self.channel, datetime.now(UTC) - timedelta(hours=1))
         self.assertNotIn("clinic", json.dumps(self.channel.load()))
         self.arrives(edited(3, 11, "clinic again"))
         self.assertNotIn("clinic", json.dumps(self.channel.load()))
@@ -173,10 +173,10 @@ class TestEditedMessages(unittest.TestCase):
         self.arrives(said(1, 11, "see you at 5"), said(2, 12, "bring wine"))
         data = self.channel.load()
         for row in data["turns"].values():
-            row["created_at"] = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
+            row["created_at"] = (datetime.now(UTC) - timedelta(days=2)).isoformat()
         self.channel.path.write_text(json.dumps(data), encoding="utf-8")
         self.arrives(edited(3, 11, "see you at 6"))
-        forget.chat(self.channel, datetime.now(timezone.utc) - timedelta(days=1))
+        forget.chat(self.channel, datetime.now(UTC) - timedelta(days=1))
         (row,) = self.channel.history()
         self.assertEqual(row["inbound"], "see you at 5\nbring wine")
         self.assertNotIn("he_edited", row)

@@ -33,22 +33,35 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from . import runner_cli, social_actions, tick, tick_log, wakeup
-from .bsky_client import bsky_client
-from .budget_manager import budget_manager
-from .candidates import gather_candidates
-from .config import LOGS_DIR
+from .bsky_client import bsky_client  # noqa: F401
+from .budget_manager import budget_manager  # noqa: F401
+from .candidates import gather_candidates  # noqa: F401
+from .config import LOGS_DIR  # noqa: F401
 from .facade import share
-from .generator import generator
-from .image_engine import image_engine
-from .memory_store import memory_store
-from .notifier import notifier
-from .runner_cli import main
+from .generator import generator  # noqa: F401
+from .image_engine import image_engine  # noqa: F401
+from .memory_store import memory_store  # noqa: F401
+from .notifier import notifier  # noqa: F401
+from .runner_cli import main  # noqa: F401
 from .social_actions import (
-    _EARLY_EXIT, _execute_action, _execute_dm, _execute_image_post, _execute_quote, _execute_reply_comment,
-    _generate_reviewed_photo, _log_abort, _publish_thread, _record_life,
+    _EARLY_EXIT,  # noqa: F401
+    _execute_action,  # noqa: F401
+    _execute_dm,  # noqa: F401
+    _execute_image_post,  # noqa: F401
+    _execute_quote,  # noqa: F401
+    _execute_reply_comment,  # noqa: F401
+    _generate_reviewed_photo,  # noqa: F401
+    _log_abort,  # noqa: F401
+    _publish_thread,  # noqa: F401
+    _record_life,  # noqa: F401
 )
-from .tick import run_tick
-from .tick_log import log_tick, TICK_LOG_FILE
-from .wakeup import _mind_background, _mind_do, _run_mind_tick, _wait_but_listen
+from .tick import run_tick  # noqa: F401
+from .tick_log import TICK_LOG_FILE, log_tick  # noqa: F401
+from .wakeup import (
+    _mind_background,  # noqa: F401
+    _mind_do,  # noqa: F401
+    _run_mind_tick,  # noqa: F401
+    _wait_but_listen,  # noqa: F401
+)
 
 share(__name__, tick_log, social_actions, wakeup, tick, runner_cli)

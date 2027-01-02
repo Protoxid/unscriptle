@@ -11,7 +11,11 @@ from .facade import share
 from .telegram_inbox import TelegramInbox
 from .telegram_orders import TelegramOrders
 from .telegram_outreach import TelegramOutreach
-from .telegram_transport import TelegramTransport, _photo_file_id, TELEGRAM_OUTBOX_FILE
+from .telegram_transport import (
+    TELEGRAM_OUTBOX_FILE,  # noqa: F401
+    TelegramTransport,
+    _photo_file_id,  # noqa: F401
+)
 
 
 class OperatorNotifier(TelegramTransport, TelegramInbox, TelegramOrders, TelegramOutreach):

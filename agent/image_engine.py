@@ -6,6 +6,7 @@ One engine for public and private photos.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import io
 import json
@@ -16,12 +17,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import replace
-from typing import Dict, List, Optional, Tuple
+
 from PIL import Image
 
-from .diagnostics import hidden
-from .config import config
 from . import sealed
+from .config import config
+from .diagnostics import hidden
 from .persona import PICTURES, worded
 from .visual_identity import (
     ImagePromptRequest,
@@ -87,7 +88,7 @@ def _seedream_size(resolution: str) -> str:
     return "1K"
 
 
-def _build_task_input(model: str, prompt: str, aspect: str, ref_urls: List[str]) -> dict:
+def _build_task_input(model: str, prompt: str, aspect: str, ref_urls: list[str]) -> dict:
     model_lower = (model or "").lower()
     if _is_seedream_model(model):
         task_input: dict = {
@@ -158,7 +159,7 @@ def _infer_is_selfie(scene_description: str) -> bool:
     return not (has_explicit_pov and not has_selfie_clues)
 
 
-def _is_kie_unavailable_error(code: object, message: str, err: Optional[str], *, transport_error: bool = False) -> bool:
+def _is_kie_unavailable_error(code: object, message: str, err: str | None, *, transport_error: bool = False) -> bool:
     """True when Kie cannot serve the request (auth/credits/rate-limit/5xx/network); never true for hard refusals."""
     code_str = str(code or "").strip()
     haystack = re.sub(r"[_-]+", " ", f"{code_str} {message or ''} {err or ''}")
@@ -194,7 +195,7 @@ def _fallback_model_for(model: str, use_i2i: bool) -> str:
     return cand if cand and cand != model else ""
 
 
-def normalize_aspect(value: Optional[str], default: str = "3:4") -> str:
+def normalize_aspect(value: str | None, default: str = "3:4") -> str:
     """Return a supported aspect ratio string, or ``default`` when absent/unsupported."""
     cand = str(value or "").strip()
     return cand if cand in ASPECTS else default
@@ -219,20 +220,20 @@ def private_scene_blocked(scene_description: str) -> bool:
     return bool(_PRIVATE_YOUTH_TERMS.search(text) or _PRIVATE_HARMFUL_ILLEGAL_TERMS.search(text))
 
 
-def _visual_history_path(path: Optional[pathlib.Path] = None) -> pathlib.Path:
+def _visual_history_path(path: pathlib.Path | None = None) -> pathlib.Path:
     if path is not None:
         return pathlib.Path(path)
     from .vault import vault
     return vault.vault_dir / "visual_history.json"
 
 
-def _load_visual_history(path: Optional[pathlib.Path] = None) -> List[dict]:
+def _load_visual_history(path: pathlib.Path | None = None) -> list[dict]:
     from .storage import read_json
     data = read_json(_visual_history_path(path), [])
     return data if isinstance(data, list) else []
 
 
-def _record_visual_history(entry: dict, path: Optional[pathlib.Path] = None) -> None:
+def _record_visual_history(entry: dict, path: pathlib.Path | None = None) -> None:
     from .storage import file_lock, read_json, write_json
     target = _visual_history_path(path)
     with file_lock(target):
@@ -246,7 +247,7 @@ def _record_visual_history(entry: dict, path: Optional[pathlib.Path] = None) -> 
         vault.save_vault()
 
 
-def _location_files(name: str, root: Optional[pathlib.Path] = None) -> List[pathlib.Path]:
+def _location_files(name: str, root: pathlib.Path | None = None) -> list[pathlib.Path]:
     base = (root or ROOMS_DIR) / name
     try:
         return sorted(p for p in base.glob(f"{name}_0*.png") if p.is_file())
@@ -254,7 +255,7 @@ def _location_files(name: str, root: Optional[pathlib.Path] = None) -> List[path
         return []
 
 
-def available_locations(root: Optional[pathlib.Path] = None) -> List[str]:
+def available_locations(root: pathlib.Path | None = None) -> list[str]:
     """Known place names that currently have at least one private reference image on disk."""
     try:
         names = sorted(p.name for p in (root or ROOMS_DIR).iterdir() if p.is_dir())
@@ -263,7 +264,7 @@ def available_locations(root: Optional[pathlib.Path] = None) -> List[str]:
     return [n for n in names if _location_files(n, root)]
 
 
-def normalize_location(value, root: Optional[pathlib.Path] = None) -> Optional[str]:
+def normalize_location(value, root: pathlib.Path | None = None) -> str | None:
     """Return a valid, available location name or None (unknown / absent / non-string)."""
     if not isinstance(value, str):
         return None
@@ -271,7 +272,7 @@ def normalize_location(value, root: Optional[pathlib.Path] = None) -> Optional[s
     return name if name in available_locations(root) else None
 
 
-def location_reference_path(name, root: Optional[pathlib.Path] = None, rng=None) -> Optional[pathlib.Path]:
+def location_reference_path(name, root: pathlib.Path | None = None, rng=None) -> pathlib.Path | None:
     """Pick one reference image of the place; None when the place or its files are missing."""
     norm = normalize_location(name, root)
     if not norm:
@@ -289,7 +290,7 @@ def _is_url_alive(url: str) -> bool:
         return False
 
 
-def get_or_upload_reference(path: pathlib.Path, api_key: str) -> Optional[str]:
+def get_or_upload_reference(path: pathlib.Path, api_key: str) -> str | None:
     """
     Uploads the master identity face reference to Kie file host with disk caching.
     Reuses existing cached URL in .url sidecar if still alive.
@@ -308,9 +309,8 @@ def get_or_upload_reference(path: pathlib.Path, api_key: str) -> Optional[str]:
     if sidecar.exists():
         try:
             parts = sidecar.read_text(encoding="utf-8").strip().split()
-            if len(parts) == 2 and parts[0] == digest and parts[1].startswith("http"):
-                if _is_url_alive(parts[1]):
-                    return parts[1]
+            if len(parts) == 2 and parts[0] == digest and parts[1].startswith("http") and _is_url_alive(parts[1]):
+                return parts[1]
         except Exception as error:
             hidden("pictures", error)
 
@@ -360,23 +360,23 @@ def get_or_upload_reference(path: pathlib.Path, api_key: str) -> Optional[str]:
 
 
 class ImageEngine:
-    def __init__(self, api_key: Optional[str] = None):
+    def __init__(self, api_key: str | None = None):
         self.api_key = api_key or config.kie_api_key
-        self._recent_shots: List[str] = []
+        self._recent_shots: list[str] = []
 
     def _pick_look(
         self,
         scene_description: str,
-        expression: Optional[str] = None,
+        expression: str | None = None,
         *,
         persist_history: bool = False,
-    ) -> Tuple[ShotVariant, Optional[str]]:
+    ) -> tuple[ShotVariant, str | None]:
         """Select an expression-matched face reference for one selfie, avoiding recent repeats.
 
         ``expression`` is the look she chose. Without one, an unsmiling reference is used and no
         expression is imposed; no preset hairstyle or angle is added.
         """
-        persisted_shots: List[str] = []
+        persisted_shots: list[str] = []
         if persist_history:
             from .runtime import MODE
             if MODE.get() == "live":
@@ -390,7 +390,7 @@ class ImageEngine:
         self._recent_shots = (self._recent_shots + [shot.key])[-3:]
         return shot, None
 
-    def _identity_reference_urls(self, shot: Optional[ShotVariant], body: bool = True) -> List[str]:
+    def _identity_reference_urls(self, shot: ShotVariant | None, body: bool = True) -> list[str]:
         """a1 face + the shot's expression/angle reference (best effort) + c5 body if wanted; [] unless a1 and that upload."""
         a1 = get_or_upload_reference(FRONT_PATH, self.api_key)
         c5 = get_or_upload_reference(BODY_PATH, self.api_key) if body else None
@@ -399,14 +399,14 @@ class ImageEngine:
         extra = get_or_upload_reference(PORTRAITS_DIR / shot.reference, self.api_key) if shot else None
         return [a1] + ([extra] if extra else []) + ([c5] if c5 else [])
 
-    def _is_soft_refusal(self, img_bytes, err: Optional[str]) -> bool:
+    def _is_soft_refusal(self, img_bytes, err: str | None) -> bool:
         return (
             not img_bytes
             and self.last_outcome == "rejected"
             and _is_refusal(self.last_fail_code, self.last_fail_msg or err or "")
         )
 
-    def _submit_retry_task(self, payload: dict, model: str, prompt: str, reservation: Optional[str]):
+    def _submit_retry_task(self, payload: dict, model: str, prompt: str, reservation: str | None):
         self.last_task_id = ""
         if reservation:
             from .budget_manager import budget_manager
@@ -450,11 +450,11 @@ class ImageEngine:
         *,
         aspect: str,
         is_selfie: bool,
-        place: Optional[str],
-        expression: Optional[str],
+        place: str | None,
+        expression: str | None,
         face_in_photo: bool,
-        light: Optional[str],
-    ) -> Tuple[Optional[bytes], str]:
+        light: str | None,
+    ) -> tuple[bytes | None, str]:
         from .comfy_engine import generate_via_comfyui
         comfy_bytes, comfy_prompt, comfy_id, comfy_label = generate_via_comfyui(
             scene_description,
@@ -476,8 +476,8 @@ class ImageEngine:
     def _record_generation_history(
         self,
         scene_description: str,
-        shot: Optional[ShotVariant],
-        hair: Optional[str],
+        shot: ShotVariant | None,
+        hair: str | None,
         record_history: bool,
     ) -> None:
         from .runtime import MODE
@@ -497,7 +497,7 @@ class ImageEngine:
         except Exception as exc:
             print(f"[ImageEngine] Visual history not recorded: {type(exc).__name__}")
 
-    def _make_dry_run_image(self, is_selfie: bool, loc_path: Optional[pathlib.Path]) -> bytes:
+    def _make_dry_run_image(self, is_selfie: bool, loc_path: pathlib.Path | None) -> bytes:
         dry_model = config.kie_image_model if (is_selfie or loc_path) else config.kie_pov_model
         print(f"[DRY-RUN Kie ImageEngine] Model: {dry_model}")
         if is_selfie:
@@ -516,15 +516,15 @@ class ImageEngine:
         self,
         prompt_req: ImagePromptRequest,
         *,
-        shot: Optional[ShotVariant],
+        shot: ShotVariant | None,
         with_face: bool,
         part_of_her: bool,
-        loc_path: Optional[pathlib.Path],
-    ) -> Tuple[List[str], List[str], Optional[pathlib.Path], Optional[str], ImagePromptRequest, str]:
+        loc_path: pathlib.Path | None,
+    ) -> tuple[list[str], list[str], pathlib.Path | None, str | None, ImagePromptRequest, str]:
         # The whole-body picture makes a selfie from her own hand a far one, head to toe.
         want_body_ref = with_face and how_taken(prompt_req.scene_description) != "in hand"
-        ref_urls: List[str] = self._identity_reference_urls(shot, want_body_ref) if with_face else []
-        face_only_ref_urls: List[str] = list(ref_urls[:-1]) if (want_body_ref and len(ref_urls) >= 2) else []
+        ref_urls: list[str] = self._identity_reference_urls(shot, want_body_ref) if with_face else []
+        face_only_ref_urls: list[str] = list(ref_urls[:-1]) if (want_body_ref and len(ref_urls) >= 2) else []
         if part_of_her:
             body = get_or_upload_reference(BODY_PATH, self.api_key)
             ref_urls = [body] if body else []
@@ -546,7 +546,7 @@ class ImageEngine:
                 face_only_ref_urls.append(loc_url)
         return ref_urls, face_only_ref_urls, loc_path, loc_url, prompt_req, prompt
 
-    def _is_kie_unavailable(self, err: Optional[str]) -> bool:
+    def _is_kie_unavailable(self, err: str | None) -> bool:
         return _is_kie_unavailable_error(
             self.last_fail_code,
             self.last_fail_msg,
@@ -556,20 +556,20 @@ class ImageEngine:
 
     def _handle_kie_failure(
         self,
-        img_bytes: Optional[bytes],
+        img_bytes: bytes | None,
         prompt_used: str,
-        err: Optional[str],
+        err: str | None,
         *,
         model: str,
         prompt_req: ImagePromptRequest,
         prompt: str,
         aspect: str,
-        ref_urls: List[str],
-        face_only_ref_urls: List[str],
+        ref_urls: list[str],
+        face_only_ref_urls: list[str],
         use_i2i: bool,
         comfy_tried: bool,
-        expression: Optional[str],
-    ) -> Tuple[Optional[bytes], str, Optional[str]]:
+        expression: str | None,
+    ) -> tuple[bytes | None, str, str | None]:
         if img_bytes:
             return img_bytes, prompt_used, err
         soft_refusal = _is_gpt_image_model(model) and self._is_soft_refusal(img_bytes, err)
@@ -625,17 +625,17 @@ class ImageEngine:
     def generate_image(
         self,
         scene_description: str,
-        mood: Optional[str] = None,
+        mood: str | None = None,
         aspect: str = "3:4",
-        is_selfie: Optional[bool] = None,
-        dry_run: Optional[bool] = None,
-        location: Optional[str] = None,
-        place: Optional[str] = None,
-        expression: Optional[str] = None,
+        is_selfie: bool | None = None,
+        dry_run: bool | None = None,
+        location: str | None = None,
+        place: str | None = None,
+        expression: str | None = None,
         record_history: bool = True,
         face_in_photo: bool = True,
-        light: Optional[str] = None,
-    ) -> Tuple[Optional[bytes], str, Optional[str]]:
+        light: str | None = None,
+    ) -> tuple[bytes | None, str, str | None]:
         """
         Generates an authentic phone snapshot through Kie.ai API.
         If is_selfie=True: Conditioned on the a1 face and c5 body references plus one
@@ -775,7 +775,7 @@ class ImageEngine:
             self._record_generation_history(scene_description, shot, hair, record_history)
         return img_bytes, prompt_used, err
 
-    def record_visual_entry(self, entry: Optional[dict]) -> None:
+    def record_visual_entry(self, entry: dict | None) -> None:
         """Persist a deferred visual-history entry once the photo post is actually published."""
         from .runtime import MODE
         if entry and MODE.get() == "live":
@@ -796,7 +796,7 @@ class ImageEngine:
         payload: dict,
         model: str,
         prompt: str,
-    ) -> Tuple[Optional[bytes], str, Optional[str]]:
+    ) -> tuple[bytes | None, str, str | None]:
         """Creates a Kie.ai job, records the submitted reservation, polls completion, and downloads the image."""
         create_url = f"{KIE_API_BASE}/api/v1/jobs/createTask"
         req = urllib.request.Request(
@@ -825,10 +825,8 @@ class ImageEngine:
                     return None, prompt, f"Kie did not return taskId: {json.dumps(data)}"
         except urllib.error.HTTPError as e:
             raw_body = ""
-            try:
+            with contextlib.suppress(Exception):
                 raw_body = e.read().decode("utf-8", errors="replace")
-            except Exception:
-                pass
             parsed_code = ""
             parsed_msg = ""
             if raw_body:
@@ -927,7 +925,7 @@ class ImageEngine:
         self._last_transport_error = True
         return None, prompt, f"Kie task {task_id} timed out after {timeout}s"
 
-    def query_task_receipt(self, task_id: str) -> Tuple[str, str]:
+    def query_task_receipt(self, task_id: str) -> tuple[str, str]:
         """Read-only Kie.ai task receipt check. Returns (outcome, note)."""
         from .runtime import MODE
         if MODE.get() == "offline" or not self.api_key or not task_id:
@@ -959,8 +957,8 @@ class ImageEngine:
     def reconcile_pending_image_reservations(
         self,
         budget_mgr=None,
-        dry_run: Optional[bool] = None,
-    ) -> Dict[str, int]:
+        dry_run: bool | None = None,
+    ) -> dict[str, int]:
         """Settle submitted Kie.ai image reservations only against verified provider receipts."""
         counts = {"completed": 0, "failed": 0, "pending": 0, "missing_task_id": 0, "unknown": 0}
         from .runtime import MODE

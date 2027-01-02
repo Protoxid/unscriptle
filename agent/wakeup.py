@@ -2,31 +2,36 @@
 from __future__ import annotations
 
 import datetime as dt
-import math
 import json
-import pathlib
+import math
 import os
+import pathlib
 import time
-from typing import Any, Dict, List
+from typing import Any
 
-from .persona import worded
 from . import shutdown
 from .bsky_client import bsky_client
 from .budget_manager import budget_manager
 from .candidates import (
-    ActionType, candidate_uri, DecisionOutcome, eligible_candidates, FEED_ACTIONS, gather_candidates,
+    FEED_ACTIONS,
     NAMED_BY_HIM,
+    ActionType,
+    DecisionOutcome,
+    candidate_uri,
+    eligible_candidates,
+    gather_candidates,
 )
 from .config import config
 from .context_engine import home_now
 from .generator import generator
 from .memory_store import memory_store
 from .notifier import notifier
+from .persona import worded
 from .social_actions import _EARLY_EXIT, _execute_action, _handle
 from .tick_log import _has_consecutive_model_unavailable, log_tick
 
 
-def _replayed(is_dry, auth_ok) -> Dict[str, Any]:
+def _replayed(is_dry, auth_ok) -> dict[str, Any]:
     """Recorded observations for an offline ``--replay`` run; empty otherwise."""
     path = os.environ.get("PERSONA_REPLAY_FILE")
     if auth_ok or not is_dry or not path:
@@ -64,7 +69,7 @@ def _action_identity(action, target, context) -> str:
 def _discover(notifications, is_dry):
     """Her feed, including posts of new followers she has not looked at yet."""
     seen_recent = memory_store.recently_inspected_followers(days=7.0)
-    follower_dids: List[str] = []
+    follower_dids: list[str] = []
     for n in notifications:
         if n.get("reason") != "follow":
             continue
@@ -111,8 +116,8 @@ def _wait_but_listen(seconds, context, sleep=time.sleep, clock=time.monotonic) -
 
 
 def _save_everything():
-    from .vault import vault
     from .delivery import checkpoint
+    from .vault import vault
     vault.save_vault()
     checkpoint()
 
@@ -145,7 +150,7 @@ def _own_post_allowed() -> bool:
                 and memory_store.get_hours_since_last_post() * 60 >= 10)
 
 
-def _mind_action_allowed(action: Dict[str, Any]) -> bool:
+def _mind_action_allowed(action: dict[str, Any]) -> bool:
     """Re-verify fresh daily caps, toggles, and like deduplication right before execution."""
     kind = action.get("type")
     if kind in ("post", "quote"):
@@ -192,17 +197,16 @@ def _mind_do(action, context, is_dry, auth_ok, executed_notes=None, order="") ->
     if result is _EARLY_EXIT:  # already logged by the action itself
         return False
     executed, details = result
-    log_tick({"ts": dt.datetime.now(dt.timezone.utc).isoformat(), "local_time": context.local_time_display,
+    log_tick({"ts": dt.datetime.now(dt.UTC).isoformat(), "local_time": context.local_time_display,
               "action": candidate.action.value, "reason": outcome.reason, "dry_run": is_dry, "executed": executed,
               "details": details, "budget": budget_manager.get_summary()})
-    if executed and not is_dry:
-        if executed_notes is not None:
-            kind = action.get("type")
-            if kind == "answer_dm":
-                executed_notes.append({"type": "answer_dm"})
-            else:
-                note_text = str((details or {}).get("text") or (details or {}).get("reply_text") or "").strip()[:200]
-                executed_notes.append({"type": kind, **({"text": note_text} if note_text else {})})
+    if executed and not is_dry and executed_notes is not None:
+        kind = action.get("type")
+        if kind == "answer_dm":
+            executed_notes.append({"type": "answer_dm"})
+        else:
+            note_text = str((details or {}).get("text") or (details or {}).get("reply_text") or "").strip()[:200]
+            executed_notes.append({"type": kind, **({"text": note_text} if note_text else {})})
     return bool(executed)
 
 
@@ -228,7 +232,7 @@ def _run_her_page(action, context, executed_notes, order="") -> bool:
     except Exception as exc:
         print(f"[Page] {kind} did not work: {type(exc).__name__}")
         executed = False
-    log_tick({"ts": dt.datetime.now(dt.timezone.utc).isoformat(), "local_time": context.local_time_display, "action": "PAGE_" + kind.upper(),
+    log_tick({"ts": dt.datetime.now(dt.UTC).isoformat(), "local_time": context.local_time_display, "action": "PAGE_" + kind.upper(),
               "reason": worded("He asked for it.") if order else worded("Her own decision."), "dry_run": False, "executed": executed, "details": {}, "budget": budget_manager.get_summary()})
     if executed:
         text = " / ".join(str(page[k]) for k in ("name", "bio", "picture", "banner", "text", "handle") if page.get(k))[:200]
@@ -258,7 +262,7 @@ def _run_fanvue_post(action, context, executed_notes) -> bool:
         print(f"[Fanvue] Post failed: {type(exc).__name__}")
         res = {"status": "error"}
         executed = False
-    log_tick({"ts": dt.datetime.now(dt.timezone.utc).isoformat(), "local_time": context.local_time_display,
+    log_tick({"ts": dt.datetime.now(dt.UTC).isoformat(), "local_time": context.local_time_display,
               "action": "PUBLISH_FANVUE_POST", "reason": worded("Her own decision."), "dry_run": False,
               "executed": executed, "details": {"status": res.get("status"), "file": res.get("file")},
               "budget": budget_manager.get_summary()})
@@ -317,14 +321,17 @@ def _execute_mind_actions(
 ):
     """Wait naturally while listening for Telegram, then execute chosen actions."""
     import random
-    if (actions or bond["can_message_him"]) and config.wakeup_max_delay_minutes > 0:
-        if _wait_but_listen(delay * 60 + random.uniform(5, 45), context):
-            talked_to_him = True  # they are talking now, so her own message to him is moot
-            store.wake()
-            # What he said may change her plans: anything of her own to publish waits for the next decision.
-            if any(a["type"] in ("post", "quote") for a in actions):
-                print(worded("[Mind] Her own post waits: he wrote meanwhile."))
-            actions = [a for a in actions if a["type"] not in ("post", "quote", "edit_profile", "post_fanvue")]
+    if (
+        (actions or bond["can_message_him"])
+        and config.wakeup_max_delay_minutes > 0
+        and _wait_but_listen(delay * 60 + random.uniform(5, 45), context)
+    ):
+        talked_to_him = True  # they are talking now, so her own message to him is moot
+        store.wake()
+        # What he said may change her plans: anything of her own to publish waits for the next decision.
+        if any(a["type"] in ("post", "quote") for a in actions):
+            print(worded("[Mind] Her own post waits: he wrote meanwhile."))
+        actions = [a for a in actions if a["type"] not in ("post", "quote", "edit_profile", "post_fanvue")]
     # When Mind schedules both like and reply on the same notification, liking first must not mark it replied.
     replied_uris = {candidate_uri(a["candidate"]) for a in actions if a["type"] == "reply" and a.get("candidate") is not None}
     for action in actions:
@@ -340,13 +347,16 @@ def _execute_mind_actions(
         if talked_to_him and action["type"] in ("post", "quote", "edit_profile", "post_fanvue"):
             continue
         if action["type"] != "message_him":
-            if public_started > 0 and config.wakeup_max_delay_minutes > 0:
+            if (
+                public_started > 0
+                and config.wakeup_max_delay_minutes > 0
+                and _wait_but_listen(random.uniform(8, 25), context)
+            ):
                 # Brief natural pause between consecutive Bluesky actions while still listening for Telegram.
-                if _wait_but_listen(random.uniform(8, 25), context):
-                    talked_to_him = True
-                    store.wake()
-                    if action["type"] in ("post", "quote", "edit_profile", "post_fanvue"):
-                        continue
+                talked_to_him = True
+                store.wake()
+                if action["type"] in ("post", "quote", "edit_profile", "post_fanvue"):
+                    continue
             if shutdown.requested():
                 store.wake()
                 break
@@ -396,7 +406,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
     from .operator_channel import OperatorChannel
     store = mind_store()
     _mind_background(context, is_dry)
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     notifications, dms = _waiting_for_her(is_dry, auth_ok)
     waiting = mind.direct_uris(gather_candidates(context, notifications, dms, [])[0])
     if not talked_to_him and mind.should_stay_away(store.load(), context.circadian_phase, waiting, now):
@@ -504,7 +514,7 @@ def _run_forced_action(context, is_dry: bool, auth_ok: bool, action: ActionType)
     executed = True  # an early exit was already logged by the action itself
     if result is not _EARLY_EXIT:
         executed, details = result
-        log_tick({"ts": dt.datetime.now(dt.timezone.utc).isoformat(), "local_time": context.local_time_display,
+        log_tick({"ts": dt.datetime.now(dt.UTC).isoformat(), "local_time": context.local_time_display,
                   "action": outcome.selected_action.value, "reason": outcome.reason, "dry_run": is_dry, "executed": executed,
                   "details": details, "discussion_status": getattr(generator, "last_discussion_status", "not_attempted"),
                   "budget": budget_manager.get_summary()})

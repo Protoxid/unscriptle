@@ -1,7 +1,9 @@
 """Encrypted operator conversation and restart-safe command stages."""
+from datetime import UTC
 from pathlib import Path
+
 from .persona import worded
-from .storage import read_json, write_json, file_lock
+from .storage import file_lock, read_json, write_json
 
 SPONTANEOUS_INBOUND_MARKER = worded("[you messaged him on your own]")
 
@@ -39,12 +41,13 @@ def capabilities() -> dict:
 
 def ago(stamp, now=None):
     """How long ago something was said, in words; "" when unknown."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from .context_engine import parse_utc
     parsed = parse_utc(stamp)
     if parsed is None:
         return ""
-    minutes = ((now or datetime.now(timezone.utc)) - parsed).total_seconds() / 60
+    minutes = ((now or datetime.now(UTC)) - parsed).total_seconds() / 60
     for size, unit in ((1440, "day"), (60, "hour"), (1, "minute")):
         if minutes >= size:
             count = int(minutes // size)
@@ -55,6 +58,7 @@ def ago(stamp, now=None):
 def his_today():
     """Today's date where he is; hers when his time zone is not known here."""
     from datetime import datetime
+
     from .config import config
     from .context_engine import home_now
     try:
@@ -106,8 +110,8 @@ def _merge_sense_update(data: dict, *, sense, look_again_minutes, now) -> bool:
 
 
 def _merge_his_dates(data: dict, noticed, now) -> bool:
-    from datetime import date, timedelta
     import secrets
+    from datetime import date, timedelta
     rows = [r for r in noticed if isinstance(r, dict)] if isinstance(noticed, list) else []
     if not rows:
         return False
@@ -201,7 +205,8 @@ class OperatorChannel:
         Only the words change. What was understood from it, an order above all, stays as it was: nothing is carried out,
         repeated or taken back because of an edit.
         """
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from .privacy_guard import his_names
         message_id, changed = str(message_id), False
         with file_lock(self.path):
@@ -216,7 +221,7 @@ class OperatorChannel:
                 entry=next((e for e in edits if e.get("id")==message_id),None)
                 if entry is None:
                     edits.append(entry:={"id":message_id,"first":before})
-                entry.update(now=text,at=datetime.now(timezone.utc).isoformat(),learned=False)
+                entry.update(now=text,at=datetime.now(UTC).isoformat(),learned=False)
                 data["his_names"]=sorted(set(data.get("his_names") or []) | his_names(before))
                 changed=True
             if changed:
@@ -250,7 +255,8 @@ class OperatorChannel:
                 for r in rows[-limit:]]
     def pending_request(self):
         """Only the latest delivered clarification may be continued, for 24 hours."""
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from .context_engine import parse_utc
         rows=list(self.load()["turns"].items())
         if not rows:
@@ -262,7 +268,7 @@ class OperatorChannel:
         created = parse_utc(row.get("created_at"))
         if created is None:
             return None
-        age=(datetime.now(timezone.utc)-created).total_seconds()
+        age=(datetime.now(UTC)-created).total_seconds()
         if not 0 <= age <= 86400:
             return None
         return {"id":key,"action_type":directive["pending_action"],
@@ -288,8 +294,8 @@ class OperatorChannel:
     def record_appraisal(self, *, update_sense: bool = False, sense=None, look_again_minutes=None,
                          his_dates=None, open_items=None, thoughts=None, want: str = "", reading_him: bool = False) -> str:
         """Apply sense, dates, open items, and a thought inside one lock and one vault save."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc)
+        from datetime import datetime
+        now = datetime.now(UTC)
         thought_key = ""
         with file_lock(self.path):
             data = self.load()
@@ -316,12 +322,12 @@ class OperatorChannel:
 
     def keep_his_dates(self, noticed) -> None:
         """What is coming up in his own life, as he told her: new days, moved ones and ones that are off."""
-        from datetime import datetime, timezone
+        from datetime import datetime
         if not isinstance(noticed, list) or not any(isinstance(r, dict) for r in noticed):
             return
         with file_lock(self.path):
             data = self.load()
-            if _merge_his_dates(data, noticed, datetime.now(timezone.utc)):
+            if _merge_his_dates(data, noticed, datetime.now(UTC)):
                 write_json(self.path, data)
                 self.persist()
 
@@ -335,29 +341,30 @@ class OperatorChannel:
 
     def keep_open(self, noticed) -> None:
         """What the two of them left open, from her side: new, moved on, or settled."""
-        from datetime import datetime, timezone
+        from datetime import datetime
         if not isinstance(noticed, list) or not any(isinstance(r, dict) for r in noticed):
             return
         with file_lock(self.path):
             data = self.load()
-            if _merge_open_items(data, noticed, datetime.now(timezone.utc)):
+            if _merge_open_items(data, noticed, datetime.now(UTC)):
                 write_json(self.path, data)
                 self.persist()
 
     def open_between(self, now=None) -> list:
         """[{"id", "what", "when"}], the latest last."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
+
         from .context_engine import parse_utc
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         return [{"id": o["id"], "what": o["what"], "when": ago(o.get("at"), now)} for o in self.load().get("open_between") or []
                 if (at := parse_utc(o.get("at"))) and now - at <= timedelta(days=OPEN_DAYS)]
 
     def keep_thought(self, thoughts, want: str = "", *, reading_him: bool = False) -> str:
         """One train of thought of hers about him, and what she wanted from it; "" when there was none. Returns its id."""
-        from datetime import datetime, timezone
+        from datetime import datetime
         with file_lock(self.path):
             data = self.load()
-            key = _append_thought(data, thoughts, want, reading_him=reading_him, now=datetime.now(timezone.utc))
+            key = _append_thought(data, thoughts, want, reading_him=reading_him, now=datetime.now(UTC))
             if key:
                 write_json(self.path, data)
                 self.persist()
@@ -365,12 +372,12 @@ class OperatorChannel:
 
     def thought_was_sent(self, key: str) -> None:
         """The message this thought led to has reached him."""
-        from datetime import datetime, timezone
+        from datetime import datetime
         with file_lock(self.path):
             data = self.load()
             for row in data.get("thoughts") or []:
                 if row["id"] == key:
-                    row["sent_at"] = datetime.now(timezone.utc).isoformat()
+                    row["sent_at"] = datetime.now(UTC).isoformat()
             write_json(self.path, data)
             self.persist()
 
@@ -380,9 +387,10 @@ class OperatorChannel:
 
     def earlier_thoughts(self, now=None) -> list:
         """[{"when", "thoughts", "you_wanted", "what_came_of_it"}], the latest last."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
+
         from .context_engine import parse_utc
-        now, data = now or datetime.now(timezone.utc), self.load()
+        now, data = now or datetime.now(UTC), self.load()
         he_wrote, rows = self._he_wrote_last(data), []
         for row in data.get("thoughts") or []:
             at = parse_utc(row.get("at"))

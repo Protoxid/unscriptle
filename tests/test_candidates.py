@@ -10,7 +10,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from agent.candidates import ActionCandidate, ActionType, eligible_candidates, gather_candidates, post_cards, read_threads
+from agent.candidates import (
+    ActionCandidate,
+    ActionType,
+    eligible_candidates,
+    gather_candidates,
+    post_cards,
+    read_threads,
+)
 from agent.config import config
 from agent.context_engine import build_environment_context
 from agent.continuity import ContinuityStore
@@ -21,7 +28,7 @@ A = ActionType
 
 
 def stamp(hours=0.2):
-    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat()
+    return (dt.datetime.now(dt.UTC) - dt.timedelta(hours=hours)).isoformat()
 
 
 def post(name, text="drinking cold brew by the lake in seoul forest today", handle="someone.test", hours=0.2, author=None, **extra):

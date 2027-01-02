@@ -2,10 +2,10 @@
 import contextlib
 import io
 import os
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from agent import cli, daemon

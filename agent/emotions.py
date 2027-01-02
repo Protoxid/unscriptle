@@ -11,7 +11,6 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
-from typing import Dict, List, Optional
 
 # Feeling words that may show in public. She can feel anything; this is only a privacy filter.
 EMOTIONS = (
@@ -29,7 +28,7 @@ MAX_LASTS_HOURS = 24 * 60  # a sanity bound on the time she gives, not a limit o
 _NAME = re.compile(r"^[a-z가-힣][a-z가-힣' -]{1,39}$")
 
 
-def feeling_name(name) -> Optional[str]:
+def feeling_name(name) -> str | None:
     """A feeling in her own words (a few plain words), normalized; None if it is not a plausible name."""
     clean = re.sub(r"\s+", " ", str(name or "").replace("\u2019", "'").strip().lower())
     return clean if _NAME.match(clean) else None
@@ -45,21 +44,21 @@ MAX_SHOWN = 4
 
 
 def _now() -> dt.datetime:
-    return dt.datetime.now(dt.timezone.utc)
+    return dt.datetime.now(dt.UTC)
 
 
-def _parse(ts: str) -> Optional[dt.datetime]:
+def _parse(ts: str) -> dt.datetime | None:
     try:
         t = dt.datetime.fromisoformat(ts)
-        return t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)
+        return t if t.tzinfo else t.replace(tzinfo=dt.UTC)
     except (TypeError, ValueError):
         return None
 
 
-def faded(emotions: Dict[str, dict], now: Optional[dt.datetime] = None) -> Dict[str, dict]:
+def faded(emotions: dict[str, dict], now: dt.datetime | None = None) -> dict[str, dict]:
     """Current strength of each feeling after fading; faint ones drop out."""
     now = now or _now()
-    out: Dict[str, dict] = {}
+    out: dict[str, dict] = {}
     for name, item in (emotions or {}).items():
         if not feeling_name(name) or not isinstance(item, dict):
             continue
@@ -79,7 +78,7 @@ def _half_life(item: dict) -> float:
     return value if math.isfinite(value) and value > 0 else HALF_LIFE_HOURS
 
 
-def lasts_hours(value) -> Optional[float]:
+def lasts_hours(value) -> float | None:
     """How long she said a feeling stays, in hours; None when she gave no usable time."""
     if isinstance(value, bool):
         return None
@@ -90,8 +89,8 @@ def lasts_hours(value) -> Optional[float]:
     return min(hours, MAX_LASTS_HOURS) if math.isfinite(hours) and hours > 0 else None
 
 
-def feel(emotions: Dict[str, dict], name: str, level: float, cause: str, scope: str,
-         now: Optional[dt.datetime] = None, lasts_hours: Optional[float] = None) -> Dict[str, dict]:
+def feel(emotions: dict[str, dict], name: str, level: float, cause: str, scope: str,
+         now: dt.datetime | None = None, lasts_hours: float | None = None) -> dict[str, dict]:
     """Set one feeling to the strength she gave it; 0 ends it.
 
     ``lasts_hours`` is how long she says it stays if nothing changes it: it fades to nothing over that time.
@@ -122,8 +121,8 @@ def feel(emotions: Dict[str, dict], name: str, level: float, cause: str, scope: 
     return current
 
 
-def apply_appraisal(emotions: Dict[str, dict], feelings: Dict[str, object], cause: str, scope: str,
-                    now: Optional[dt.datetime] = None) -> Dict[str, dict]:
+def apply_appraisal(emotions: dict[str, dict], feelings: dict[str, object], cause: str, scope: str,
+                    now: dt.datetime | None = None) -> dict[str, dict]:
     """Apply several feelings from one event; unknown names and bad values are ignored.
 
     Each value is a strength, or {"level": strength, "lasts_hours": hours} when she said how long it stays.
@@ -152,10 +151,10 @@ def _strength(level: float) -> str:
             else "quite" if level >= 0.35 else "a little")
 
 
-def describe(emotions: Dict[str, dict], scope: str, now: Optional[dt.datetime] = None) -> str:
+def describe(emotions: dict[str, dict], scope: str, now: dt.datetime | None = None) -> str:
     """The current blend in words. ``scope="public"`` hides private causes and private-only feelings."""
     current = faded(emotions, now)
-    parts: List[str] = []
+    parts: list[str] = []
     said = set()
     items = [
         (name, item) for name, item in sorted(current.items(), key=lambda kv: -kv[1]["level"])
@@ -171,7 +170,7 @@ def describe(emotions: Dict[str, dict], scope: str, now: Optional[dt.datetime] =
     return "; ".join(parts)
 
 
-def listing(emotions: Dict[str, dict], now: Optional[dt.datetime] = None) -> str:
+def listing(emotions: dict[str, dict], now: dt.datetime | None = None) -> str:
     """Every feeling she has now, a line each with its strength, reason and time. For /feelings in the operator's chat only."""
     from .operator_channel import ago
     now = now or _now()
@@ -182,7 +181,7 @@ def listing(emotions: Dict[str, dict], now: Optional[dt.datetime] = None) -> str
     return "\n".join(lines) or "even, nothing in particular"
 
 
-def short_mood(emotions: Dict[str, dict], now: Optional[dt.datetime] = None) -> str:
+def short_mood(emotions: dict[str, dict], now: dt.datetime | None = None) -> str:
     """Public-safe few words for the 'Current mindset' line (no causes)."""
     current = faded(emotions, now)
     words = [f"{_strength(i['level'])} {n}" for n, i in sorted(current.items(), key=lambda kv: -kv[1]["level"])

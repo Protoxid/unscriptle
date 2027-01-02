@@ -1,5 +1,4 @@
 """What she decided about her life, whom she already answered and which day it was do not get lost."""
-import datetime as dt
 import json
 import pathlib
 import tempfile
@@ -91,6 +90,7 @@ class TestDiaryDay(unittest.TestCase):
 
     def diary(self, phase, *, force=False):
         import dataclasses
+
         from agent.consolidator import MemoryConsolidator
         from agent.state_manager import StateManager
         with tempfile.TemporaryDirectory() as tmp:

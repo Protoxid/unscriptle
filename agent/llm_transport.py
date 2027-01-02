@@ -10,20 +10,20 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from .persona import NAME, worded
 from . import diagnostics, local_llm
 from .budget_manager import budget_manager
 from .config import config
 from .model_catalog import catalog
 from .net_utils import is_pre_connect_error as _never_left
-
+from .operator_channel import SPONTANEOUS_INBOUND_MARKER
+from .persona import NAME, worded
 
 OPENROUTER_URL = f"{config.openrouter_base_url.rstrip('/')}/chat/completions"
 
 
-def parse_json_object(raw: Optional[str]) -> Any:
+def parse_json_object(raw: str | None) -> Any:
     """Parses JSON from model output, stripping optional markdown code fences or prose preambles."""
     if not raw or not isinstance(raw, str):
         raise ValueError("Empty JSON response")
@@ -46,12 +46,12 @@ OPERATOR_MODEL_MIN_TOKENS = 4000
 REUSE_WITHIN = 3600.0  # seconds a kept prompt lives
 
 
-def _room(max_tokens: int, effort: Optional[str]) -> int:
+def _room(max_tokens: int, effort: str | None) -> int:
     """Thinking counts against ``max_tokens``: short texts ran out of room at 1,600."""
     return max(max_tokens, OPERATOR_MODEL_MIN_TOKENS if effort and effort != "none" else 1600)
 
 
-def _extract_cached_tokens(usage: Dict[str, Any]) -> int:
+def _extract_cached_tokens(usage: dict[str, Any]) -> int:
     details = usage.get("prompt_tokens_details")
     if isinstance(details, dict) and isinstance(details.get("cached_tokens"), (int, float)):
         return int(details["cached_tokens"])
@@ -100,10 +100,7 @@ def _encode_review_image_data_url(raw_bytes: bytes) -> str:
         return f"data:image/{mime};base64," + base64.b64encode(raw_bytes).decode()
 
 
-from .operator_channel import SPONTANEOUS_INBOUND_MARKER
-
-
-def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List[Dict[str, str]], str]:
+def _as_chat_parts(system_prompt: str, user_prompt: str) -> tuple[str, str, list[dict[str, str]], str]:
     """Split a chat-backed payload into (static_system, volatile_context, turns, message)."""
     try:
         data = json.loads(user_prompt)
@@ -111,10 +108,10 @@ def _as_chat_parts(system_prompt: str, user_prompt: str) -> Tuple[str, str, List
         return system_prompt, "", [], user_prompt
     if not isinstance(data, dict) or ("message" not in data and "chat_turn_prompt" not in data):
         return system_prompt, "", [], user_prompt
-    turns: List[Dict[str, str]] = []
-    results: List[Dict[str, Any]] = []
-    earlier_sent: List[Dict[str, Any]] = []
-    edited: List[Dict[str, Any]] = []
+    turns: list[dict[str, str]] = []
+    results: list[dict[str, Any]] = []
+    earlier_sent: list[dict[str, Any]] = []
+    edited: list[dict[str, Any]] = []
     for row in data.pop("recent_private_conversation", None) or []:
         if not isinstance(row, dict):
             continue
@@ -175,18 +172,18 @@ class LLMTransport:
 
     def __init__(self):
         self.openrouter_key = config.openrouter_api_key
-        self.last_usage: Dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
+        self.last_usage: dict[str, int] = {"prompt_tokens": 0, "completion_tokens": 0}
         self.last_call_cost = 0.0
         self.last_orchestrator_cost = 0.0
-        self.last_operator_moment: Optional[Dict[str, str]] = None
-        self.last_put_on: Optional[str] = None
-        self.last_citations: List[Dict[str, Any]] = []
-        self._last_asked: Dict[str, float] = {}
+        self.last_operator_moment: dict[str, str] | None = None
+        self.last_put_on: str | None = None
+        self.last_citations: list[dict[str, Any]] = []
+        self._last_asked: dict[str, float] = {}
 
-    def _query_openrouter(self, model: str, system_prompt: str, user_prompt: str, max_tokens: int, temperature: Optional[float] = None,
-                          *, reasoning_effort: Optional[str] = None, timeout: int = 35, private: bool = False,
-                          web_search: int = 0, turns: Optional[List[Dict[str, str]]] = None, keep: str = "",
-                          cache_split: int = 0) -> Optional[str]:
+    def _query_openrouter(self, model: str, system_prompt: str, user_prompt: str, max_tokens: int, temperature: float | None = None,
+                          *, reasoning_effort: str | None = None, timeout: int = 35, private: bool = False,
+                          web_search: int = 0, turns: list[dict[str, str]] | None = None, keep: str = "",
+                          cache_split: int = 0) -> str | None:
         """Queries OpenRouter API for a specific model. ``web_search``: how many web results to look up (Exa).
 
         ``keep``: names a conversation whose instructions stay the same from call to call, so the provider can reuse them.
@@ -208,7 +205,7 @@ class LLMTransport:
 
         static_sys = system_prompt[:cache_split] if 0 < cache_split < len(system_prompt) else system_prompt
         volatile_sys = system_prompt[cache_split:] if 0 < cache_split < len(system_prompt) else ""
-        payload: Dict[str, Any] = {
+        payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": "system", "content": self._kept(static_sys, model, keep, volatile_sys)}] + list(turns or [])
                         + [{"role": "user", "content": effective_user_prompt}],
@@ -305,9 +302,9 @@ class LLMTransport:
                 return None
         return None
 
-    def _query_local(self, model: str, system_prompt: str, user_prompt: Any, max_tokens: int, temperature: Optional[float] = None,
-                     *, reasoning_effort: Optional[str] = None, turns: Optional[List[Dict[str, str]]] = None, web_search: int = 0,
-                     **_only_for_openrouter) -> Optional[str]:
+    def _query_local(self, model: str, system_prompt: str, user_prompt: Any, max_tokens: int, temperature: float | None = None,
+                     *, reasoning_effort: str | None = None, turns: list[dict[str, str]] | None = None, web_search: int = 0,
+                     **_only_for_openrouter) -> str | None:
         """Asks a model on the owner's own computer. Nothing is reserved or booked: it costs nothing."""
         self.last_usage = {"prompt_tokens": 0, "completion_tokens": 0, "cached_tokens": 0}
         self.last_citations = []
@@ -315,17 +312,17 @@ class LLMTransport:
             return None
         if isinstance(user_prompt, list) and not catalog.get(model)["sees"]:
             user_prompt = "\n".join(p.get("text", "") for p in user_prompt if isinstance(p, dict) and p.get("type") == "text")
-        messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         for turn in [*(turns or []), {"role": "user", "content": user_prompt}]:
             before = messages[-1]
             if before["role"] == turn["role"] and isinstance(before["content"], str) and isinstance(turn["content"], str):
                 messages[-1] = {"role": turn["role"], "content": before["content"] + "\n\n" + turn["content"]}  # many templates need them to alternate
             else:
                 messages.append({"role": turn["role"], "content": turn["content"]})
-        payload: Dict[str, Any] = {"model": local_llm.bare(model), "messages": messages, "temperature": 0.72 if temperature is None else float(temperature),
+        payload: dict[str, Any] = {"model": local_llm.bare(model), "messages": messages, "temperature": 0.72 if temperature is None else float(temperature),
                                    "max_tokens": _room(max_tokens, "low"), "stream": False}
         if not config.local_llm_thinking or reasoning_effort == "none":
-            switch: Dict[str, Any] = {"reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}}
+            switch: dict[str, Any] = {"reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": False}}
         else:
             switch = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
         length = sum(len(m["content"]) for m in messages if isinstance(m["content"], str))
@@ -381,8 +378,8 @@ class LLMTransport:
             blocks.append({"type": "text", "text": volatile})
         return blocks
 
-    def _call_llm(self, system_prompt: str, user_prompt: str, max_tokens: int = 150, model_override=None, temperature: Optional[float] = None,
-                  **request_options) -> Tuple[Optional[str], str]:
+    def _call_llm(self, system_prompt: str, user_prompt: str, max_tokens: int = 150, model_override=None, temperature: float | None = None,
+                  **request_options) -> tuple[str | None, str]:
         """
         Calls text generation via OpenRouter, or a local model for a name that starts with "local/" (free, not in the ledger):
           1. Primary model: config.primary_text_model (anthropic/claude-haiku-5.5)
@@ -456,8 +453,8 @@ class LLMTransport:
     def reconcile_pending_openrouter_reservations(
         self,
         budget_mgr=None,
-        dry_run: Optional[bool] = None,
-    ) -> Dict[str, int]:
+        dry_run: bool | None = None,
+    ) -> dict[str, int]:
         """Settle submitted OpenRouter reservations that carry a ``request_id`` via OpenRouter's generation endpoint."""
         counts = {"reconciled": 0, "missing_request_id": 0, "unknown": 0}
         from .runtime import MODE
@@ -506,13 +503,13 @@ class LLMTransport:
                 counts["unknown"] += 1
         return counts
 
-    def _call_operator_llm(self, system_prompt, user_prompt, max_tokens=150, temperature: Optional[float] = None,
-                           chat=False, model="", reasoning_effort: Optional[str] = None):
+    def _call_operator_llm(self, system_prompt, user_prompt, max_tokens=150, temperature: float | None = None,
+                           chat=False, model="", reasoning_effort: str | None = None):
         """Telegram/private-side generation: OPERATOR_TEXT_MODEL first, then the usual chain.
 
         ``model``: another model for this step, before the usual ones. ``chat``: send their chat as real turns (see ``_as_chat``) instead of inside one block of data.
         """
-        extra: Dict[str, Any] = {"private": True, "keep": "operator"}
+        extra: dict[str, Any] = {"private": True, "keep": "operator"}
         if reasoning_effort:
             extra["reasoning_effort"] = reasoning_effort
         if chat:
@@ -543,7 +540,7 @@ class LLMTransport:
                     break
         return text, used
 
-    def call_orchestrator_llm(self, system_prompt: str, user_prompt: str, *, allow_premium: bool = True) -> Tuple[Optional[str], str]:
+    def call_orchestrator_llm(self, system_prompt: str, user_prompt: str, *, allow_premium: bool = True) -> tuple[str | None, str]:
         """One decision about her own wakeup: the strongest affordable model, then cheaper ones."""
         premium = [config.orchestrator_model, config.post_text_model] if allow_premium else []
         self.last_orchestrator_cost = 0.0

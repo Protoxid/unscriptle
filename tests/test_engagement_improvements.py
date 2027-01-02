@@ -1,5 +1,4 @@
 import datetime as dt
-import io
 import json
 import tempfile
 import unittest
@@ -7,10 +6,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from agent.bsky_client import BlueskyClient
-from agent.config import config
-from agent.context_engine import EnvironmentContext, WeatherSnapshot, build_environment_context
-from agent.continuity import ContinuityStore
 from agent.candidates import ActionType, DecisionOutcome
+from agent.config import config
+from agent.context_engine import EnvironmentContext, WeatherSnapshot
+from agent.continuity import ContinuityStore
 from agent.discussion import casual_draft, grounded_draft
 from agent.generator import ContentGenerator
 from agent.memory_store import MemoryStore, UserProfile
@@ -19,7 +18,7 @@ from agent.validator import ContentValidator
 
 
 def _fresh_iso(minutes_ago: int = 5) -> str:
-    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=minutes_ago)).isoformat()
+    return (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=minutes_ago)).isoformat()
 
 
 def _make_context(**overrides) -> EnvironmentContext:
@@ -557,7 +556,7 @@ class TestRunnerAndScenes(unittest.TestCase):
                  patch("agent.continuity.learn_interaction"), \
                  patch.object(runner.generator, "generate_reply", return_value=("same here", "mock")):
                 runner._execute_reply_comment(outcome_like, ctx, is_dry=False, auth_ok=True)
-            self.assertTrue(any(l["post_uri"] == notif_uri for l in tmp_ms4.get_recent_context().get("likes", [])))
+            self.assertTrue(any(like["post_uri"] == notif_uri for like in tmp_ms4.get_recent_context().get("likes", [])))
 
     def test_execute_quote_records_continuity_life_and_notification(self):
         from agent import runner

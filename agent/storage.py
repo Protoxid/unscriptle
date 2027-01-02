@@ -5,9 +5,9 @@ import contextlib
 import copy
 import json
 import os
-from pathlib import Path
 import tempfile
 import threading
+from pathlib import Path
 
 _locks: dict[str, threading.RLock] = {}
 _guard = threading.Lock()
@@ -49,7 +49,8 @@ def file_lock(path: Path, *, wait: bool = True):
                 handle.flush()
             handle.seek(0)
             if os.name == "nt":
-                import msvcrt, time
+                import msvcrt
+                import time
                 if wait:
                     def how():
                         while True:

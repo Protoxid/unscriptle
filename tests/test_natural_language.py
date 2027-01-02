@@ -16,7 +16,7 @@ from agent.voice import HER_WORDS, PRIVATE_TEXTING_VOICE, VOICE
 
 
 def stamp(days_ago):
-    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days_ago)).isoformat()
+    return (dt.datetime.now(dt.UTC) - dt.timedelta(days=days_ago)).isoformat()
 
 
 class TestOldDraftsStayOutOfPrompts(unittest.TestCase):
@@ -97,7 +97,7 @@ class TestNoFixedStyle(unittest.TestCase):
         self.assertFalse(only_hers(neat, []))
 
     def test_that_reaches_both_her_answers_and_the_texts_she_starts(self):
-        def asked(reply):
+        def asked(reply, reply_end):
             rows = [{"when": "2 minutes ago", "inbound": "hey", "reply": f"{reply} {i}{end}", "result": {}} for i, end in enumerate(reply_end * 5)]
             with patch("agent.operator_channel.OperatorChannel.history", return_value=rows), \
                  patch.object(generator, "_build_private_system_prompt", return_value="SYS"), \
@@ -109,7 +109,7 @@ class TestNoFixedStyle(unittest.TestCase):
             return answer["now"], own["chat_turn_prompt"]
 
         for reply_end, told in ((".", True), ("!", False)):
-            for prompt in asked("I'm home"):
+            for prompt in asked("I'm home", reply_end):
                 self.assertEqual("closed with a period" in prompt, told, prompt)
 
     def test_reply_dm_and_quote_prompts_ask_for_talk_not_analysis(self):
@@ -200,6 +200,7 @@ if __name__ == "__main__":
 class TestOwnPostIsWrittenLikeTexting(unittest.TestCase):
     def test_a_single_post_is_framed_as_posting_from_her_phone_without_a_length_number(self):
         from unittest.mock import Mock
+
         from agent.discussion import casual_draft
         from agent.voice import OWN_POST_VOICE
         gen = Mock()

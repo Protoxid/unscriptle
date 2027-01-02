@@ -9,13 +9,11 @@ Verifies:
   5. Single-entry accounting: text posts and replies are charged strictly once.
 """
 
-import json
-import os
 import pathlib
 import shutil
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from agent.budget_manager import BudgetManager
 from agent.config import config
@@ -38,7 +36,7 @@ class TestBudgetHardening(unittest.TestCase):
         self.orig_tick_file = runner_module.TICK_LOG_FILE
         runner_module.TICK_LOG_FILE = self.test_dir / "tick_history.jsonl"
 
-        from agent.vault import vault, set_encryption_key_override
+        from agent.vault import set_encryption_key_override, vault
         self.orig_vault_dir = vault.vault_dir
         self.orig_enc_file = vault.enc_file
         vault.vault_dir = self.test_dir / ".vault"
@@ -60,7 +58,7 @@ class TestBudgetHardening(unittest.TestCase):
         memory_store.users_file = self.orig_users_file
         import agent.runner as runner_module
         runner_module.TICK_LOG_FILE = self.orig_tick_file
-        from agent.vault import vault, set_encryption_key_override
+        from agent.vault import set_encryption_key_override, vault
         vault.vault_dir = self.orig_vault_dir
         vault.enc_file = self.orig_enc_file
         vault._load_failed = False

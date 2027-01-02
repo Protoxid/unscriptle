@@ -11,16 +11,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from .persona import worded
-from .diagnostics import hidden
 from .config import MEMORY_DIR, config
 from .context_engine import EnvironmentContext, home_now
+from .diagnostics import hidden
 from .memory_store import memory_store
+from .persona import worded
 from .state_manager import state_manager
 from .validator import validator
-
 from .vault import vault
 
 PRIVATE_JOURNAL_FILE = MEMORY_DIR / "private_journal.jsonl"
@@ -38,7 +37,7 @@ class MemoryConsolidator:
         self._state_manager = state_mgr
         self._memory_store = mem_store
 
-    def _append_journal(self, entry: Dict[str, Any]) -> None:
+    def _append_journal(self, entry: dict[str, Any]) -> None:
         if self.journal_file == PRIVATE_JOURNAL_FILE:
             vault.append_journal(entry)
         else:
@@ -46,7 +45,7 @@ class MemoryConsolidator:
             with open(self.journal_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
-    def read_recent_journal_entries(self, limit: int = 5, notes: int = 0) -> List[Dict[str, Any]]:
+    def read_recent_journal_entries(self, limit: int = 5, notes: int = 0) -> list[dict[str, Any]]:
         if self.journal_file == PRIVATE_JOURNAL_FILE:
             return vault.read_journal_entries(limit=limit, notes=notes)
         if not self.journal_file.exists():
@@ -70,10 +69,10 @@ class MemoryConsolidator:
 
     def consolidate(
         self,
-        context: Optional[EnvironmentContext] = None,
-        dry_run: Optional[bool] = None,
+        context: EnvironmentContext | None = None,
+        dry_run: bool | None = None,
         force: bool = False,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Executes the nightly consolidation pass.
         Returns a summary dictionary of what was consolidated.
@@ -82,7 +81,6 @@ class MemoryConsolidator:
         now_home = home_now()
         today_str = now_home.strftime("%Y-%m-%d")
         sm = self._state_manager or state_manager
-        ms = self._memory_store or memory_store
         st = sm.get_state()
 
         if not force and st.last_consolidation_date == today_str and not is_dry:
@@ -117,8 +115,8 @@ class MemoryConsolidator:
             hidden("diary", error)
             private_feelings = "even"
         try:
-            from .operator_channel import OperatorChannel
             from .generator import _without_her_habits
+            from .operator_channel import OperatorChannel
             op_history = _without_her_habits(OperatorChannel().history()[-12:])
         except Exception as error:
             hidden("chat", error)
@@ -175,7 +173,7 @@ class MemoryConsolidator:
                     journal_text = clean
 
         journal_entry = {
-            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "timestamp": dt.datetime.now(dt.UTC).isoformat(),
             "date": about,
             "local_time": now_home.strftime("%H:%M %Z"),
             "entry": journal_text,
@@ -212,9 +210,9 @@ class MemoryConsolidator:
     def compact_memories(self, context, today: str) -> None:
         """Compact recent stream, life changes, and chat turns into long-term chapters before anything rolls off."""
         from .continuity import ContinuityStore
-        from .mind_state import COMPACT_STREAM_THRESHOLD, mind_store, parse_time
         from .generator import generator
         from .life import MAX_NOTES, fresh_threads, journal
+        from .mind_state import COMPACT_STREAM_THRESHOLD, mind_store, parse_time
         from .operator_channel import OperatorChannel
         from .public_boundary import BOUNDARY, public_data
         ms = self._memory_store or memory_store
@@ -256,7 +254,7 @@ class MemoryConsolidator:
                                        json.dumps(material, ensure_ascii=False), max_tokens=500)[0]
 
         def operator_text():
-            since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=8)
+            since = dt.datetime.now(dt.UTC) - dt.timedelta(days=8)
             turns = [r for r in OperatorChannel().load()["turns"].values()
                      if isinstance(r, dict) and r.get("ack_sent") and not r.get("forgotten") and (parse_time(r.get("created_at")) or since) > since]
             diary = [{"date": e.get("date"), "entry": str(e.get("entry") or "")[:500]} for e in self.read_recent_journal_entries(limit=10, notes=15)]

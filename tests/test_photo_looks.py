@@ -6,13 +6,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from agent import private_writing, privacy_guard
-from agent.config import config
+from agent import privacy_guard, private_writing
 from agent.context_engine import build_environment_context
 from agent.generator import generator
-from agent.image_engine import ImageEngine
 from agent.life import LifeJournal
-from agent.visual_identity import LOOKS, build_image_prompt
+from agent.visual_identity import LOOKS
 
 DATE = "2026-12-22"
 

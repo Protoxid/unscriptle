@@ -15,16 +15,15 @@ import json
 import os
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass, asdict, fields
-from typing import Any, Dict, Optional, Tuple
+from dataclasses import asdict, dataclass, fields
+from typing import Any
 from zoneinfo import ZoneInfo
 
-from .diagnostics import hidden
 from .config import DATA_DIR, config
+from .diagnostics import hidden
 
 
-
-def parse_utc(value: Any, *, allow_naive: bool = True) -> Optional[dt.datetime]:
+def parse_utc(value: Any, *, allow_naive: bool = True) -> dt.datetime | None:
     """Parse an ISO-8601 timestamp string into an aware UTC datetime, or None on invalid input."""
     if not value or (not allow_naive and not isinstance(value, str)):
         return None
@@ -33,11 +32,11 @@ def parse_utc(value: Any, *, allow_naive: bool = True) -> Optional[dt.datetime]:
     except (ValueError, TypeError, OverflowError):
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=dt.timezone.utc) if allow_naive else None
-    return parsed.astimezone(dt.timezone.utc)
+        return parsed.replace(tzinfo=dt.UTC) if allow_naive else None
+    return parsed.astimezone(dt.UTC)
 
 
-def age_on(birthday_iso: str, on_date: Optional[dt.date] = None) -> int:
+def age_on(birthday_iso: str, on_date: dt.date | None = None) -> int:
     """Whole-year age on ``on_date`` (defaults to today at home)."""
     born = dt.date.fromisoformat(birthday_iso)
     today = on_date or home_now().date()
@@ -58,11 +57,11 @@ def prompt_context_without_mood(context: Any, weather: bool = True) -> Any:
 WEATHER_CACHE_FILE = DATA_DIR / "weather_cache.json"
 LOCATION_CACHE_FILE = DATA_DIR / "location_cache.json"
 HOME_CLOCK_FILE = DATA_DIR / "home_clock.json"
-_home_clock: Optional[Dict[str, Any]] = None
+_home_clock: dict[str, Any] | None = None
 LOCATION_CACHE_TTL_SECONDS = 7 * 24 * 3600
 
 # WMO Weather interpretation codes
-WMO_CODES: Dict[int, str] = {
+WMO_CODES: dict[int, str] = {
     0: "clear sky",
     1: "mainly clear",
     2: "partly cloudy",
@@ -102,18 +101,18 @@ class WeatherSnapshot:
     is_snowing: bool
     windspeed_kmh: float
     retrieved_at: str
-    apparent_temperature_c: Optional[float] = None
-    temp_min_c: Optional[float] = None
-    temp_max_c: Optional[float] = None
-    pm2_5: Optional[float] = None
-    pm10: Optional[float] = None
+    apparent_temperature_c: float | None = None
+    temp_min_c: float | None = None
+    temp_max_c: float | None = None
+    pm2_5: float | None = None
+    pm10: float | None = None
     place: str = ""
     country_code: str = ""
-    sunrise: Optional[str] = None
-    sunset: Optional[str] = None
+    sunrise: str | None = None
+    sunset: str | None = None
     weather_change: str = ""
-    humidity_pct: Optional[int] = None
-    wind_gusts_kmh: Optional[float] = None
+    humidity_pct: int | None = None
+    wind_gusts_kmh: float | None = None
 
     def summary(self) -> str:
         if self.description == "unavailable":
@@ -157,7 +156,7 @@ class EnvironmentContext:
     is_weekend: bool
     circadian_phase: str  # dawn, morning, midday, afternoon, evening, night, deep_night
     season: str
-    holiday_note: Optional[str]
+    holiday_note: str | None
     weather: WeatherSnapshot
     hours_since_last_post: float
     hours_since_last_action: float
@@ -170,7 +169,7 @@ class EnvironmentContext:
     local_place: str = ""
     local_timezone: str = "UTC"
     daylight_note: str = ""
-    upcoming_holiday: Optional[str] = None
+    upcoming_holiday: str | None = None
     weather_place: str = ""  # where the weather is from, when that is not the place she lives in as she describes it
 
     def to_prompt_context(self, *, include_mood: bool = True, include_weather: bool = True) -> str:
@@ -231,10 +230,10 @@ def home_timezone() -> dt.tzinfo:
         return ZoneInfo(_home_clock["timezone"])
     except Exception:  # no time zone data on this computer
         seconds = _home_clock.get("utc_offset_seconds")
-        return dt.timezone.utc if seconds is None else dt.timezone(dt.timedelta(seconds=seconds))
+        return dt.UTC if seconds is None else dt.timezone(dt.timedelta(seconds=seconds))
 
 
-def keep_home_clock(info: Dict[str, Any]) -> None:
+def keep_home_clock(info: dict[str, Any]) -> None:
     """Remember the time zone of the place she lives in."""
     global _home_clock
     clock = {"timezone": str(info["timezone"]), "utc_offset_seconds": int(info.get("utc_offset_seconds") or 0)}
@@ -251,7 +250,7 @@ def home_city() -> str:
     return _home_clock["timezone"].split("/")[-1].replace("_", " ")
 
 
-def _time_zone_city() -> Tuple[str, Optional[Dict[str, Any]]]:
+def _time_zone_city() -> tuple[str, dict[str, Any] | None]:
     """The city that names her time zone, looked up: for a home she has not chosen, or described without naming a town."""
     zone, city = str(home_timezone()), home_city()
     info = resolve_location(city) if "/" in zone else None
@@ -260,7 +259,7 @@ def _time_zone_city() -> Tuple[str, Optional[Dict[str, Any]]]:
 
 def home_now() -> dt.datetime:
     """Now, by the clock of her home: every "today" of hers goes by it."""
-    return dt.datetime.now(dt.timezone.utc).astimezone(home_timezone())
+    return dt.datetime.now(dt.UTC).astimezone(home_timezone())
 
 
 def get_circadian_phase(hour: int) -> str:
@@ -275,13 +274,13 @@ def get_circadian_phase(hour: int) -> str:
         return "afternoon"
     elif 18 <= hour < 22:
         return "evening"
-    elif 22 <= hour or hour < 1:
+    elif hour >= 22 or hour < 1:
         return "night"
     else:
         return "deep_night"
 
 
-def get_season(month: int, latitude: Optional[float] = None) -> str:
+def get_season(month: int, latitude: float | None = None) -> str:
     if month in (3, 4, 5):
         northern = "spring"
     elif month in (6, 7, 8):
@@ -295,7 +294,7 @@ def get_season(month: int, latitude: Optional[float] = None) -> str:
     return northern
 
 
-def _parse_local_clock(iso_stamp: Optional[str], tz: Optional[dt.tzinfo]) -> Optional[dt.datetime]:
+def _parse_local_clock(iso_stamp: str | None, tz: dt.tzinfo | None) -> dt.datetime | None:
     if not iso_stamp:
         return None
     try:
@@ -321,7 +320,7 @@ def daylight_note(weather: WeatherSnapshot, now_local: dt.datetime) -> str:
     return ""
 
 
-def _describe_weather_change(prev: Optional[WeatherSnapshot], curr: WeatherSnapshot) -> str:
+def _describe_weather_change(prev: WeatherSnapshot | None, curr: WeatherSnapshot) -> str:
     """Plain factual transition between the last weather snapshot and now for the same place."""
     if prev is None or prev.description == "unavailable" or curr.description == "unavailable":
         return ""
@@ -413,15 +412,15 @@ def _pick_location_result(results: list, place: str) -> dict:
     return results[0]
 
 
-def resolve_location(place: str) -> Optional[Dict[str, Any]]:
+def resolve_location(place: str) -> dict[str, Any] | None:
     """Resolve a free-form place string to {name, country_code, lat, lon, timezone, utc_offset_seconds} via Open-Meteo."""
     clean = " ".join(str(place or "").split()).strip()
     if not clean:
         return None
     cache_key = clean.lower()
-    now_utc = dt.datetime.now(dt.timezone.utc)
-    cache: Dict[str, Any] = {}
-    known: Optional[Dict[str, Any]] = None  # places do not move: an old answer beats none when the lookup fails
+    now_utc = dt.datetime.now(dt.UTC)
+    cache: dict[str, Any] = {}
+    known: dict[str, Any] | None = None  # places do not move: an old answer beats none when the lookup fails
     if LOCATION_CACHE_FILE.exists():
         try:
             loaded = json.loads(LOCATION_CACHE_FILE.read_text(encoding="utf-8"))
@@ -431,7 +430,7 @@ def resolve_location(place: str) -> Optional[Dict[str, Any]]:
                 if isinstance(entry, dict) and entry.get("cached_at"):
                     cached_at = dt.datetime.fromisoformat(str(entry["cached_at"]))
                     if cached_at.tzinfo is None:
-                        cached_at = cached_at.replace(tzinfo=dt.timezone.utc)
+                        cached_at = cached_at.replace(tzinfo=dt.UTC)
                     if (now_utc - cached_at).total_seconds() < LOCATION_CACHE_TTL_SECONDS:
                         return entry
                     known = entry
@@ -481,9 +480,9 @@ def resolve_location(place: str) -> Optional[Dict[str, Any]]:
     return known
 
 
-def get_local_datetime(place: Optional[str] = None, location_info: Optional[Dict[str, Any]] = None) -> Tuple[dt.datetime, str]:
+def get_local_datetime(place: str | None = None, location_info: dict[str, Any] | None = None) -> tuple[dt.datetime, str]:
     """Current datetime in the given place's timezone, or UTC when no place is resolved."""
-    utc_now = dt.datetime.now(dt.timezone.utc)
+    utc_now = dt.datetime.now(dt.UTC)
     info = location_info or (resolve_location(place) if place else None)
     if not info:
         return utc_now, "UTC"
@@ -500,9 +499,9 @@ def get_local_datetime(place: Optional[str] = None, location_info: Optional[Dict
         return local_dt, tz_name
 
 
-def fetch_weather(place: str = "", location_info: Optional[Dict[str, Any]] = None) -> WeatherSnapshot:
+def fetch_weather(place: str = "", location_info: dict[str, Any] | None = None) -> WeatherSnapshot:
     """Fetches real-time weather for the given place (or returns unavailable when undecided)."""
-    now_utc = dt.datetime.now(dt.timezone.utc)
+    now_utc = dt.datetime.now(dt.UTC)
     clean_place = " ".join(str(place or "").split()).strip()
     if not clean_place and not location_info:
         return WeatherSnapshot(0.0, "unavailable", False, False, 0.0, now_utc.isoformat())
@@ -518,7 +517,7 @@ def fetch_weather(place: str = "", location_info: Optional[Dict[str, Any]] = Non
     cache_place = clean_place.lower() or f"{lat:.2f},{lon:.2f}"
 
     # Check cache (valid for 60 minutes AND must match the current place/coordinates)
-    prior_same_place: Optional[WeatherSnapshot] = None
+    prior_same_place: WeatherSnapshot | None = None
     if WEATHER_CACHE_FILE.exists():
         try:
             cached_data = json.loads(WEATHER_CACHE_FILE.read_text(encoding="utf-8"))
@@ -561,8 +560,11 @@ def fetch_weather(place: str = "", location_info: Optional[Dict[str, Any]] = Non
                             write_json(LOCATION_CACHE_FILE, cached_locs)
                     except Exception as error:
                         hidden("place", error)
-                if clean_place and clean_place.lower() == (memory_store.home_place() or "").lower():
-                    keep_home_clock(info)
+                if clean_place:
+                    from .memory_store import memory_store
+
+                    if clean_place.lower() == (memory_store.home_place() or "").lower():
+                        keep_home_clock(info)
             cw = data.get("current") or data.get("current_weather") or {}
             temp = float(cw.get("temperature_2m", cw.get("temperature")))  # without one there is no weather to report
             code = cw.get("weather_code", cw.get("weathercode"))
@@ -584,8 +586,8 @@ def fetch_weather(place: str = "", location_info: Optional[Dict[str, Any]] = Non
             sunrise = str(sunrises[0]) if sunrises and isinstance(sunrises[0], str) else None
             sunset = str(sunsets[0]) if sunsets and isinstance(sunsets[0], str) else None
 
-            pm2_5: Optional[float] = None
-            pm10: Optional[float] = None
+            pm2_5: float | None = None
+            pm10: float | None = None
             try:
                 aq_url = (
                     "https://air-quality-api.open-meteo.com/v1/air-quality"

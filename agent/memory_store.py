@@ -14,15 +14,14 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
-from .persona import FULL_NAME, NATIVE_NAME, PERSONA, worded
-from .diagnostics import hidden
-from .storage import file_lock, read_json, serialized, write_json
 import pathlib
-from dataclasses import dataclass, field, asdict
-from typing import Any, Dict, List, Optional, Set, Tuple
+from dataclasses import asdict, dataclass, field
+from typing import Any
 
 from .config import MEMORY_DIR, config
-
+from .diagnostics import hidden
+from .persona import FULL_NAME, NATIVE_NAME, PERSONA, worded
+from .storage import file_lock, read_json, serialized, write_json
 
 # --- 1. Canon Identity Memory ---
 # Who she is on paper always comes from the persona's own file, so a correction there counts at the next start.
@@ -62,7 +61,7 @@ class UserProfile:
     did: str = ""
     # What someone means to her is learned from evidence (agent/continuity.py), never from counts or levels.
     last_interaction: str = ""
-    history: List[Dict[str, Any]] = field(default_factory=list)
+    history: list[dict[str, Any]] = field(default_factory=list)
 
 
 MAX_HANDLED = 1000  # far more than Bluesky still shows as waiting
@@ -93,7 +92,7 @@ class MemoryStore:
             self.recent_context_file.write_text(json.dumps({"posts": [], "replies": [], "dms": []}, indent=2), encoding="utf-8")
 
     # --- Identity Memory Access ---
-    def get_identity(self) -> Dict[str, Any]:
+    def get_identity(self) -> dict[str, Any]:
         """The authored core facts, with everything she has since chosen or changed herself."""
         ident = copy.deepcopy(CANON_IDENTITY)
         try:
@@ -228,7 +227,7 @@ class MemoryStore:
             prof.handle = clean_handle
         if did:
             prof.did = did
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).isoformat()
         prof.last_interaction = now_iso
 
 
@@ -244,7 +243,7 @@ class MemoryStore:
 
         self.save_user_profile(prof)
 
-    def get_public_history_for_user(self, handle_or_did: str, did: str = "", limit: int = 3) -> List[Dict[str, Any]]:
+    def get_public_history_for_user(self, handle_or_did: str, did: str = "", limit: int = 3) -> list[dict[str, Any]]:
         """Returns recent public exchanges with an interlocutor, strictly excluding private DMs."""
         if limit <= 0:
             return []
@@ -257,8 +256,8 @@ class MemoryStore:
         return public_rows[-limit:]
 
     # --- Recent Context Memory (Repetition & Duplicate Protection) ---
-    def _seed_historical_replied_uris(self) -> Set[str]:
-        uris: Set[str] = set()
+    def _seed_historical_replied_uris(self) -> set[str]:
+        uris: set[str] = set()
         candidates = [
             self.memory_dir.parent / "historical" / "bsky_replied_notifications.jsonl",
             self.memory_dir.parent.parent / "growth" / "bsky_replied_notifications.jsonl",
@@ -298,7 +297,7 @@ class MemoryStore:
                 break
         return uris
 
-    def get_recent_context(self) -> Dict[str, Any]:
+    def get_recent_context(self) -> dict[str, Any]:
         with file_lock(self.recent_context_file):
             ctx = read_json(self.recent_context_file, {"posts": [], "replies": [], "dms": []})
             if not isinstance(ctx, dict):
@@ -356,10 +355,7 @@ class MemoryStore:
             return True
         if post_uri in ctx.get("replied_notification_uris", []):
             return True
-        for r in ctx.get("replies", []):
-            if r.get("target_uri") == post_uri or r.get("uri") == post_uri:
-                return True
-        return False
+        return any(r.get("target_uri") == post_uri or r.get("uri") == post_uri for r in ctx.get("replies", []))
 
     def has_replied_to_author_recently(self, handle: str, hours: float = 48.0) -> bool:
         """Checks whether the persona already replied to this author within the last ``hours``."""
@@ -367,7 +363,7 @@ class MemoryStore:
         if not target:
             return False
         ctx = self.get_recent_context()
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         window_seconds = max(0.0, float(hours)) * 3600.0
         from .context_engine import parse_utc
         for row in ctx.get("replies", []):
@@ -414,7 +410,7 @@ class MemoryStore:
         if not uris:
             return
         ctx = self.get_recent_context()
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         offered = ctx.get("offered_candidates", {})
         for uri in uris:
             offered[uri] = now.isoformat()
@@ -423,7 +419,7 @@ class MemoryStore:
         write_json(self.recent_context_file, ctx)
 
     def recently_offered(self, hours: float = 6.0) -> set:
-        cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat()
+        cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=hours)).isoformat()
         return {u for u, t in self.get_recent_context().get("offered_candidates", {}).items() if t >= cutoff}
 
     @serialized("recent_context_file")
@@ -453,8 +449,8 @@ class MemoryStore:
             ctx["notification_attempts"] = attempts
             write_json(self.recent_context_file, ctx)
 
-    def recently_inspected_followers(self, days: float = 7.0) -> Set[str]:
-        cutoff = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
+    def recently_inspected_followers(self, days: float = 7.0) -> set[str]:
+        cutoff = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).isoformat()
         inspected = self.get_recent_context().get("inspected_followers", {})
         return {d for d, ts in inspected.items() if isinstance(ts, str) and ts >= cutoff}
 
@@ -464,7 +460,7 @@ class MemoryStore:
         if not clean:
             return
         ctx = self.get_recent_context()
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         inspected = dict(ctx.get("inspected_followers", {}))
         for did in clean:
             inspected[did] = now.isoformat()
@@ -481,7 +477,7 @@ class MemoryStore:
         posts = ctx.get("posts", [])
         if post_id and any(p.get("post_id") == post_id for p in posts):
             return
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).isoformat()
         posts.insert(0, {
             "post_id": post_id,
             "text": text,
@@ -512,7 +508,7 @@ class MemoryStore:
         rows = ctx.get("dms", [])
         if any(row.get("message_id") == message_id for row in rows):
             return
-        rows.insert(0, {"message_id": message_id, "created_at": created_at or dt.datetime.now(dt.timezone.utc).isoformat()})
+        rows.insert(0, {"message_id": message_id, "created_at": created_at or dt.datetime.now(dt.UTC).isoformat()})
         ctx["dms"] = rows[:200]
         write_json(self.recent_context_file, ctx)
 
@@ -531,7 +527,7 @@ class MemoryStore:
         replies = ctx.get("replies", [])
         if uri and any(r.get("uri") == uri for r in replies):
             return
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).isoformat()
         replies.insert(0, {
             "target_handle": target_handle,
             "user_text": user_text,
@@ -556,7 +552,7 @@ class MemoryStore:
         likes = ctx.get("likes", [])
         if any(r.get("post_uri") == post_uri for r in likes):
             return
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).isoformat()
         likes.insert(0, {
             "post_uri": post_uri,
             "target_handle": target_handle,
@@ -574,13 +570,13 @@ class MemoryStore:
         last_ts = parse_utc(posts[0].get("created_at"))
         if last_ts is None:
             return 8.0
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         return max(0.0, (now_utc - last_ts).total_seconds() / 3600.0)
 
     def get_hours_since_last_action(self) -> float:
         ctx = self.get_recent_context()
         from .context_engine import parse_utc
-        all_times: List[dt.datetime] = []
+        all_times: list[dt.datetime] = []
         for cat in ("posts", "replies", "dms", "likes"):
             for item in ctx.get(cat, []):
                 parsed = parse_utc(item.get("created_at"))
@@ -588,17 +584,17 @@ class MemoryStore:
                     all_times.append(parsed)
         if not all_times:
             return 6.0
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         latest = max(all_times)
         return max(0.0, (now_utc - latest).total_seconds() / 3600.0)
 
-    def get_activity_counts_today(self) -> Tuple[int, int, int, int]:
+    def get_activity_counts_today(self) -> tuple[int, int, int, int]:
         """Returns (posts_today, replies_today, dms_today, likes_today) by the date at her home."""
         ctx = self.get_recent_context()
         from .context_engine import home_timezone, parse_utc
-        today_home = dt.datetime.now(dt.timezone.utc).astimezone(home_timezone()).date()
+        today_home = dt.datetime.now(dt.UTC).astimezone(home_timezone()).date()
 
-        def count_today(items: List[Dict[str, Any]]) -> int:
+        def count_today(items: list[dict[str, Any]]) -> int:
             cnt = 0
             for it in items:
                 p_dt = parse_utc(it.get("created_at"))
@@ -641,7 +637,7 @@ class MemoryStore:
         except Exception as exc:
             print(f"[Memory] Telegram position not saved: {type(exc).__name__}")
 
-    def get_daily_activity_summary(self, target_date: Optional[dt.date] = None) -> Dict[str, Any]:
+    def get_daily_activity_summary(self, target_date: dt.date | None = None) -> dict[str, Any]:
         """
         Aggregates everything the persona did on the given date:
         posts, replies, likes, DMs, quiet ticks, and spend.
@@ -650,10 +646,10 @@ class MemoryStore:
         date_obj = target_date or dt.datetime.now(home_timezone()).date()
         date_str = date_obj.strftime("%Y-%m-%d")
 
-        posts: List[Dict[str, Any]] = []
-        replies: List[Dict[str, Any]] = []
-        likes: List[Dict[str, Any]] = []
-        dms: List[Dict[str, Any]] = []
+        posts: list[dict[str, Any]] = []
+        replies: list[dict[str, Any]] = []
+        likes: list[dict[str, Any]] = []
+        dms: list[dict[str, Any]] = []
         quiet_ticks = 0
         spend_usd = 0.0
 

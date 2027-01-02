@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from agent import vault as vault_module
-from agent.vault import PrivateVault, STATE_PREFIX, TICK_HISTORY_KEEP
+from agent.vault import STATE_PREFIX, TICK_HISTORY_KEEP, PrivateVault
 
 
 class TestVaultRuntimeState(unittest.TestCase):

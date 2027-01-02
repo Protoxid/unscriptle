@@ -78,7 +78,7 @@ def look(client) -> dict:
     record = _dict(_dict(client.xrpc_get("com.atproto.repo.getRecord", {"repo": did, "collection": PROFILE, "rkey": "self"})).get("value"))
     if not record:
         return {}
-    now = dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.UTC)
     from .context_engine import parse_utc
     start = parse_utc(record.get("createdAt"), allow_naive=False)
     if start is not None:
@@ -192,7 +192,7 @@ def carry_out(kind: str, page: dict, client, context) -> bool:
     """Do it on Bluesky. True only when Bluesky confirmed it."""
     from .memory_store import memory_store
     if not str(getattr(client, "action_identity", "") or "").startswith("operator:"):  # an order keeps its own
-        client.action_identity = f"page:{kind}:{page.get('uri') or page.get('did') or dt.datetime.now(dt.timezone.utc).isoformat()}"
+        client.action_identity = f"page:{kind}:{page.get('uri') or page.get('did') or dt.datetime.now(dt.UTC).isoformat()}"
     if kind == "edit_profile":
         pictures = _new_pictures(page, context)
         return pictures is not None and bool(client.update_profile(page.get("name"), page.get("bio"), **pictures))

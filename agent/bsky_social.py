@@ -2,30 +2,29 @@
 from __future__ import annotations
 
 import datetime as dt
-import urllib.parse
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 
-from .persona import NAME, worded
 from .config import config
+from .persona import NAME, worded
 
 
 class BskySocial:
     """Feeds, threads, notifications, private messages and publishing."""
 
     # --- Feed & Content Reading ---
-    def get_timeline(self, limit: int = 25) -> List[Dict[str, Any]]:
+    def get_timeline(self, limit: int = 25) -> list[dict[str, Any]]:
         """Retrieves user's home timeline."""
         res = self.xrpc_get("app.bsky.feed.getTimeline", {"limit": limit})
         return res.get("feed", [])
 
-    def search_posts(self, query: str, limit: int = 15) -> List[Dict[str, Any]]:
+    def search_posts(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
         """Searches posts across Bluesky."""
         from .recency import MAX_POST_AGE
-        since = (dt.datetime.now(dt.timezone.utc) - MAX_POST_AGE).isoformat().replace("+00:00", "Z")
+        since = (dt.datetime.now(dt.UTC) - MAX_POST_AGE).isoformat().replace("+00:00", "Z")
         res = self.xrpc_get("app.bsky.feed.searchPosts", {"q": query, "limit": limit, "sort":"latest", "since":since})
         return res.get("posts", [])
 
-    def get_saved_feed_uris(self) -> List[str]:
+    def get_saved_feed_uris(self) -> list[str]:
         """Retrieves pinned/saved Bluesky custom feed URIs from actor preferences (cached per session)."""
         from .runtime import MODE
         if MODE.get() == "offline":
@@ -34,8 +33,8 @@ class BskySocial:
             return list(self._saved_feed_uris)
         res = self.xrpc_get("app.bsky.actor.getPreferences")
         prefs = res.get("preferences", []) if isinstance(res, dict) else []
-        pinned: List[str] = []
-        saved: List[str] = []
+        pinned: list[str] = []
+        saved: list[str] = []
         for pref in prefs:
             if not isinstance(pref, dict):
                 continue
@@ -62,14 +61,14 @@ class BskySocial:
             self._saved_feed_uris = uris
         return list(uris)
 
-    def get_custom_feed(self, feed_uri: str, limit: int = 10) -> List[Dict[str, Any]]:
+    def get_custom_feed(self, feed_uri: str, limit: int = 10) -> list[dict[str, Any]]:
         """Retrieves posts from a Bluesky custom feed generator."""
         if not feed_uri:
             return []
         res = self.xrpc_get("app.bsky.feed.getFeed", {"feed": feed_uri, "limit": limit})
         return res.get("feed", []) if isinstance(res, dict) else []
 
-    def discover_popular_feeds(self, query: str, limit: int = 3) -> List[Dict[str, Any]]:
+    def discover_popular_feeds(self, query: str, limit: int = 3) -> list[dict[str, Any]]:
         """Finds popular, safe Bluesky custom feed generators matching a topic query."""
         if not query:
             return []
@@ -77,7 +76,7 @@ class BskySocial:
         feeds = res.get("feeds", []) if isinstance(res, dict) else []
         unsafe_terms = ("18+", "nsfw", "🔞", "porn", "xxx", "erotic", "onlyfans", "fetish", "hentai", "야동", "성인")
         adult_labels = {"porn", "sexual", "nudity", "graphic-media"}
-        safe_feeds: List[Dict[str, Any]] = []
+        safe_feeds: list[dict[str, Any]] = []
         for fg in feeds:
             if not isinstance(fg, dict):
                 continue
@@ -94,7 +93,7 @@ class BskySocial:
             safe_feeds.append(fg)
         return safe_feeds
 
-    def get_author_feed(self, actor: str, limit: int = 4) -> List[Dict[str, Any]]:
+    def get_author_feed(self, actor: str, limit: int = 4) -> list[dict[str, Any]]:
         """Retrieves recent original posts for an author (posts_no_replies)."""
         if not actor:
             return []
@@ -104,17 +103,17 @@ class BskySocial:
     def get_discovery_feed(
         self,
         limit: int = 25,
-        topics: Optional[List[str]] = None,
-        follower_dids: Optional[List[str]] = None,
-    ) -> List[Dict[str, Any]]:
+        topics: list[str] | None = None,
+        follower_dids: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
         """
         Retrieves discovery feed posts:
         Combines timeline posts from followed accounts with custom feeds, new-follower posts,
         and dynamic topic searches.
         Returns normalized list of candidate items [{'post': post_dict, 'source': ...}, ...].
         """
-        items: List[Dict[str, Any]] = []
-        seen_uris: Set[str] = set()
+        items: list[dict[str, Any]] = []
+        seen_uris: set[str] = set()
         from .recency import post_recency
         from .runtime import MODE
 
@@ -133,20 +132,20 @@ class BskySocial:
 
         # 2. Custom feeds (configured or saved; fallback to popular feed discovery if none configured)
         if topics is None and MODE.get() != "offline":
-            feed_entries: List[Tuple[str, str]] = []
-            seen_feed_uris: Set[str] = set()
+            feed_entries: list[tuple[str, str]] = []
+            seen_feed_uris: set[str] = set()
             for uri in list(config.custom_feed_uris) + self.get_saved_feed_uris():
                 if isinstance(uri, str) and uri.startswith("at://") and uri not in seen_feed_uris:
                     seen_feed_uris.add(uri)
                     label = uri.rstrip("/").split("/")[-1][:24] or "custom"
                     feed_entries.append((uri, label))
 
-            selected_feeds: List[Tuple[str, str]] = []
+            selected_feeds: list[tuple[str, str]] = []
             if feed_entries:
                 if len(feed_entries) <= 2:
                     selected_feeds = feed_entries
                 else:
-                    slot = int(dt.datetime.now(dt.timezone.utc).timestamp() // 3600) % len(feed_entries)
+                    slot = int(dt.datetime.now(dt.UTC).timestamp() // 3600) % len(feed_entries)
                     selected_feeds = [feed_entries[slot], feed_entries[(slot + 1) % len(feed_entries)]]
             elif config.enable_custom_feed_discovery and chosen_topics:
                 for fg in self.discover_popular_feeds(chosen_topics[0], limit=2):
@@ -193,16 +192,15 @@ class BskySocial:
             groups.setdefault(item["source"], []).append(item)
         return [item for row in zip_longest(*groups.values()) for item in row if item is not None][:limit]
 
-    def get_thread_context(self, uri: str, depth: int = 4) -> Dict[str, Any]:
+    def get_thread_context(self, uri: str, depth: int = 4) -> dict[str, Any]:
         """
         Retrieves thread details to obtain complete conversation context
         including root post, intermediate parents, sibling replies, and embed summaries.
         """
-        encoded_uri = urllib.parse.quote(uri)
         res = self.xrpc_get("app.bsky.feed.getPostThread", {"uri": uri, "depth": depth})
         thread = res.get("thread", {})
 
-        posts_chain: List[Dict[str, Any]] = []
+        posts_chain: list[dict[str, Any]] = []
         curr = thread
         while curr and curr.get("$type") == "app.bsky.feed.defs#threadViewPost":
             p = curr.get("post", {})
@@ -229,7 +227,7 @@ class BskySocial:
         # Reverse chain so it goes Root -> Parent -> Current
         posts_chain.reverse()
 
-        sibling_replies: List[Dict[str, str]] = []
+        sibling_replies: list[dict[str, str]] = []
         raw_replies = thread.get("replies") if isinstance(thread, dict) else None
         if isinstance(raw_replies, list):
             from .validator import ContentValidator
@@ -263,8 +261,8 @@ class BskySocial:
     def can_reply_to_thread(
         self,
         target_uri: str,
-        thread_ctx: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[bool, str]:
+        thread_ctx: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
         """
         In-situ verification against the live AT Protocol post thread:
         Enforces the invariant:
@@ -332,26 +330,26 @@ class BskySocial:
         return True, "Safe to reply"
 
     # --- Notifications ---
-    def list_notifications(self, limit: int = 30) -> List[Dict[str, Any]]:
+    def list_notifications(self, limit: int = 30) -> list[dict[str, Any]]:
         res = self.xrpc_get("app.bsky.notification.listNotifications", {"limit": limit})
         return res.get("notifications", [])
 
     def update_seen(self) -> None:
         if self.dry_run:
             return
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
         self.xrpc_post("app.bsky.notification.updateSeen", {"seenAt": now_iso})
 
     # --- Direct Messages ---
-    def list_convos(self, limit: int = 15) -> List[Dict[str, Any]]:
+    def list_convos(self, limit: int = 15) -> list[dict[str, Any]]:
         res = self.chat_xrpc("chat.bsky.convo.listConvos", params={"limit": limit})
         return res.get("convos", [])
 
-    def get_convo_messages(self, convo_id: str, limit: int = 15) -> List[Dict[str, Any]]:
+    def get_convo_messages(self, convo_id: str, limit: int = 15) -> list[dict[str, Any]]:
         res = self.chat_xrpc("chat.bsky.convo.getMessages", params={"convoId": convo_id, "limit": limit})
         return sorted(res.get("messages", []), key=lambda m: (m.get("sentAt", ""), m.get("id", "")))
 
-    def send_dm(self, convo_id: str, text: str, incoming_id: str = "", counterpart: str = "") -> Dict[str, Any]:
+    def send_dm(self, convo_id: str, text: str, incoming_id: str = "", counterpart: str = "") -> dict[str, Any]:
         from .runtime import may_publish
         if self.dry_run or not may_publish():
             print("[PREVIEW] Private reply prepared; not sent.")
@@ -360,8 +358,8 @@ class BskySocial:
         counterpart = counterpart or str(getattr(self, "_dm_counterpart", "") or "")
         if self._hold_back([text], direct=True, counterpart=counterpart):
             return {}
-        from .delivery import Outbox, action_key
         from .context_engine import parse_utc
+        from .delivery import Outbox, action_key
         endpoint = "chat.bsky.convo.sendMessage"
         key = action_key(endpoint, convo_id + ":" + (getattr(self, "action_identity", "") or text))
         def lookup(saved):
@@ -374,7 +372,7 @@ class BskySocial:
                 if cutoff is None or (sent_dt is not None and sent_dt >= cutoff):
                     return {"id": msg["id"]}
             return None
-        payload = {"convoId": convo_id, "message": {"text": text}, "_prepared_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+        payload = {"convoId": convo_id, "message": {"text": text}, "_prepared_at": dt.datetime.now(dt.UTC).isoformat()}
         def transport(ep, body):
             return self.chat_xrpc(ep, payload={k:v for k,v in body.items() if not k.startswith("_")}, method="POST")
         identity = getattr(self, "action_identity", "")
@@ -397,13 +395,13 @@ class BskySocial:
         )
 
     # --- Publishing & Likes ---
-    def publish_text_post(self, text: str, langs: Optional[List[str]] = None) -> Dict[str, Any]:
+    def publish_text_post(self, text: str, langs: list[str] | None = None) -> dict[str, Any]:
         """Publishes an original text post."""
         if not self.ensure_session():
             return {}
 
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
-        record: Dict[str, Any] = {
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+        record: dict[str, Any] = {
             "$type": "app.bsky.feed.post",
             "text": text,
             "createdAt": now_iso,
@@ -427,8 +425,8 @@ class BskySocial:
         text: str,
         image_bytes,
         alt_text=NAME + " candid snapshot",
-        langs: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
+        langs: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Publishes an image post with text. Accepts one image (bytes) or a list of up to 4 with matching alt texts."""
         images_in = [image_bytes] if isinstance(image_bytes, (bytes, bytearray)) else list(image_bytes or [])
         images_in = images_in[:4]
@@ -441,13 +439,13 @@ class BskySocial:
             alts = (alts + [""] * len(images_in))[:len(images_in)]
 
         embeds = []
-        for data, alt in zip(images_in, alts):
+        for data, alt in zip(images_in, alts, strict=False):
             raw = bytes(data)
             blob = self.upload_image_blob(raw)
             if not blob:
                 print("[BlueskyClient] Blob upload failed; aborting image post without text fallback.")
                 return {}
-            embed_entry: Dict[str, Any] = {"alt": alt, "image": blob}
+            embed_entry: dict[str, Any] = {"alt": alt, "image": blob}
             _, w, h = self._prepare_jpeg_for_bluesky(raw)
             if w > 0 and h > 0:
                 embed_entry["aspectRatio"] = {"width": w, "height": h}
@@ -456,8 +454,8 @@ class BskySocial:
         if not self.ensure_session():
             return {}
 
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
-        record: Dict[str, Any] = {
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+        record: dict[str, Any] = {
             "$type": "app.bsky.feed.post",
             "text": text,
             "createdAt": now_iso,
@@ -513,17 +511,17 @@ class BskySocial:
             forget_follow(subject_did)
         return done
 
-    def mute(self, subject_did: str) -> Dict[str, Any]:
+    def mute(self, subject_did: str) -> dict[str, Any]:
         """Hides an account from her; nobody else sees it."""
         if not self.ensure_session():
             return {}
         return self.xrpc_post("app.bsky.graph.muteActor", {"actor": subject_did})
 
-    def block(self, subject_did: str) -> Dict[str, Any]:
+    def block(self, subject_did: str) -> dict[str, Any]:
         """Blocks an account."""
         if not self.ensure_session():
             return {}
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
         return self.xrpc_post("com.atproto.repo.createRecord", {
             "repo": self.did, "collection": "app.bsky.graph.block",
             "record": {"$type": "app.bsky.graph.block", "subject": subject_did, "createdAt": now_iso}})
@@ -535,14 +533,14 @@ class BskySocial:
         parent_cid: str,
         root_uri: str,
         root_cid: str,
-        langs: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
+        langs: list[str] | None = None,
+    ) -> dict[str, Any]:
         """Publishes a reply in a thread."""
         if not self.ensure_session():
             return {}
 
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
-        record: Dict[str, Any] = {
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+        record: dict[str, Any] = {
             "$type": "app.bsky.feed.post",
             "text": reply_text,
             "createdAt": now_iso,
@@ -565,12 +563,12 @@ class BskySocial:
             {"repo": self.did, "collection": "app.bsky.feed.post", "record": record},
         )
 
-    def like_post(self, uri: str, cid: str) -> Dict[str, Any]:
+    def like_post(self, uri: str, cid: str) -> dict[str, Any]:
         """Likes a post."""
         if not self.ensure_session():
             return {}
 
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
         record = {
             "$type": "app.bsky.feed.like",
             "subject": {"uri": uri, "cid": cid},
@@ -586,17 +584,17 @@ class BskySocial:
             {"repo": self.did, "collection": "app.bsky.feed.like", "record": record},
         )
 
-    def resolve_handle(self, handle: str) -> Optional[str]:
+    def resolve_handle(self, handle: str) -> str | None:
         """Resolves a handle to its DID."""
         clean_handle = handle.lstrip("@").strip()
         res = self.xrpc_get("com.atproto.identity.resolveHandle", {"handle": clean_handle})
         return res.get("did")
 
-    def repost(self, uri: str, cid: str) -> Dict[str, Any]:
+    def repost(self, uri: str, cid: str) -> dict[str, Any]:
         """Reposts a post on Bluesky."""
         if not self.ensure_session():
             return {}
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
         record = {
             "$type": "app.bsky.feed.repost",
             "subject": {"uri": uri, "cid": cid},
@@ -611,12 +609,12 @@ class BskySocial:
             {"repo": self.did, "collection": "app.bsky.feed.repost", "record": record},
         )
 
-    def quote_post(self, text: str, target_uri: str, target_cid: str, langs: Optional[List[str]] = None) -> Dict[str, Any]:
+    def quote_post(self, text: str, target_uri: str, target_cid: str, langs: list[str] | None = None) -> dict[str, Any]:
         """Quote-posts an existing post with commentary."""
         if not self.ensure_session():
             return {}
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
-        record: Dict[str, Any] = {
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+        record: dict[str, Any] = {
             "$type": "app.bsky.feed.post",
             "text": text,
             "createdAt": now_iso,
@@ -639,11 +637,11 @@ class BskySocial:
             {"repo": self.did, "collection": "app.bsky.feed.post", "record": record},
         )
 
-    def follow(self, subject_did: str) -> Dict[str, Any]:
+    def follow(self, subject_did: str) -> dict[str, Any]:
         """Follows an account on Bluesky."""
         if not self.ensure_session():
             return {}
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+        now_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
         record = {
             "$type": "app.bsky.graph.follow",
             "subject": subject_did,
@@ -660,12 +658,12 @@ class BskySocial:
 
     def update_profile(
         self,
-        display_name: Optional[str] = None,
-        description: Optional[str] = None,
-        avatar_bytes: Optional[bytes] = None,
-        banner_bytes: Optional[bytes] = None,
-        pinned: Optional[Dict[str, str]] = None,
-    ) -> Dict[str, Any]:
+        display_name: str | None = None,
+        description: str | None = None,
+        avatar_bytes: bytes | None = None,
+        banner_bytes: bytes | None = None,
+        pinned: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         """Updates the actor's profile record (displayName, description, avatar, banner, pinned post; {} unpins)."""
         if not self.ensure_session():
             return {}
@@ -683,7 +681,7 @@ class BskySocial:
 
         # Start from the full existing record so fields this method does not manage (links, labels,
         # pinned post, ...) are preserved rather than silently dropped.
-        record: Dict[str, Any] = dict(val)
+        record: dict[str, Any] = dict(val)
         record["$type"] = "app.bsky.actor.profile"
         from .own_page import labelled
         record["labels"] = labelled(val.get("labels"))
@@ -694,7 +692,7 @@ class BskySocial:
         if "createdAt" in val:
             record["createdAt"] = val["createdAt"]
         else:
-            record["createdAt"] = dt.datetime.now(dt.timezone.utc).isoformat().replace("+00:00", "Z")
+            record["createdAt"] = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
 
         if avatar_bytes:
             blob = self.upload_image_blob(avatar_bytes)

@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agent.life import LifeJournal, MAX_LOG
+from agent.life import MAX_LOG, LifeJournal
 
 
 def _context(date="2026-11-11"):

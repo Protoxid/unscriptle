@@ -8,16 +8,15 @@ Verifies:
   4. Truthful AI disclosure in DMs and replies is consistently accepted by validator and generator prompts.
 """
 
-import json
 import pathlib
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from agent.bsky_client import bsky_client
 from agent.candidates import ActionCandidate, ActionType
 from agent.generator import generator
-from agent.memory_store import MemoryStore, UserProfile, memory_store
+from agent.memory_store import MemoryStore, memory_store
 from agent.runner import run_tick
 from agent.validator import validator
 
@@ -37,7 +36,7 @@ class TestDmReliability(unittest.TestCase):
         self.orig_tick_file = runner_module.TICK_LOG_FILE
         runner_module.TICK_LOG_FILE = self.test_dir / "tick_history.jsonl"
 
-        from agent.vault import vault, set_encryption_key_override
+        from agent.vault import set_encryption_key_override, vault
         self.orig_vault_dir = vault.vault_dir
         self.orig_enc_file = vault.enc_file
         vault.vault_dir = self.test_dir / ".vault"
@@ -60,7 +59,7 @@ class TestDmReliability(unittest.TestCase):
         memory_store.users_file = self.orig_users_file
         import agent.runner as runner_module
         runner_module.TICK_LOG_FILE = self.orig_tick_file
-        from agent.vault import vault, set_encryption_key_override
+        from agent.vault import set_encryption_key_override, vault
         vault.vault_dir = self.orig_vault_dir
         vault.enc_file = self.orig_enc_file
         vault._load_failed = False
@@ -133,10 +132,11 @@ class TestDmReliability(unittest.TestCase):
         self.assertTrue(memory_store.has_replied_to_dm("sent_123"))
 
     def test_uncertain_delivery_resolved_via_thread_check(self):
-        from agent.delivery import Outbox
-        from pathlib import Path
         import tempfile
+        from pathlib import Path
         from unittest.mock import Mock
+
+        from agent.delivery import Outbox
         with tempfile.TemporaryDirectory() as folder:
             outbox = Outbox(Path(folder) / "outbox.json", persist=lambda: None)
             transport = Mock(return_value={})

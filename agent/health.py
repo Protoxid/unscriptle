@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as dt
 import os
+
 from .persona import worded
 
 DAYS = 7
@@ -91,8 +92,9 @@ SHORT = 5  # words
 def _talk(now) -> list:
     """The shape of her texts to him next to his. People mostly write very short ones; a model does not unless it is kept in view."""
     import statistics
-    from .mind_state import parse_time
+
     from .habits import how_long
+    from .mind_state import parse_time
     from .operator_channel import OperatorChannel
     since = now - dt.timedelta(days=DAYS)
     turns = [t for t in OperatorChannel().load()["turns"].values()
@@ -147,7 +149,7 @@ PARTS = (("running", _runs), ("alerts", _alerts), ("wakeups", _wakeups), ("deliv
 
 
 def report(now=None) -> str:
-    now, lines = now or dt.datetime.now(dt.timezone.utc), []
+    now, lines = now or dt.datetime.now(dt.UTC), []
     for title, part in PARTS:
         try:
             lines += part(now)

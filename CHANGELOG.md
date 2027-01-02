@@ -4,6 +4,13 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.6.1 - 2027-01-02
+
+- CI lint gate: added `ruff check .` to `.github/workflows/ci.yml` and cleaned up lint findings across `agent/`, `studio/`, `scripts/`, and `tests/`
+- Fanvue publish refactor: decomposed `publish_chosen_post()` in `agent/fanvue_queue.py` into focused private helpers without changing behavior or signatures
+- Privacy guard cleanup: cached compiled handle and chat-ID regexes with bounded `functools.lru_cache` helpers so repeated `_prepare_records()` calls reuse compiled patterns
+- Config docs: clarified how `_text_model()`, `LOCAL_LLM_MODEL`, per-role env overrides, and `FALLBACK_TEXT_MODEL` handle unavailable or rotated OpenRouter default model IDs
+
 ## 0.6.0 - 2027-01-02
 
 - Everyday image fallback chain (`COMFYUI_PRIMARY=false`): GPT Image 2.6 runs first, falls back to local ComfyUI on soft refusal or Kie unavailability (missing key, HTTP 401/402/429/5xx, network timeout, or ref upload failure), retries face-only GPT Image on soft refusal, and lastly falls back to Seedream 5.5; hard safety refusals never fall back, and ComfyUI completions reconcile budget reservations to `$0.00`

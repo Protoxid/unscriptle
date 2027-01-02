@@ -14,7 +14,7 @@ import json
 import pathlib
 import re
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any
 
 from PIL import Image
 
@@ -24,7 +24,6 @@ from .fanvue_client import LIVE_CACHE_TTL, VALID_AUDIENCES, FanvueClient, fanvue
 from .persona import NAME, PICTURES
 from .private_prompts import private_prompt
 from .storage import read_json, write_json
-from .visual_identity import split_scene_scaffolding
 
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 DEFAULT_QUEUE_DIR = PICTURES / "fanvue_queue"
@@ -59,7 +58,7 @@ def _save_state(path: pathlib.Path, state: dict, *, save_vault: bool = False) ->
             print(f"[Fanvue] Vault save notice: {type(exc).__name__}.")
 
 
-def queued_items(queue_dir: pathlib.Path, posted_files: List[str]) -> List[pathlib.Path]:
+def queued_items(queue_dir: pathlib.Path, posted_files: list[str]) -> list[pathlib.Path]:
     """Sorted list of unposted image files, skipping ``_*`` and ``.*`` files."""
     if not queue_dir.is_dir():
         return []
@@ -89,17 +88,17 @@ def _cue_from_filename(img_path: pathlib.Path) -> str:
     return re.sub(r"[_-]+", " ", stem).strip()
 
 
-def _parse_iso(stamp: Optional[str]) -> Optional[dt.datetime]:
+def _parse_iso(stamp: str | None) -> dt.datetime | None:
     if not stamp:
         return None
     try:
         parsed = dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC)
     except ValueError:
         return None
 
 
-def _hours_since(stamp: Optional[str], current: dt.datetime) -> Optional[float]:
+def _hours_since(stamp: str | None, current: dt.datetime) -> float | None:
     parsed = _parse_iso(stamp)
     if parsed is None:
         return None
@@ -108,16 +107,16 @@ def _hours_since(stamp: Optional[str], current: dt.datetime) -> Optional[float]:
 
 def mind_snapshot(
     *,
-    queue_dir: Optional[pathlib.Path] = None,
-    state_path: Optional[pathlib.Path] = None,
-    now: Optional[dt.datetime] = None,
+    queue_dir: pathlib.Path | None = None,
+    state_path: pathlib.Path | None = None,
+    now: dt.datetime | None = None,
     limit: int = 6,
-    comfy_available: Optional[bool] = None,
+    comfy_available: bool | None = None,
     include_live: bool = False,
     client=None,
-) -> Dict[str, object]:
+) -> dict[str, object]:
     """Public-safe Fanvue state shown to the Mind decision engine."""
-    current = now or dt.datetime.now(dt.timezone.utc)
+    current = now or dt.datetime.now(dt.UTC)
     qdir = pathlib.Path(queue_dir) if queue_dir is not None else DEFAULT_QUEUE_DIR
     spath = pathlib.Path(state_path) if state_path is not None else _default_state_path()
     state = _load_state(spath)
@@ -158,7 +157,7 @@ def mind_snapshot(
             **({"caption": str(entry["caption"])[:120]} if entry.get("caption") else {}),
         })
 
-    snap: Dict[str, object] = {
+    snap: dict[str, object] = {
         "can_post": can_post,
         "comfyui_available": comfy_live,
         "pending_uncertain": pending_unc,
@@ -206,7 +205,7 @@ def _draft_caption(
     *,
     impulse: str = "",
     audience: str = "subscribers",
-    price_cents: Optional[int] = None,
+    price_cents: int | None = None,
     text_only: bool = False,
 ) -> str:
     """Draft a short, natural, conversational Fanvue caption using public persona context only."""
@@ -266,7 +265,7 @@ def generate_coherent_fanvue_photos(
     comfy_fn=None,
     dry_run: bool = False,
     ordered: bool = False,
-) -> Tuple[List[Tuple[bytes, str, str]], str, List[str]]:
+) -> tuple[list[tuple[bytes, str, str]], str, list[str]]:
     """Generate 1 to 3 coherent frames exclusively through local ComfyUI.
 
     Carries earlier frames' scene/outfit notes into later frames so multi-photo
@@ -281,8 +280,8 @@ def generate_coherent_fanvue_photos(
     wanted = max(1, min(int(count or 1), 3))
     base_idea = (scene_idea or "").strip() or "candid Fanvue photo moment"
 
-    frames: List[Tuple[bytes, str, str]] = []
-    earlier_scenes: List[str] = []
+    frames: list[tuple[bytes, str, str]] = []
+    earlier_scenes: list[str] = []
 
     for index in range(wanted):
         if wanted == 1:
@@ -361,23 +360,23 @@ def _finalize_fanvue_post(
     *,
     client,
     caption: str,
-    media_uuids: List[str],
+    media_uuids: list[str],
     audience: str,
-    price_cents: Optional[int],
-    publish_at: Optional[str],
+    price_cents: int | None,
+    publish_at: str | None,
     source: str,
     photo_count: int,
-    file_name: Optional[str],
-    state: Dict[str, Any],
+    file_name: str | None,
+    state: dict[str, Any],
     spath: pathlib.Path,
     save_vault: bool,
-    current: datetime,
-    pending_extra: Optional[Dict[str, Any]] = None,
-    extra_result: Optional[Dict[str, Any]] = None,
+    current: dt.datetime,
+    pending_extra: dict[str, Any] | None = None,
+    extra_result: dict[str, Any] | None = None,
     mark_posted_file: bool = False,
-    low_queue_left: Optional[int] = None,
+    low_queue_left: int | None = None,
     note=None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Create a Fanvue post, persist durable state, clear the live cache, and return the result."""
     created = client.create_post(
         caption,
@@ -386,12 +385,12 @@ def _finalize_fanvue_post(
         price_cents=price_cents,
         publish_at=publish_at,
     )
-    tag: Dict[str, Any] = {} if source == "text" else {"source": source}
+    tag: dict[str, Any] = {} if source == "text" else {"source": source}
     if file_name:
         tag["file"] = file_name
     if not created:
         if getattr(client, "last_outcome", "") == "uncertain":
-            pending: Dict[str, Any] = {"file": file_name, "source": source, "at": current.isoformat()}
+            pending: dict[str, Any] = {"file": file_name, "source": source, "at": current.isoformat()}
             if pending_extra:
                 pending.update(pending_extra)
             state["pending_uncertain"] = pending
@@ -417,7 +416,7 @@ def _finalize_fanvue_post(
         _maybe_low_queue_alert(state, low_queue_left, current, note)
     _save_state(spath, state, save_vault=save_vault)
     _invalidate_live_cache(client)
-    result: Dict[str, Any] = {
+    result: dict[str, Any] = {
         "status": "posted",
         "source": source,
         "photo_count": photo_count,
@@ -431,148 +430,210 @@ def _finalize_fanvue_post(
     return result
 
 
-def publish_chosen_post(
+def _normalize_audience(audience: str | None, sidecar_audience: object | None = None) -> str:
+    chosen = str(audience or sidecar_audience or config.fanvue_audience or "subscribers").strip()
+    return chosen if chosen in VALID_AUDIENCES else "subscribers"
+
+
+def _draft_and_screen_caption(
+    cues: object,
+    context,
+    gen,
+    *,
+    impulse: str,
+    audience: str,
+    price_cents: int | None,
+    ordered: bool,
+    tag: dict[str, object],
+    text_only: bool = False,
+) -> tuple[str | None, dict[str, object] | None]:
+    """Draft a Fanvue caption and screen it through privacy_guard.
+
+    Returns ``(caption, None)`` on pass, or ``(None, error_result)`` on failure/hold.
+    """
+    caption = _draft_caption(
+        cues,
+        context,
+        gen,
+        impulse=impulse,
+        audience=audience,
+        price_cents=price_cents,
+        text_only=text_only,
+    )
+    if not caption:
+        return None, {"status": "caption_unavailable", **tag}
+    found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
+    if found:
+        print("[Fanvue] Caption held back by privacy check.")
+        return None, {"status": "held_back", **tag, "found": found}
+    return caption, None
+
+
+def _publish_text_post(
     context,
     *,
-    filename: Optional[str] = None,
-    photos: int = 1,
-    scene_idea: str = "",
-    text_only: bool = False,
-    publish_at: Optional[str] = None,
-    audience: Optional[str] = None,
-    price_cents: Optional[int] = None,
-    impulse: str = "",
-    dry_run: bool = False,
-    ordered: bool = False,
-    client=None,
-    gen=None,
-    note=None,
-    queue_dir: Optional[pathlib.Path] = None,
-    state_path: Optional[pathlib.Path] = None,
-    now: Optional[dt.datetime] = None,
-    comfy_available: Optional[bool] = None,
-    comfy_fn=None,
-) -> Dict[str, object]:
-    """Publish a Fanvue post: coherent ComfyUI set when live, queue fallback when offline, or text-only."""
-    if not config.uses_fanvue:
-        return {"status": "disabled"}
+    chosen_audience: str,
+    impulse: str,
+    publish_at: str | None,
+    dry_run: bool,
+    ordered: bool,
+    client,
+    gen,
+    state: dict[str, Any],
+    spath: pathlib.Path,
+    save_vault: bool,
+    current: dt.datetime,
+) -> dict[str, object]:
+    if dry_run:
+        return {"status": "dry_run", "source": "text", "photo_count": 0, "audience": chosen_audience, "price": None}
+    caption, error = _draft_and_screen_caption(
+        [],
+        context,
+        gen,
+        impulse=impulse,
+        audience=chosen_audience,
+        price_cents=None,
+        ordered=ordered,
+        tag={},
+        text_only=True,
+    )
+    if error is not None or caption is None:
+        return error or {"status": "caption_unavailable"}
+    out = _finalize_fanvue_post(
+        client=client,
+        caption=caption,
+        media_uuids=[],
+        audience=chosen_audience,
+        price_cents=None,
+        publish_at=publish_at,
+        source="text",
+        photo_count=0,
+        file_name=None,
+        state=state,
+        spath=spath,
+        save_vault=save_vault,
+        current=current,
+    )
+    if out["status"] == "posted":
+        print(f"[Fanvue] Posted text-only update (audience={chosen_audience}).")
+    return out
 
-    current = now or dt.datetime.now(dt.timezone.utc)
-    qdir = pathlib.Path(queue_dir) if queue_dir is not None else DEFAULT_QUEUE_DIR
-    spath = pathlib.Path(state_path) if state_path is not None else _default_state_path()
-    state = _load_state(spath)
 
-    if state.get("pending_uncertain"):
-        return {"status": "pending_uncertain", "file": state["pending_uncertain"].get("file")}
+def _publish_comfyui_post(
+    context,
+    *,
+    wanted: int,
+    remaining: list[pathlib.Path],
+    scene_idea: str,
+    chosen_audience: str,
+    price_cents: int | None,
+    impulse: str,
+    publish_at: str | None,
+    dry_run: bool,
+    ordered: bool,
+    client,
+    gen,
+    comfy_fn,
+    state: dict[str, Any],
+    spath: pathlib.Path,
+    save_vault: bool,
+    current: dt.datetime,
+) -> dict[str, object] | None:
+    """Attempt a coherent 1-3 photo ComfyUI post.
 
-    chosen_audience = str(audience or config.fanvue_audience or "subscribers").strip()
-    if chosen_audience not in VALID_AUDIENCES:
-        chosen_audience = "subscribers"
-    if gen is None:
-        from .generator import generator as gen
-    if client is None:
-        client = fanvue_client
-    if note is None:
-        from .notifier import notifier as note
-
-    if text_only:
-        if dry_run:
-            return {"status": "dry_run", "source": "text", "photo_count": 0, "audience": chosen_audience, "price": None}
-        caption = _draft_caption([], context, gen, impulse=impulse, audience=chosen_audience, price_cents=None, text_only=True)
-        if not caption:
-            return {"status": "caption_unavailable"}
-        found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
-        if found:
-            print("[Fanvue] Caption held back by privacy check.")
-            return {"status": "held_back", "found": found}
-        out = _finalize_fanvue_post(
-            client=client,
-            caption=caption,
-            media_uuids=[],
-            audience=chosen_audience,
-            price_cents=None,
-            publish_at=publish_at,
-            source="text",
-            photo_count=0,
-            file_name=None,
-            state=state,
-            spath=spath,
-            save_vault=(state_path is None),
-            current=current,
-        )
-        if out["status"] == "posted":
-            print(f"[Fanvue] Posted text-only update (audience={chosen_audience}).")
-        return out
-
-    wanted = max(1, min(int(photos or 1), 3))
-    remaining = queued_items(qdir, state["posted_files"])
-    use_comfy = comfy_engine.is_comfyui_available() if comfy_available is None else bool(comfy_available)
-
-    # Prefer live local ComfyUI for fresh coherent 1 to 3 photo sets
-    if use_comfy:
-        chosen_price = int(price_cents) if price_cents is not None and int(price_cents) >= 300 else None
-        if dry_run:
-            return {
-                "status": "dry_run",
-                "source": "comfyui",
-                "photo_count": wanted,
-                "audience": chosen_audience,
-                "price": chosen_price,
-                "remaining": len(remaining),
-            }
-        frames, gen_status, scene_notes = generate_coherent_fanvue_photos(
-            scene_idea or impulse,
-            wanted,
-            context,
-            gen=gen,
-            comfy_fn=comfy_fn,
-            dry_run=False,
-            ordered=ordered,
-        )
-        if gen_status == "ok" and len(frames) == wanted:
-            cues = [alt for _, _, alt in frames] or scene_notes
-            caption = _draft_caption(cues, context, gen, impulse=impulse, audience=chosen_audience, price_cents=chosen_price)
-            if not caption:
-                return {"status": "caption_unavailable", "source": "comfyui"}
-            found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
-            if found:
-                print("[Fanvue] Caption held back by privacy check.")
-                return {"status": "held_back", "source": "comfyui", "found": found}
-            media_uuids: List[str] = []
-            for img_bytes, fname, alt in frames:
-                mid = client.upload_media(img_bytes, fname, name=alt[:80] or fname)
-                if not mid:
-                    return {"status": "upload_failed", "source": "comfyui"}
-                media_uuids.append(mid)
-            out = _finalize_fanvue_post(
-                client=client,
-                caption=caption,
-                media_uuids=media_uuids,
-                audience=chosen_audience,
-                price_cents=chosen_price,
-                publish_at=publish_at,
-                source="comfyui",
-                photo_count=wanted,
-                file_name=None,
-                state=state,
-                spath=spath,
-                save_vault=(state_path is None),
-                current=current,
-                pending_extra={"photo_count": wanted},
-                extra_result={"remaining": len(remaining)},
-            )
-            if out["status"] == "posted":
-                print(f"[Fanvue] Posted {wanted} ComfyUI frame(s) (audience={chosen_audience}).")
-            return out
+    Returns ``None`` only when a single-photo connectivity failure should fall
+    back to the queue.
+    """
+    chosen_price = int(price_cents) if price_cents is not None and int(price_cents) >= 300 else None
+    if dry_run:
+        return {
+            "status": "dry_run",
+            "source": "comfyui",
+            "photo_count": wanted,
+            "audience": chosen_audience,
+            "price": chosen_price,
+            "remaining": len(remaining),
+        }
+    frames, gen_status, scene_notes = generate_coherent_fanvue_photos(
+        scene_idea or impulse,
+        wanted,
+        context,
+        gen=gen,
+        comfy_fn=comfy_fn,
+        dry_run=False,
+        ordered=ordered,
+    )
+    if gen_status != "ok" or len(frames) != wanted:
         # Fall back to queue only for a single-photo ComfyUI connectivity failure
-        if not (wanted == 1 and gen_status == "comfy_failed" and remaining):
-            return {"status": gen_status or "generation_failed", "source": "comfyui"}
-        print("[Fanvue] ComfyUI generation failed for single photo; falling back to fanvue_queue/.")
+        if wanted == 1 and gen_status == "comfy_failed" and remaining:
+            print("[Fanvue] ComfyUI generation failed for single photo; falling back to fanvue_queue/.")
+            return None
+        return {"status": gen_status or "generation_failed", "source": "comfyui"}
 
-    # Queue fallback (offline or single-photo Comfy failure)
+    cues = [alt for _, _, alt in frames] or scene_notes
+    caption, error = _draft_and_screen_caption(
+        cues,
+        context,
+        gen,
+        impulse=impulse,
+        audience=chosen_audience,
+        price_cents=chosen_price,
+        ordered=ordered,
+        tag={"source": "comfyui"},
+    )
+    if error is not None or caption is None:
+        return error or {"status": "caption_unavailable", "source": "comfyui"}
+    media_uuids: list[str] = []
+    for img_bytes, fname, alt in frames:
+        mid = client.upload_media(img_bytes, fname, name=alt[:80] or fname)
+        if not mid:
+            return {"status": "upload_failed", "source": "comfyui"}
+        media_uuids.append(mid)
+    out = _finalize_fanvue_post(
+        client=client,
+        caption=caption,
+        media_uuids=media_uuids,
+        audience=chosen_audience,
+        price_cents=chosen_price,
+        publish_at=publish_at,
+        source="comfyui",
+        photo_count=wanted,
+        file_name=None,
+        state=state,
+        spath=spath,
+        save_vault=save_vault,
+        current=current,
+        pending_extra={"photo_count": wanted},
+        extra_result={"remaining": len(remaining)},
+    )
+    if out["status"] == "posted":
+        print(f"[Fanvue] Posted {wanted} ComfyUI frame(s) (audience={chosen_audience}).")
+    return out
+
+
+def _publish_queue_post(
+    context,
+    *,
+    filename: str | None,
+    wanted: int,
+    remaining: list[pathlib.Path],
+    audience: str | None,
+    price_cents: int | None,
+    impulse: str,
+    publish_at: str | None,
+    dry_run: bool,
+    ordered: bool,
+    client,
+    gen,
+    note,
+    state: dict[str, Any],
+    spath: pathlib.Path,
+    save_vault: bool,
+    current: dt.datetime,
+) -> dict[str, object]:
+    """Publish a single photo from ``fanvue_queue/`` (offline or single-photo fallback)."""
     if wanted > 1:
         return {"status": "comfyui_unavailable_for_multiphoto"}
-
     if not remaining:
         return {"status": "empty_queue"}
 
@@ -584,9 +645,7 @@ def publish_chosen_post(
         img_path = remaining[0]
 
     sidecar = _load_sidecar(img_path)
-    chosen_audience = str(audience or sidecar.get("audience") or config.fanvue_audience or "subscribers").strip()
-    if chosen_audience not in VALID_AUDIENCES:
-        chosen_audience = "subscribers"
+    chosen_audience = _normalize_audience(audience, sidecar.get("audience"))
     if price_cents is not None:
         chosen_price = int(price_cents) if int(price_cents) >= 300 else None
     else:
@@ -594,17 +653,29 @@ def publish_chosen_post(
         chosen_price = int(raw_price) if isinstance(raw_price, (int, float)) and int(raw_price) >= 300 else None
 
     if dry_run:
-        return {"status": "dry_run", "source": "queue", "file": img_path.name, "photo_count": 1, "audience": chosen_audience, "price": chosen_price, "remaining": len(remaining)}
+        return {
+            "status": "dry_run",
+            "source": "queue",
+            "file": img_path.name,
+            "photo_count": 1,
+            "audience": chosen_audience,
+            "price": chosen_price,
+            "remaining": len(remaining),
+        }
 
     cue = str(sidecar.get("caption_hint") or "").strip() or _cue_from_filename(img_path)
-    caption = _draft_caption(cue, context, gen, impulse=impulse, audience=chosen_audience, price_cents=chosen_price)
-    if not caption:
-        return {"status": "caption_unavailable", "file": img_path.name}
-
-    found = privacy_guard.screen(caption, ordered=ordered, dry_run=False)
-    if found:
-        print("[Fanvue] Caption held back by privacy check.")
-        return {"status": "held_back", "file": img_path.name, "found": found}
+    caption, error = _draft_and_screen_caption(
+        cue,
+        context,
+        gen,
+        impulse=impulse,
+        audience=chosen_audience,
+        price_cents=chosen_price,
+        ordered=ordered,
+        tag={"file": img_path.name},
+    )
+    if error is not None or caption is None:
+        return error or {"status": "caption_unavailable", "file": img_path.name}
 
     image_bytes = img_path.read_bytes()
     media_uuid = client.upload_media(image_bytes, img_path.name, name=_cue_from_filename(img_path) or img_path.stem)
@@ -624,7 +695,7 @@ def publish_chosen_post(
         file_name=img_path.name,
         state=state,
         spath=spath,
-        save_vault=(state_path is None),
+        save_vault=save_vault,
         current=current,
         pending_extra={"media_uuid": media_uuid},
         extra_result={"remaining": left_after},
@@ -637,6 +708,113 @@ def publish_chosen_post(
     return out
 
 
+def publish_chosen_post(
+    context,
+    *,
+    filename: str | None = None,
+    photos: int = 1,
+    scene_idea: str = "",
+    text_only: bool = False,
+    publish_at: str | None = None,
+    audience: str | None = None,
+    price_cents: int | None = None,
+    impulse: str = "",
+    dry_run: bool = False,
+    ordered: bool = False,
+    client=None,
+    gen=None,
+    note=None,
+    queue_dir: pathlib.Path | None = None,
+    state_path: pathlib.Path | None = None,
+    now: dt.datetime | None = None,
+    comfy_available: bool | None = None,
+    comfy_fn=None,
+) -> dict[str, object]:
+    """Publish a Fanvue post: coherent ComfyUI set when live, queue fallback when offline, or text-only."""
+    if not config.uses_fanvue:
+        return {"status": "disabled"}
+
+    current = now or dt.datetime.now(dt.UTC)
+    qdir = pathlib.Path(queue_dir) if queue_dir is not None else DEFAULT_QUEUE_DIR
+    spath = pathlib.Path(state_path) if state_path is not None else _default_state_path()
+    state = _load_state(spath)
+
+    if state.get("pending_uncertain"):
+        return {"status": "pending_uncertain", "file": state["pending_uncertain"].get("file")}
+
+    chosen_audience = _normalize_audience(audience)
+    if gen is None:
+        from .generator import generator as gen
+    if client is None:
+        client = fanvue_client
+    if note is None:
+        from .notifier import notifier as note
+    save_vault = state_path is None
+
+    if text_only:
+        return _publish_text_post(
+            context,
+            chosen_audience=chosen_audience,
+            impulse=impulse,
+            publish_at=publish_at,
+            dry_run=dry_run,
+            ordered=ordered,
+            client=client,
+            gen=gen,
+            state=state,
+            spath=spath,
+            save_vault=save_vault,
+            current=current,
+        )
+
+    wanted = max(1, min(int(photos or 1), 3))
+    remaining = queued_items(qdir, state["posted_files"])
+    use_comfy = comfy_engine.is_comfyui_available() if comfy_available is None else bool(comfy_available)
+
+    if use_comfy:
+        comfy_out = _publish_comfyui_post(
+            context,
+            wanted=wanted,
+            remaining=remaining,
+            scene_idea=scene_idea,
+            chosen_audience=chosen_audience,
+            price_cents=price_cents,
+            impulse=impulse,
+            publish_at=publish_at,
+            dry_run=dry_run,
+            ordered=ordered,
+            client=client,
+            gen=gen,
+            comfy_fn=comfy_fn,
+            state=state,
+            spath=spath,
+            save_vault=save_vault,
+            current=current,
+        )
+        if comfy_out is not None:
+            return comfy_out
+
+    return _publish_queue_post(
+        context,
+        filename=filename,
+        wanted=wanted,
+        remaining=remaining,
+        audience=audience,
+        price_cents=price_cents,
+        impulse=impulse,
+        publish_at=publish_at,
+        dry_run=dry_run,
+        ordered=ordered,
+        client=client,
+        gen=gen,
+        note=note,
+        state=state,
+        spath=spath,
+        save_vault=save_vault,
+        current=current,
+    )
+
+
 def run_fanvue_step(
     context,
     *,
@@ -645,15 +823,15 @@ def run_fanvue_step(
     client=None,
     gen=None,
     note=None,
-    queue_dir: Optional[pathlib.Path] = None,
-    state_path: Optional[pathlib.Path] = None,
-    now: Optional[dt.datetime] = None,
-) -> Dict[str, object]:
+    queue_dir: pathlib.Path | None = None,
+    state_path: pathlib.Path | None = None,
+    now: dt.datetime | None = None,
+) -> dict[str, object]:
     """Timer-based fallback runner that checks cooldown/deep_night and delegates to ``publish_chosen_post``."""
     if not config.uses_fanvue or config.fanvue_post_every_hours <= 0:
         return {"status": "disabled"}
 
-    current = now or dt.datetime.now(dt.timezone.utc)
+    current = now or dt.datetime.now(dt.UTC)
     spath = pathlib.Path(state_path) if state_path is not None else _default_state_path()
     state = _load_state(spath)
 

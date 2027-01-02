@@ -5,7 +5,6 @@ import os
 import pathlib
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from agent import context_engine
@@ -60,7 +59,7 @@ class TestWeather(CacheCase):
 
 class TestClock(CacheCase):
     def test_an_old_known_place_keeps_its_clock_when_the_lookup_fails(self):
-        long_ago = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=30)).isoformat()
+        long_ago = (dt.datetime.now(dt.UTC) - dt.timedelta(days=30)).isoformat()
         context_engine.LOCATION_CACHE_FILE.write_text(json.dumps({"busan": {**PLACE, "cached_at": long_ago}}), encoding="utf-8")
         with patch.object(context_engine, "_is_offline_or_test", return_value=False), \
                 patch("agent.context_engine.urllib.request.urlopen", side_effect=OSError("down")):
@@ -80,7 +79,7 @@ class TestSettings(unittest.TestCase):
 class TestSharedLink(unittest.TestCase):
     def test_the_page_she_chose_reaches_the_writer(self):
         from agent import discussion
-        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        now = dt.datetime.now(dt.UTC).isoformat()
         words = "tea ceramics glaze kiln seoul studio winter light"
         with tempfile.TemporaryDirectory() as tmp:
             library = discussion.ReferenceLibrary(pathlib.Path(tmp) / "r.json")
@@ -129,6 +128,7 @@ class TestPhotoWithoutHerFace(unittest.TestCase):
 
     def test_public_photo_forwards_face_in_photo_false(self):
         from unittest.mock import MagicMock
+
         from agent import social_actions
         from agent.context_engine import build_environment_context
         gen = MagicMock()

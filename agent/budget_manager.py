@@ -17,11 +17,11 @@ import json
 import math
 import pathlib
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from .config import DATA_DIR, config
 from .model_catalog import catalog
-from .storage import write_json, serialized
+from .storage import serialized, write_json
 
 BUDGET_LEDGER_FILE = DATA_DIR / "budget_ledger.json"
 MAX_RECONCILED_IDS = 500
@@ -60,7 +60,7 @@ class BudgetManager:
             write_json(self.ledger_file, initial_data)
 
     @serialized("ledger_file")
-    def _load_ledger(self) -> Dict[str, Any]:
+    def _load_ledger(self) -> dict[str, Any]:
         self._ensure_ledger()
         try:
             data = json.loads(self.ledger_file.read_text(encoding="utf-8"))
@@ -94,7 +94,7 @@ class BudgetManager:
             data["active_reservations"] = {}
 
         # Expire stale reservations (> 15 mins old) from interrupted or crashed runner executions
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         stale_cutoff = now_utc - dt.timedelta(minutes=15)
         active_res = data["active_reservations"]
         expired_keys = []
@@ -103,9 +103,7 @@ class BudgetManager:
             if ts_str:
                 from .context_engine import parse_utc
                 ts = parse_utc(ts_str)
-                if ts is None:
-                    expired_keys.append(res_id)
-                elif ts < stale_cutoff and res_info.get("status") == "held":
+                if ts is None or ts < stale_cutoff and res_info.get("status") == "held":
                     expired_keys.append(res_id)
 
         if expired_keys:
@@ -116,7 +114,7 @@ class BudgetManager:
 
         return data
 
-    def _save_ledger(self, data: Dict[str, Any]) -> None:
+    def _save_ledger(self, data: dict[str, Any]) -> None:
         write_json(self.ledger_file, data)
 
     def get_reserved_amount(self) -> float:
@@ -124,7 +122,7 @@ class BudgetManager:
         data = self._load_ledger()
         return sum(r.get("amount_usd", 0.0) for r in data.get("active_reservations", {}).values())
 
-    def _held(self, data: Dict[str, Any]) -> Tuple[float, float]:
+    def _held(self, data: dict[str, Any]) -> tuple[float, float]:
         """Dollars held against (today, this month).
 
         A sent request whose charge nobody confirmed never expires: a receipt can still settle it. It used up the day it
@@ -141,7 +139,7 @@ class BudgetManager:
                 today += amount
         return today, month
 
-    def get_active_reservations(self) -> Dict[str, Any]:
+    def get_active_reservations(self) -> dict[str, Any]:
         """Returns the dictionary of currently active reservations."""
         data = self._load_ledger()
         return data.get("active_reservations", {})
@@ -180,7 +178,7 @@ class BudgetManager:
         return round(max(0.002, conservative_estimate), 6)
 
     @serialized("ledger_file")
-    def can_spend(self, estimated_cost: float = 0.005) -> Tuple[bool, str]:
+    def can_spend(self, estimated_cost: float = 0.005) -> tuple[bool, str]:
         """Checks if estimated spend (plus active reservations) is within caps."""
         data = self._load_ledger()
         held_today, held_month = self._held(data)
@@ -196,7 +194,7 @@ class BudgetManager:
         return True, "Within budget limits"
 
     @serialized("ledger_file")
-    def can_generate_image(self, counts_toward_limit: bool = True, estimated_cost: Optional[float] = None) -> Tuple[bool, str]:
+    def can_generate_image(self, counts_toward_limit: bool = True, estimated_cost: float | None = None) -> tuple[bool, str]:
         """Checks if an image generation is permitted today.
 
         ``counts_toward_limit=False`` (images the operator orders) skips the daily image count;
@@ -218,7 +216,7 @@ class BudgetManager:
         return self.can_spend(estimated_cost)
 
     @staticmethod
-    def _pending_limited_images(data: Dict[str, Any]) -> int:
+    def _pending_limited_images(data: dict[str, Any]) -> int:
         """Held image reservations that count toward the daily image limit."""
         return sum(
             r.get("action_type") == "image_generation" and r.get("counts_toward_image_limit", True)
@@ -234,7 +232,7 @@ class BudgetManager:
         provider: str = "openrouter",
         model: str = "",
         counts_toward_image_limit: bool = True,
-    ) -> Optional[str]:
+    ) -> str | None:
         """
         Atomically checks availability and durably records reservation in the ledger
         prior to starting an API call. Survives runner restarts.
@@ -246,9 +244,12 @@ class BudgetManager:
         held_today, held_month = self._held(data)
         daily = data.get("daily_spend_usd", 0.0) + held_today
         monthly = data.get("monthly_spend_usd", 0.0) + held_month
-        if action_type == "image_generation" and counts_toward_image_limit:
-            if data.get("daily_images_count", 0) + self._pending_limited_images(data) >= config.image_cap:
-                return None
+        if (
+            action_type == "image_generation"
+            and counts_toward_image_limit
+            and data.get("daily_images_count", 0) + self._pending_limited_images(data) >= config.image_cap
+        ):
+            return None
 
         if daily + amount_usd > config.daily_ai_budget:
             return None
@@ -264,7 +265,7 @@ class BudgetManager:
             "model": model,
             "details": details,
             "status": "held",
-            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "timestamp": dt.datetime.now(dt.UTC).isoformat(),
         }
         if action_type == "image_generation" and not counts_toward_image_limit:
             reservation_record["counts_toward_image_limit"] = False
@@ -278,7 +279,7 @@ class BudgetManager:
     @serialized("ledger_file")
     def reconcile(
         self,
-        reservation_id: Optional[str],
+        reservation_id: str | None,
         actual_cost_usd: float,
         model: str = "",
         prompt_tokens: int = 0,
@@ -334,7 +335,7 @@ class BudgetManager:
             data["monthly_cached_tokens"] = data.get("monthly_cached_tokens", 0) + int(cached_tokens)
 
         entry = {
-            "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "ts": dt.datetime.now(dt.UTC).isoformat(),
             "cost_usd": actual_cost_usd,
             "action_type": action_type,
             "model": model,
@@ -356,7 +357,7 @@ class BudgetManager:
         return actual_cost_usd
 
     @serialized("ledger_file")
-    def release(self, reservation_id: Optional[str]) -> None:
+    def release(self, reservation_id: str | None) -> None:
         """Releases an active reservation without committing any charges (e.g. on call failure)."""
         if not reservation_id:
             return
@@ -376,7 +377,7 @@ class BudgetManager:
                 from .delivery import checkpoint
                 checkpoint()
 
-    def get_summary(self) -> Dict[str, Any]:
+    def get_summary(self) -> dict[str, Any]:
         data = self._load_ledger()
         return {
             "daily_spend_usd": data.get("daily_spend_usd", 0.0),

@@ -14,6 +14,7 @@ from agent.runtime import execution_mode
 class TestName(unittest.TestCase):
     def test_the_persona_goes_by_the_name_in_its_file_whatever_was_written_before(self):
         import json
+
         from agent.memory_store import CANON_IDENTITY, MemoryStore
         with tempfile.TemporaryDirectory() as folder:
             memory = pathlib.Path(folder)

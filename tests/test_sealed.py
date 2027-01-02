@@ -149,9 +149,11 @@ class TestStudioFiles(WithStore):
     def test_a_persona_sealed_elsewhere_is_never_taken_for_a_new_one(self):
         self.fill()
         self.seal_the_persona()
-        with patch.object(sealed, "unseal", side_effect=sealed.SealError("made elsewhere")):
-            with self.assertRaisesRegex(Refused, "made elsewhere"):
-                self.store.state()
+        with (
+            patch.object(sealed, "unseal", side_effect=sealed.SealError("made elsewhere")),
+            self.assertRaisesRegex(Refused, "made elsewhere"),
+        ):
+            self.store.state()
 
     def test_a_copy_for_another_computer_can_be_read_there(self):
         self.fill()
@@ -178,6 +180,7 @@ class TestStudioFiles(WithStore):
 
     def test_the_photo_service_gets_the_picture_not_the_sealed_file(self):
         import base64
+
         from agent import image_engine
         self.fill()
         self.seal_the_persona()
@@ -193,7 +196,9 @@ class TestStudioFiles(WithStore):
 
 class TestCommands(WithStore):
     def run_it(self, *words):
-        import contextlib, io
+        import contextlib
+        import io
+
         from scripts import maintain
         out = io.StringIO()
         with patch.object(Store, "here", return_value=self.store), patch.object(sys, "argv", ["maintain.py", *words]), contextlib.redirect_stdout(out):

@@ -358,7 +358,6 @@ class TestProductionHardening(unittest.TestCase):
             self.assertIn("temperature", req_body)
 
     def test_vault_zlib_level_3_daily_snapshots_and_bounded_reconciled_ids(self):
-        from agent import vault as vault_module
         from agent.budget_manager import MAX_RECONCILED_IDS
         from agent.vault import ZLIB_LEVEL
 
@@ -680,12 +679,12 @@ class TestProductionHardening(unittest.TestCase):
                 bm_mock.get_active_reservations.return_value = {}
 
                 # Zero image issues omitted
-                self.assertNotIn("image issues", health.report(dt.datetime(2026, 12, 23, 12, tzinfo=dt.timezone.utc)))
+                self.assertNotIn("image issues", health.report(dt.datetime(2026, 12, 23, 12, tzinfo=dt.UTC)))
 
                 diagnostics.count("image_refusal", 2)
                 diagnostics.count("image_fallback", 1)
                 diagnostics.count("image_review_rejected", 3)
-                rep = health.report(dt.datetime(2026, 12, 23, 12, tzinfo=dt.timezone.utc))
+                rep = health.report(dt.datetime(2026, 12, 23, 12, tzinfo=dt.UTC))
                 self.assertIn("image issues (7d): 6", rep)
                 self.assertIn("refusal 2", rep)
                 self.assertIn("fallback 1", rep)

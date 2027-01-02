@@ -187,9 +187,11 @@ class TestTheFolderDuringATest(unittest.TestCase):
                 runs = Running()
                 chats = chat.TestChats(runs)
                 on = chats._apart(store).data if busy == "test" else store.data
-                with patch.object(runs, "state", side_effect=lambda s: {"now": "on" if s.data == on else "off", "said": ""}):
-                    with self.assertRaises(chat.Refused):
-                        chats.while_off(store, lambda: self.fail("it was moved while in use"))
+                with (
+                    patch.object(runs, "state", side_effect=lambda s, _on=on: {"now": "on" if s.data == _on else "off", "said": ""}),
+                    self.assertRaises(chat.Refused),
+                ):
+                    chats.while_off(store, lambda: self.fail("it was moved while in use"))
                 with patch.object(runs, "state", return_value={"now": "off", "said": ""}):
                     self.assertEqual(chats.while_off(store, lambda: "done"), "done")
 

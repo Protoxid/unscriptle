@@ -1,14 +1,15 @@
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
+
 from agent.delivery import Outbox, new_record_key
 
 
 class TestDeliveryOutbox(unittest.TestCase):
     def test_abandoned_targets_are_ineligible_without_becoming_delivered(self):
-        from agent.delivery import completed_social_actions, exclude_completed_candidates
         from agent.candidates import ActionCandidate, ActionType
+        from agent.delivery import completed_social_actions, exclude_completed_candidates
         from agent.storage import write_json
         for action, collection, subject in [
             (ActionType.BROWSE_AND_LIKE, "app.bsky.feed.like", {"uri": "post:old"}),
@@ -33,8 +34,8 @@ class TestDeliveryOutbox(unittest.TestCase):
                 transport.assert_not_called()
 
     def test_completed_social_targets_are_excluded_but_other_actions_remain(self):
-        from agent.delivery import exclude_completed_candidates
         from agent.candidates import ActionCandidate, ActionType
+        from agent.delivery import exclude_completed_candidates
         from agent.storage import write_json
         rows = {}
         for action, collection, subject in [
@@ -53,8 +54,8 @@ class TestDeliveryOutbox(unittest.TestCase):
         self.assertTrue(any(c.action == ActionType.NO_ACTION for c in retained))
 
     def test_viewer_state_and_recent_likes_exclude_completed_candidates(self):
-        from agent.delivery import exclude_completed_candidates
         from agent.candidates import ActionCandidate, ActionType
+        from agent.delivery import exclude_completed_candidates
         data = {"post": {"uri": "post:1", "viewer": {"like": "receipt", "repost": "receipt"},
                          "author": {"viewer": {"following": "receipt"}}}}
         candidates = [ActionCandidate(action, "", data) for action in (ActionType.BROWSE_AND_LIKE, ActionType.REPOST, ActionType.FOLLOW)]
@@ -137,10 +138,10 @@ class TestDeliveryOutbox(unittest.TestCase):
                 payload = {"repo": "did:plc:test", "collection": collection,
                            "record": {"subject": {"uri": "at://test/post", "cid": "test"}, "createdAt": "2026-10-10T20:00:00Z"}}
                 sent = []
-                def transport(endpoint, frozen):
+                def transport(endpoint, frozen, _sent=sent):
                     self.assertRegex(frozen["rkey"], r"^[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$")
-                    sent.append(dict(frozen))
-                    return {} if len(sent) == 1 else {"uri": "at://test/" + frozen["rkey"]}
+                    _sent.append(dict(frozen))
+                    return {} if len(_sent) == 1 else {"uri": "at://test/" + frozen["rkey"]}
                 with execution_mode("live"), patch("agent.delivery.Outbox", side_effect=lambda: self.outbox):
                     for _ in range(2):
                         client = BlueskyClient(dry_run=False)

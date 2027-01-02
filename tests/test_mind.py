@@ -10,13 +10,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from agent import mind
-from agent.model_catalog import catalog
 from agent.config import AgentConfig, config
 from agent.context_engine import build_environment_context
 from agent.generator import generator
+from agent.model_catalog import catalog
 from agent.runtime import execution_mode
 
-UTC = dt.timezone.utc
+UTC = dt.UTC
 
 
 class TestSettingsAndRouting(unittest.TestCase):
@@ -96,8 +96,8 @@ class MindCase(unittest.TestCase):
     """Throwaway store, journal and feelings, so nothing here reads or writes her real state."""
 
     def setUp(self):
-        from agent.mind_state import MindStateStore
         from agent.life import LifeJournal
+        from agent.mind_state import MindStateStore
         from agent.operator_channel import OperatorChannel
         from agent.state_manager import StateManager
         tmp = tempfile.TemporaryDirectory()
@@ -426,9 +426,9 @@ class TestOneDecision(MindCase):
     def test_unusable_answer_returns_none_and_is_paid_for(self):
         from agent import mind
         for raw in (None, "no json", "[]", '{"right_now":"x"}', '{"right_now":{"location":"a"}}'):
-            def call(*a, **k):
+            def call(*a, _raw=raw, **k):
                 generator.last_orchestrator_cost = 0.03
-                return raw, "m"
+                return _raw, "m"
             with patch.object(generator, "call_orchestrator_llm", side_effect=call):
                 self.assertIsNone(mind.decide(self.picture()[0]), raw)
         self.assertAlmostEqual(self.store.spent_today(), 0.15)
@@ -481,7 +481,7 @@ class TestOneDecision(MindCase):
         self.assertEqual(timing({"timing": {"delay_minutes": float("nan"), "next_check_minutes": None}}, "afternoon"), (0.0, 30))
 
     def test_picture_stays_bounded(self):
-        for i in range(40):
+        for _ in range(40):
             self.store.add_stream({"activity": "x" * 240, "thought": "y" * 300, "location": "z" * 100})
         for i in range(24):
             self.store.add_chapter("public", str(i), "c" * 2400)
@@ -551,6 +551,7 @@ class TestWorldReactivityAndLivedTime(MindCase):
 
     def test_picture_surfaces_world_deltas_daylight_and_recent_public_plan_aftermath(self):
         import dataclasses
+
         from agent.context_engine import WeatherSnapshot
 
         weather = WeatherSnapshot(
@@ -1192,7 +1193,7 @@ class TestAfterReview(MindCase):
         from agent import emotions
         self.live(feelings=[{"feeling": "lonely", "level": 0.7, "because": "a quiet sunday", "about": "life", "lasts_hours": 48},
                             {"feeling": "bored", "level": 0.7, "because": "a quiet sunday", "about": "life"}])
-        later = emotions.faded(self.state.get_state().emotions, dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=24))
+        later = emotions.faded(self.state.get_state().emotions, dt.datetime.now(dt.UTC) + dt.timedelta(hours=24))
         self.assertIn("lonely", later)
         self.assertNotIn("bored", later)
         self.assertIn("lasts_hours", __import__("agent.mind", fromlist=["x"]).FORMAT)
@@ -1304,7 +1305,7 @@ class TestAfterReview(MindCase):
 
     def test_execute_image_post_preserves_explicit_pov_for_multi_photo_dump(self):
         from agent import runner
-        from agent.candidates import ActionCandidate, ActionType, DecisionOutcome
+        from agent.candidates import ActionType, DecisionOutcome
         outcome = DecisionOutcome(ActionType.PUBLISH_IMAGE_POST, "pov dump",
                                   {"topic_hint": "alley", "image_kind": "pov", "photos": 2, "post_kind": "own"}, "share")
         with execution_mode("offline"), \
@@ -1512,9 +1513,8 @@ class TestAfterReview(MindCase):
         self.assertEqual(stream_entry["did_details"], [{"type": "post", "text": "PUBLIC-POST-TEXT"}, {"type": "answer_dm"}])
 
     def test_rolling_compaction_triggers_before_stream_overflows(self):
-        from agent.consolidator import MemoryConsolidator
-        from agent.mind_state import COMPACT_STREAM_THRESHOLD
         from agent import runner
+        from agent.mind_state import COMPACT_STREAM_THRESHOLD
         today = __import__("agent.context_engine", fromlist=["x"]).home_now().date().isoformat()
         self.store.mark_compacted("public", today)
         self.store.mark_compacted("operator", today)
@@ -1557,6 +1557,7 @@ class TestAfterReview(MindCase):
 
     def test_like_and_reply_same_notification_does_not_self_abort(self):
         from types import SimpleNamespace
+
         from agent import social_actions as actions
         outcome = SimpleNamespace(
             intent="like",
@@ -1572,6 +1573,7 @@ class TestAfterReview(MindCase):
 
     def test_describe_feed_images_hydrates_live_notification_images(self):
         from types import SimpleNamespace
+
         from agent import mind as mind_mod
         notif = {"reason": "mention", "uri": "at://did:a/app.bsky.feed.post/9", "author": {"handle": "a.bsky.social"}, "record": {"text": "look"}}
         hydrated = {"post": {"uri": notif["uri"], "embed": {"images": [{"fullsize": "https://img/1.jpg"}]}}}

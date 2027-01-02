@@ -10,11 +10,11 @@ import enum
 import re
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
-from .persona import worded
 from .config import config
 from .context_engine import EnvironmentContext
+from .persona import worded
 from .validator import ContentValidator
 
 
@@ -45,7 +45,7 @@ NAMED_BY_HIM = worded("named by him")  # the source of what he pointed at in an 
 class ActionCandidate:
     action: ActionType
     reason: str = ""
-    target_data: Dict[str, Any] = field(default_factory=dict)
+    target_data: dict[str, Any] = field(default_factory=dict)
     intent: str = ""
 
 
@@ -54,11 +54,11 @@ class DecisionOutcome:
     """One action to carry out."""
     selected_action: ActionType
     reason: str
-    target_data: Dict[str, Any]
+    target_data: dict[str, Any]
     intent: str = ""
 
 
-def waits_for_answer(convo: Dict[str, Any], my_did: str, handled: bool) -> bool:
+def waits_for_answer(convo: dict[str, Any], my_did: str, handled: bool) -> bool:
     """Whether the last message of a conversation is theirs and still open.
 
     Opening the chat in the Bluesky app marks it read, so a read message counts too, for as long as
@@ -76,8 +76,8 @@ def waits_for_answer(convo: Dict[str, Any], my_did: str, handled: bool) -> bool:
     return bool(my_did and sender and post_recency({"record": {"createdAt": last.get("sentAt")}}) == "recent")
 
 
-def gather_candidates(context: EnvironmentContext, notifications: List[Dict[str, Any]], dms: List[Dict[str, Any]],
-                      feed_items: List[Dict[str, Any]]) -> Tuple[List[ActionCandidate], Dict[str, Any]]:
+def gather_candidates(context: EnvironmentContext, notifications: list[dict[str, Any]], dms: list[dict[str, Any]],
+                      feed_items: list[dict[str, Any]]) -> tuple[list[ActionCandidate], dict[str, Any]]:
     """(options, feed counts). People talking to her come first, then posts of people she knows, then the rest of her feed."""
     feed, diagnostics = _from_feed(context, feed_items)
     return _from_dms(dms) + _from_notifications(notifications) + feed, diagnostics
@@ -87,10 +87,10 @@ def _my_handle() -> str:
     return (config.bsky_handle or "").lower().lstrip("@")
 
 
-def _from_dms(dms) -> List[ActionCandidate]:
+def _from_dms(dms) -> list[ActionCandidate]:
     from .bsky_client import bsky_client
     from .memory_store import memory_store
-    found: List[ActionCandidate] = []
+    found: list[ActionCandidate] = []
     if not config.allow_dms:
         return found
     my_did = bsky_client.did
@@ -116,14 +116,14 @@ def _from_dms(dms) -> List[ActionCandidate]:
     return found
 
 
-def _from_notifications(notifications) -> List[ActionCandidate]:
+def _from_notifications(notifications) -> list[ActionCandidate]:
     """Unanswered replies, mentions and quotes, each followed by the option to follow its author.
 
     Attempts to instruct her stay possible to answer dryly or ignore, but come last and are never liked or followed.
     """
     from .memory_store import memory_store
-    honest: List[ActionCandidate] = []
-    attempts: List[ActionCandidate] = []
+    honest: list[ActionCandidate] = []
+    attempts: list[ActionCandidate] = []
     follow_offered = set()
     if not config.allow_replies:
         return honest
@@ -176,10 +176,10 @@ def _filter_category(filter_reason) -> str:
             else "injection" if "inject" in lowered else "other")
 
 
-def _from_feed(context, feed_items) -> Tuple[List[ActionCandidate], Dict[str, Any]]:
+def _from_feed(context, feed_items) -> tuple[list[ActionCandidate], dict[str, Any]]:
     from .memory_store import memory_store
-    diagnostics: Dict[str, Any] = {"observed": len(feed_items or []), "eligible": 0, "filtered": 0, "already_replied": 0}
-    others: List[ActionCandidate] = []
+    diagnostics: dict[str, Any] = {"observed": len(feed_items or []), "eligible": 0, "filtered": 0, "already_replied": 0}
+    others: list[ActionCandidate] = []
     for item in feed_items or []:
         if diagnostics["eligible"] >= MAX_FEED_POSTS:
             break
@@ -211,8 +211,8 @@ def _from_feed(context, feed_items) -> Tuple[List[ActionCandidate], Dict[str, An
         source = item.get("source", "feed")
         shown = author.get("handle")
 
-        def option(action, reason, intent="", **extra):
-            return ActionCandidate(action, reason, {**extra, "post": post, "source": source}, intent)
+        def option(action, reason, intent="", _post=post, _source=source, **extra):
+            return ActionCandidate(action, reason, {**extra, "post": _post, "source": _source}, intent)
 
         options = []
         viewer = post.get("viewer") or {}
@@ -241,8 +241,8 @@ def is_notification_candidate(candidate) -> bool:
     return str((getattr(candidate, "target_data", None) or {}).get("source") or "").startswith("notification:")
 
 
-def eligible_candidates(candidates: List[ActionCandidate], context, *, hide_offered: bool = True
-                        ) -> Tuple[List[ActionCandidate], Dict[str, Any]]:
+def eligible_candidates(candidates: list[ActionCandidate], context, *, hide_offered: bool = True
+                        ) -> tuple[list[ActionCandidate], dict[str, Any]]:
     """(options still open, how many were left out and why): not completed, recent, within the caps and not just shown."""
     from .delivery import exclude_completed_candidates
     from .memory_store import memory_store
@@ -250,7 +250,7 @@ def eligible_candidates(candidates: List[ActionCandidate], context, *, hide_offe
     from .runtime import MODE
     likes = memory_store.get_recent_context().get("likes") or []
     rows = exclude_completed_candidates(candidates, [row.get("post_uri") for row in likes if isinstance(row, dict)])
-    excluded: Dict[str, Any] = {"closed_social_candidates_removed": len(candidates) - len(rows)}
+    excluded: dict[str, Any] = {"closed_social_candidates_removed": len(candidates) - len(rows)}
     dated = [(c, candidate_recency(c)) for c in rows]
     excluded["recency_exclusions"] = dict(Counter(status for _, status in dated if status != "recent"))
     reply_actions = {ActionType.REPLY_COMMENT, ActionType.ANSWER_MENTION, ActionType.BROWSE_AND_REPLY}
@@ -279,7 +279,7 @@ def _relative_age(created_at):
     if created is None:
         return ""
     try:
-        seconds = (dt.datetime.now(dt.timezone.utc) - created).total_seconds()
+        seconds = (dt.datetime.now(dt.UTC) - created).total_seconds()
         if seconds < 0:
             return ""
         minutes = int(seconds // 60)
@@ -295,8 +295,8 @@ def _relative_age(created_at):
 
 def read_threads(candidates):
     """The conversations around at most four posts."""
-    from .runtime import MODE
     from .bsky_client import bsky_client
+    from .runtime import MODE
     threads = {}
     # At most four unique thread lookups; direct conversations first. No social writes.
     direct = {ActionType.REPLY_COMMENT, ActionType.ANSWER_MENTION}

@@ -1,11 +1,11 @@
 """Establish isolation before importing modules with persistent singletons."""
-from contextlib import closing
 import os
-from pathlib import Path
 import shutil
 import socket
 import sys
 import tempfile
+from contextlib import closing
+from pathlib import Path
 
 from . import places, version
 

@@ -6,20 +6,19 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from . import languages
-from .persona import NAME, worded
-from .diagnostics import hidden
 from .config import config
 from .context_engine import EnvironmentContext
+from .diagnostics import hidden
 from .llm_transport import parse_json_object
-from .memory_store import memory_store, UserProfile
+from .memory_store import UserProfile, memory_store
 from .notifier import notifier
+from .persona import NAME, worded
 from .private_prompts import NOT_A_TOPIC, private_prompt
 from .validator import ContentValidator
 from .voice import HER_WORDS
-
 
 # Sensitive patterns that prompt the persona to ask her human for guidance
 SENSITIVE_PATTERNS = [
@@ -83,13 +82,13 @@ class PublicWriting:
         )
 
     @staticmethod
-    def _public_mind_moment() -> Dict[str, Any]:
+    def _public_mind_moment() -> dict[str, Any]:
         """Public-safe right_now and open public plans for Bluesky drafts when the mind is on."""
         try:
             from .mind_state import mind_store
             store = mind_store()
             now = store.load().get("right_now") or {}
-            out: Dict[str, Any] = {}
+            out: dict[str, Any] = {}
             if now.get("location") and not now.get("private"):
                 out["right_now"] = {"location": now["location"], "activity": now.get("activity", "")}
             public_plans = [
@@ -108,7 +107,7 @@ class PublicWriting:
             hidden("life", error)
             return {}
 
-    def _public_life(self, context: EnvironmentContext) -> Dict[str, Any]:
+    def _public_life(self, context: EnvironmentContext) -> dict[str, Any]:
         """Her life as strangers may know it: the day so far, where she is and her open public plans."""
         try:
             from .life import journal
@@ -137,13 +136,13 @@ class PublicWriting:
         self,
         intent: str,
         context: EnvironmentContext,
-        topic_hint: Optional[str] = None,
+        topic_hint: str | None = None,
         include_image: bool = False,
         image_kind: str = "unspecified",
         post_kind: str = "thought",
         allow_thread: bool = False,
-        photo_description: Optional[str] = None,
-    ) -> Tuple[str, str]:
+        photo_description: str | None = None,
+    ) -> tuple[str, str]:
         """Generates an original text post."""
         operator = intent.startswith("operator_order")
         from .habits import cadence_habits, weather_already_told, worn_phrases
@@ -258,9 +257,9 @@ class PublicWriting:
         target_text: str,
         context: EnvironmentContext,
         source_context: str = "",
-        media_urls: Optional[List[str]] = None,
+        media_urls: list[str] | None = None,
         idea: str = "",
-    ) -> Tuple[str, str]:
+    ) -> tuple[str, str]:
         """Generates her quote-post thought. ``idea`` is what she wanted to say about it."""
         sys_prompt = self._build_system_prompt(context)
         from .public_boundary import public_data
@@ -303,12 +302,12 @@ class PublicWriting:
         self,
         target_author: str,
         target_text: str,
-        thread_context: Optional[Dict[str, Any]],
+        thread_context: dict[str, Any] | None,
         user_profile: UserProfile,
         context: EnvironmentContext,
         intent: str = "friendly_reply",
         idea: str = "",
-    ) -> Tuple[str, str]:
+    ) -> tuple[str, str]:
         """Generates an in-character reply to a comment or mention. ``idea`` is what she wanted to say."""
         # Check if sensitive escalation to my human is needed
         self.check_sensitive_escalation(target_text, target_author, "Bluesky Reply/Mention")
@@ -324,7 +323,7 @@ class PublicWriting:
         raw_chain = (thread_context or {}).get("chain", []) if thread_context else []
         omitted_middle = len(raw_chain) > 6
         chain_posts = ([raw_chain[0]] + raw_chain[-5:]) if omitted_middle else list(raw_chain)
-        candidate_media_urls: List[str] = []
+        candidate_media_urls: list[str] = []
         for p in reversed(chain_posts):
             for u in p.get("media_urls") or []:
                 if u not in candidate_media_urls:
@@ -448,10 +447,10 @@ class PublicWriting:
 
     def generate_dm_reply(
         self,
-        convo_history: List[Dict[str, Any]],
+        convo_history: list[dict[str, Any]],
         user_profile: UserProfile,
         context: EnvironmentContext,
-    ) -> Tuple[str, str]:
+    ) -> tuple[str, str]:
         """Generates a conversational DM response."""
         latest_msg = convo_history[-1].get("text", "") if convo_history else ""
 
@@ -524,12 +523,12 @@ class PublicWriting:
             plain=True,
         )
 
-    def plan_is_public_safe(self, title: str, place: str, steps: List[Dict[str, Any]]) -> bool:
+    def plan_is_public_safe(self, title: str, place: str, steps: list[dict[str, Any]]) -> bool:
         """Independent check of the part of a plan her public side would see."""
         return self.is_public_safe({"title": title, "place": place,
                                     "steps": [{k: s.get(k) for k in ("when", "what")} for s in steps]})
 
-    def is_public_safe(self, fields: Dict[str, Any], *, allow_adult: bool = False) -> bool:
+    def is_public_safe(self, fields: dict[str, Any], *, allow_adult: bool = False) -> bool:
         """Whether text from her own planning may reach her public side. Anything but a clear yes is a no."""
         prompt = (
             worded("These notes about a fictional adult creator's Fanvue post may become visible to fans. Answer safe=true only if they "

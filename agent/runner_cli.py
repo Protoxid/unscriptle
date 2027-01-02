@@ -6,13 +6,13 @@ import datetime as dt
 import os
 
 from . import local_llm, version
-from .persona import FULL_NAME, NAME, worded
 from .budget_manager import budget_manager
 from .config import config
 from .context_engine import build_environment_context, home_now
 from .generator import generator
 from .memory_store import memory_store
 from .notifier import notifier
+from .persona import FULL_NAME, NAME, worded
 from .tick import run_tick
 from .tick_log import print_header
 from .wakeup import _shown
@@ -73,6 +73,7 @@ def show_status() -> int:
     ident = memory_store.get_identity()
     recent = memory_store.get_recent_context()
     import datetime as _dt
+
     from .context_engine import age_on
     born = _dt.date.fromisoformat(ident["birthday"])
     age = age_on(ident["birthday"], now_home.date())
@@ -101,6 +102,7 @@ def run_preflight() -> int:
     """Zero-spend, read-only live readiness check for configured models and accounts."""
     import json
     import urllib.request
+
     from .bsky_client import bsky_client
 
     failures = 0
@@ -206,8 +208,9 @@ def run_preflight() -> int:
             say("OK" if row["ok"] else "WARN" if row["ok"] is None else comfy_lvl, "comfyui", row["says"])
     else:
         say("WARN", "comfyui", "not set")
-    from .vault import vault
     import os
+
+    from .vault import vault
     has_key = bool(os.environ.get("DATA_ENCRYPTION_KEY", "").strip())
     if vault.enc_file.exists() and not has_key:
         say("FAIL", "vault", "vault.enc exists but DATA_ENCRYPTION_KEY is missing")

@@ -2,10 +2,10 @@
 tests/test_consolidator.py — Unit tests for Nightly Cognitive Memory Consolidation.
 """
 
-import tempfile
 import pathlib
+import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from agent.consolidator import MemoryConsolidator
 from agent.memory_store import memory_store

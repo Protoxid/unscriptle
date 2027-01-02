@@ -364,7 +364,12 @@ class TestComfyWorkflowConversion(unittest.TestCase):
             self.assertNotIn(bad, pov)
 
     def test_multi_word_trigger_extraction_and_deduplication(self):
-        from agent.comfy_engine import _extract_template_trigger, build_comfy_prompt_text, prepare_comfy_prompt, ui_to_api_prompt
+        from agent.comfy_engine import (
+            _extract_template_trigger,
+            build_comfy_prompt_text,
+            prepare_comfy_prompt,
+            ui_to_api_prompt,
+        )
 
         self.assertEqual(_extract_template_trigger("sk99, Example woman, standing by a window"), "sk99, Example woman")
         self.assertEqual(_extract_template_trigger("tok99, portrait at night"), "tok99")
@@ -571,8 +576,8 @@ class TestComfyWorkflowConversion(unittest.TestCase):
             self.assertLessEqual(poll_count["n"], 3)
 
     def test_load_workflow_resolves_relative_path_against_places_home(self):
-        from agent.comfy_engine import load_workflow
         from agent import places
+        from agent.comfy_engine import load_workflow
 
         with tempfile.TemporaryDirectory() as tmp:
             home = pathlib.Path(tmp)
@@ -1475,12 +1480,12 @@ class TestComfyPrimaryFalseFallbackChain(unittest.TestCase):
                 wf_path = self._write_workflow(tmp)
                 engine = ImageEngine(api_key="dummy")
                 engine.reservation_id = f"res-{name}"
-                comfy_replies = self._comfy_success_replies(f"comfy-{name}".encode("utf-8"))
+                comfy_replies = self._comfy_success_replies(f"comfy-{name}".encode())
 
-                def route_urlopen(req, timeout=30):
+                def route_urlopen(req, timeout=30, _comfy=comfy_replies, _kie=make_kie_err):
                     if req.full_url.startswith("http://127.0.0.1:8188"):
-                        return next(comfy_replies)
-                    val = make_kie_err()
+                        return next(_comfy)
+                    val = _kie()
                     if isinstance(val, BaseException):
                         raise val
                     return val
@@ -1493,7 +1498,7 @@ class TestComfyPrimaryFalseFallbackChain(unittest.TestCase):
                      patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
                     img, _, err = engine.generate_image("cup on a table", is_selfie=False, dry_run=False)
 
-                self.assertEqual(img, f"comfy-{name}".encode("utf-8"))
+                self.assertEqual(img, f"comfy-{name}".encode())
                 self.assertIsNone(err)
                 self.assertEqual(engine.last_outcome, "completed")
                 self.assertEqual(engine.last_task_id, "pid-fb")
@@ -1560,9 +1565,9 @@ class TestComfyPrimaryFalseFallbackChain(unittest.TestCase):
                 engine.reservation_id = f"res-ref-{face_in_photo}"
                 comfy_replies = self._comfy_success_replies(b"comfy-ref-fb")
 
-                def route_urlopen(req, timeout=30):
+                def route_urlopen(req, timeout=30, _comfy=comfy_replies):
                     self.assertTrue(req.full_url.startswith("http://127.0.0.1:8188"))
-                    return next(comfy_replies)
+                    return next(_comfy)
 
                 with patch.object(config, "comfyui_primary", False), \
                      patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
@@ -1664,6 +1669,7 @@ class TestComfyPrimaryFalseFallbackChain(unittest.TestCase):
 
     def test_image_prompt_request_dataclass_matches_keyword_args_and_is_frozen(self):
         from dataclasses import FrozenInstanceError
+
         from agent.visual_identity import ImagePromptRequest, build_image_prompt
 
         req = ImagePromptRequest(

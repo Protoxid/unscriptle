@@ -434,8 +434,9 @@ class TestServer(WithStore):
         server.make(self.people, self.port).server_close()
 
     def test_a_second_start_says_that_studio_is_open(self):
-        import studio as package
         import runpy
+
+        import studio as package
         said = io.StringIO()
         at_once = patch("http.server.ThreadingHTTPServer.serve_forever", side_effect=KeyboardInterrupt)  # if it opens after all, it ends at once
         with patch("sys.argv", ["studio.py", "--no-browser", "--port", str(self.port)]), patch("sys.stdout", said), at_once, self.assertRaises(SystemExit) as end:
@@ -527,6 +528,7 @@ class TestServer(WithStore):
     def test_show_memory_key_reaps_subprocess_on_daemon_thread(self):
         import threading
         from unittest.mock import MagicMock
+
         from studio import running
         proc = MagicMock()
         waited = threading.Event()

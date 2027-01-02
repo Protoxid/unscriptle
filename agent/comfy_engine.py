@@ -18,7 +18,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from typing import Dict, List, Optional, Tuple
 
 from . import places
 from .config import PROJECT_ROOT, config
@@ -36,7 +35,7 @@ from .visual_identity import (
     strip_ai_buzzwords,
 )
 
-ASPECT_DIMS: Dict[str, Tuple[int, int]] = {
+ASPECT_DIMS: dict[str, tuple[int, int]] = {
     "3:4": (896, 1152),
     "1:1": (1024, 1024),
     "4:3": (1152, 896),
@@ -46,7 +45,7 @@ ASPECT_DIMS: Dict[str, Tuple[int, int]] = {
     "16:9": (1344, 768),
 }
 
-_WIDGET_KEYS: Dict[str, Tuple[str, ...]] = {
+_WIDGET_KEYS: dict[str, tuple[str, ...]] = {
     "CheckpointLoaderSimple": ("ckpt_name",),
     "UNETLoader": ("unet_name", "weight_dtype"),
     "LoraLoaderModelOnly": ("lora_name", "strength_model"),
@@ -95,7 +94,7 @@ _BODY_IDENTITY_CUE = re.compile(
 )
 _LORA_TYPES = {"LoraLoaderModelOnly", "LoraLoader"}
 _POWER_LORA_TYPE = "Power Lora Loader (rgthree)"
-_RESOLUTION_SELECTOR_ASPECTS: Dict[str, str] = {
+_RESOLUTION_SELECTOR_ASPECTS: dict[str, str] = {
     "3:4": "3:4 (Portrait Standard)",
     "9:16": "9:16 (Portrait Widescreen)",
     "1:1": "1:1 (Square)",
@@ -138,7 +137,7 @@ def _merge_negative_prompt(existing: str, extra: str) -> str:
     """Append deduplicated comma-separated negative terms while preserving existing order."""
     if not (extra or "").strip():
         return existing
-    items: List[str] = []
+    items: list[str] = []
     seen = set()
     for raw in f"{existing or ''}, {extra}".split(","):
         term = raw.strip()
@@ -188,7 +187,7 @@ def _looks_like_api_graph(workflow: dict) -> bool:
     )
 
 
-def _first_upstream_for_type(node: dict, expected_type: str, links_map: Dict[int, list]) -> Optional[list]:
+def _first_upstream_for_type(node: dict, expected_type: str, links_map: dict[int, list]) -> list | None:
     inputs = [inp for inp in (node.get("inputs") or []) if isinstance(inp, dict) and inp.get("link") is not None]
     for inp in inputs:
         if expected_type and str(inp.get("type") or "") == expected_type and int(inp["link"]) in links_map:
@@ -199,7 +198,7 @@ def _first_upstream_for_type(node: dict, expected_type: str, links_map: Dict[int
     return None
 
 
-def _resolve_link(link_ref: list, by_id: Dict[str, dict], links_map: Dict[int, list], depth: int = 0) -> Optional[list]:
+def _resolve_link(link_ref: list, by_id: dict[str, dict], links_map: dict[int, list], depth: int = 0) -> list | None:
     if not isinstance(link_ref, list) or len(link_ref) != 2 or depth > 16:
         return None
     src_id, src_slot = str(link_ref[0]), int(link_ref[1])
@@ -227,7 +226,7 @@ def ui_to_api_prompt(workflow: dict) -> dict:
     if _looks_like_api_graph(workflow):
         return copy.deepcopy(workflow)
 
-    links_map: Dict[int, list] = {}
+    links_map: dict[int, list] = {}
     for entry in workflow.get("links") or []:
         if isinstance(entry, list) and len(entry) >= 4:
             link_id, origin_id, origin_slot = entry[0], entry[1], entry[2]
@@ -236,7 +235,7 @@ def ui_to_api_prompt(workflow: dict) -> dict:
     raw_nodes = [n for n in (workflow.get("nodes") or []) if isinstance(n, dict)]
     by_id = {str(n.get("id")): n for n in raw_nodes}
 
-    api: Dict[str, dict] = {}
+    api: dict[str, dict] = {}
     for node in raw_nodes:
         if node.get("mode") in (2, 4):  # muted / bypassed
             continue
@@ -245,7 +244,7 @@ def ui_to_api_prompt(workflow: dict) -> dict:
         if not class_type or class_type in _UI_ONLY_TYPES:
             continue
 
-        inputs: Dict[str, object] = {}
+        inputs: dict[str, object] = {}
         for inp in node.get("inputs") or []:
             if not isinstance(inp, dict):
                 continue
@@ -265,19 +264,19 @@ def ui_to_api_prompt(workflow: dict) -> dict:
             if class_type == "KSampler":
                 if len(widgets) == 7 and isinstance(widgets[1], str) and widgets[1].lower() in _CONTROL_VALUES:
                     widgets = [widgets[0], *widgets[2:]]
-                for key, val in zip(("seed", "steps", "cfg", "sampler_name", "scheduler", "denoise"), widgets):
+                for key, val in zip(("seed", "steps", "cfg", "sampler_name", "scheduler", "denoise"), widgets, strict=False):
                     inputs.setdefault(key, val)
             elif class_type == "KSamplerAdvanced":
                 if len(widgets) >= 10 and isinstance(widgets[2], str) and widgets[2].lower() in _CONTROL_VALUES:
                     widgets = [widgets[0], widgets[1], *widgets[3:]]
-                for key, val in zip(_WIDGET_KEYS[class_type], widgets):
+                for key, val in zip(_WIDGET_KEYS[class_type], widgets, strict=False):
                     inputs.setdefault(key, val)
             elif class_type == "RandomNoise":
                 if widgets:
                     inputs.setdefault("noise_seed", widgets[0])
             else:
                 keys = _WIDGET_KEYS.get(class_type, ())
-                for key, val in zip(keys, widgets):
+                for key, val in zip(keys, widgets, strict=False):
                     inputs.setdefault(key, val)
 
         api[node_id] = {"class_type": class_type, "inputs": inputs}
@@ -307,7 +306,7 @@ def _extract_template_trigger(text: str) -> str:
     return first
 
 
-def _trace_positive_encode(graph: dict, node_id: str, visited: Optional[set] = None) -> Optional[str]:
+def _trace_positive_encode(graph: dict, node_id: str, visited: set | None = None) -> str | None:
     visited = set() if visited is None else visited
     if node_id in visited or node_id not in graph:
         return None
@@ -326,7 +325,7 @@ def _trace_positive_encode(graph: dict, node_id: str, visited: Optional[set] = N
     return None
 
 
-def _positive_encode_id(graph: dict) -> Optional[str]:
+def _positive_encode_id(graph: dict) -> str | None:
     """The box for the prompt, or None when it cannot be told: a guess could be the negative one, and the old prompt would be drawn."""
     known = False
     for ctype in _SAMPLER_TYPES:
@@ -346,7 +345,7 @@ def _positive_encode_id(graph: dict) -> Optional[str]:
     return boxes[0] if len(boxes) == 1 else None
 
 
-def _trace_negative_encode(graph: dict, node_id: str, visited: Optional[set] = None) -> Optional[str]:
+def _trace_negative_encode(graph: dict, node_id: str, visited: set | None = None) -> str | None:
     visited = set() if visited is None else visited
     if node_id in visited or node_id not in graph:
         return None
@@ -367,7 +366,7 @@ def _trace_negative_encode(graph: dict, node_id: str, visited: Optional[set] = N
     return None
 
 
-def _negative_encode_id(graph: dict) -> Optional[str]:
+def _negative_encode_id(graph: dict) -> str | None:
     """Return a distinct negative CLIPTextEncode node ID, or None if absent or shared with positive."""
     pos_id = _positive_encode_id(graph)
     for ctype in _SAMPLER_TYPES:
@@ -433,7 +432,7 @@ def _character_lora_ids(graph: dict, lora_override: str = "") -> set:
     return non_utility or set(lora_ids)
 
 
-def _parse_lora_strength(raw: str) -> Optional[float]:
+def _parse_lora_strength(raw: str) -> float | None:
     if not raw or not str(raw).strip():
         return None
     try:
@@ -498,10 +497,10 @@ def build_comfy_prompt_text(
     scene_description: str,
     *,
     is_selfie: bool,
-    expression: Optional[str] = None,
-    place: Optional[str] = None,
+    expression: str | None = None,
+    place: str | None = None,
     face_in_photo: bool = True,
-    light: Optional[str] = None,
+    light: str | None = None,
     trigger: str = "",
     body_anchor: str = "",
 ) -> str:
@@ -512,7 +511,7 @@ def build_comfy_prompt_text(
     clean = _strip_leading_trigger(clean, clean_trig)
     looks_natural = format_looks_natural(looks_tail, clean)
 
-    parts: List[str] = []
+    parts: list[str] = []
     use_lora = is_selfie and _needs_character_lora(scene_head, face_in_photo)
     taken_mode = how_taken(clean) if is_selfie else ""
     if use_lora and clean_trig:
@@ -611,13 +610,13 @@ def prepare_comfy_prompt(
     aspect: str = "3:4",
     is_selfie: bool = True,
     face_in_photo: bool = True,
-    use_lora: Optional[bool] = None,
+    use_lora: bool | None = None,
     lora_override: str = "",
     lora_strength_override: str = "",
     trigger_override: str = "",
-    seed: Optional[int] = None,
+    seed: int | None = None,
     negative_extra: str = "",
-) -> Tuple[dict, str]:
+) -> tuple[dict, str]:
     """Return a ready-to-enqueue API graph and the final prompt string used."""
     graph = copy.deepcopy(api_graph)
     pos_id = _positive_encode_id(graph)
@@ -733,7 +732,7 @@ def prepare_comfy_prompt(
     return graph, final_prompt
 
 
-def load_workflow(comfyui_url: str, workflow_ref: str, home: Optional[pathlib.Path] = None) -> Tuple[Optional[dict], str]:
+def load_workflow(comfyui_url: str, workflow_ref: str, home: pathlib.Path | None = None) -> tuple[dict | None, str]:
     """Load a workflow JSON from a local file path or from ComfyUI's userdata workflow library. ``home``: a character's folder, else the one that runs."""
     ref = (workflow_ref or "").strip().strip('"')  # Windows copies a path with quotes around it
     if not ref:
@@ -769,7 +768,7 @@ def _get(url: str, timeout: float = 5):
         return json.loads(answer.read(20_000_000).decode("utf-8"))
 
 
-def _choices(spec) -> Optional[list]:
+def _choices(spec) -> list | None:
     """The values a node offers for one of its fields, in ComfyUI's older or newer way to write them; None when it is no list."""
     if not isinstance(spec, list) or not spec:
         return None
@@ -779,7 +778,7 @@ def _choices(spec) -> Optional[list]:
     return options if isinstance(options, list) else None
 
 
-_LORA_NAME_CACHE: Dict[Tuple[str, str], Tuple[float, str]] = {}
+_LORA_NAME_CACHE: dict[tuple[str, str], tuple[float, str]] = {}
 _LORA_CACHE_TTL = 300.0
 
 
@@ -807,7 +806,7 @@ def _lora_name(url: str, lora: str) -> str:
     return resolved
 
 
-def _misfits(graph: dict, nodes: dict) -> List[str]:
+def _misfits(graph: dict, nodes: dict) -> list[str]:
     """What ComfyUI would refuse in this graph, or what would leave the app without a picture."""
     unknown = sorted({n["class_type"] for n in graph.values() if not nodes.get(n["class_type"])})
     if unknown:
@@ -852,7 +851,7 @@ def _about_lora(graph: dict, lora: str) -> dict:
     return {"ok": True, "says": f"The LoRA {own[0]} is used for the character."}
 
 
-def check(url: str, workflow: str, lora: str = "", home: Optional[pathlib.Path] = None) -> List[dict]:
+def check(url: str, workflow: str, lora: str = "", home: pathlib.Path | None = None) -> list[dict]:
     """Whether photos could be made this way: [{ok, says}], with ok None for a warning. It only asks; nothing is drawn."""
     url = (url or "").strip().rstrip("/")
     if not url:
@@ -882,8 +881,8 @@ def check(url: str, workflow: str, lora: str = "", home: Optional[pathlib.Path] 
     return rows if wrong and about["ok"] else rows + [about]
 
 
-def _pick_output_image(outputs: dict) -> Optional[dict]:
-    temp_pick: Optional[dict] = None
+def _pick_output_image(outputs: dict) -> dict | None:
+    temp_pick: dict | None = None
     for node_out in (outputs or {}).values():
         if not isinstance(node_out, dict):
             continue
@@ -900,8 +899,8 @@ def _pick_output_image(outputs: dict) -> Optional[dict]:
 
 def is_comfyui_available(
     *,
-    base_url: Optional[str] = None,
-    wf_ref: Optional[str] = None,
+    base_url: str | None = None,
+    wf_ref: str | None = None,
     timeout: float = 2.0,
 ) -> bool:
     """Return True when ComfyUI URL/workflow are configured and /system_stats responds HTTP 200."""
@@ -922,11 +921,11 @@ def generate_via_comfyui(
     *,
     aspect: str = "3:4",
     is_selfie: bool = True,
-    place: Optional[str] = None,
-    expression: Optional[str] = None,
+    place: str | None = None,
+    expression: str | None = None,
     face_in_photo: bool = True,
-    light: Optional[str] = None,
-) -> Tuple[Optional[bytes], str, str, str]:
+    light: str | None = None,
+) -> tuple[bytes | None, str, str, str]:
     """Generate an image via local ComfyUI.
 
     Returns ``(image_bytes_or_None, prompt_used, prompt_id, model_label)``.

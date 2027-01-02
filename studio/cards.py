@@ -15,6 +15,7 @@ import struct
 import zipfile
 
 from agent.persona import ADULT
+
 from .store import Refused
 
 LARGEST = 5_000_000  # the words of a card, not its pictures

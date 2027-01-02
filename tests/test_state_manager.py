@@ -3,8 +3,8 @@ tests/test_state_manager.py — her saved state keeps feelings she decided, and 
 """
 
 import json
-import tempfile
 import pathlib
+import tempfile
 import unittest
 
 from agent.state_manager import StateManager

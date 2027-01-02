@@ -13,14 +13,14 @@ from unittest.mock import patch
 
 from agent import memory_index
 from agent.continuity import ContinuityStore
-from agent.mind_state import MindStateStore
 from agent.generator import generator
 from agent.life import LifeJournal
 from agent.memory_index import MemoryIndex, Source, recall_private, recall_public
+from agent.mind_state import MindStateStore
 from agent.operator_channel import OperatorChannel
 from agent.storage import atomic_write_bytes
 
-NOW = dt.datetime(2027, 3, 1, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2027, 3, 1, tzinfo=dt.UTC)
 
 
 def row(text, *, kind="past_day", scope="public", owner="", date="2027-02-01", **extra):

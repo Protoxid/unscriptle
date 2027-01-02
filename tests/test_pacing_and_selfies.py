@@ -1,4 +1,3 @@
-import json
 import unittest
 from unittest.mock import patch
 
@@ -9,8 +8,9 @@ class TestReflectionThrottle(unittest.TestCase):
     def test_reflection_runs_at_most_once_per_interval(self):
         import tempfile
         from pathlib import Path
-        from agent.continuity import ContinuityStore, reflect
+
         from agent.context_engine import build_environment_context
+        from agent.continuity import ContinuityStore, reflect
         from agent.generator import generator
         with tempfile.TemporaryDirectory() as tmp:
             store = ContinuityStore(Path(tmp) / "continuity.json", checkpoint=lambda: None)

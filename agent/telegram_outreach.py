@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import datetime as dt
 import math
-from typing import Any, Dict, Optional
+from typing import Any
 
-from .persona import worded
-from .diagnostics import hidden
 from .config import config
 from .context_engine import home_now
-
+from .diagnostics import hidden
+from .persona import worded
 
 # Fixed factual alert texts. They go to the log and /health, never to Telegram on their own.
 ALERTS = {
@@ -66,8 +65,8 @@ class TelegramOutreach:
     def ask_operator(
         self,
         question: str,
-        context: Optional[str] = None,
-        dry_run: Optional[bool] = None,
+        context: str | None = None,
+        dry_run: bool | None = None,
     ) -> bool:
         """
         In-character inquiry or escalation to the human creator / operator.
@@ -80,8 +79,8 @@ class TelegramOutreach:
     def send_daily_summary(
         self,
         summary_text: str,
-        summary_data: Optional[Dict[str, Any]] = None,
-        dry_run: Optional[bool] = None,
+        summary_data: dict[str, Any] | None = None,
+        dry_run: bool | None = None,
     ) -> bool:
         """
         Sends the end-of-day in-character check-in message to my human.
@@ -106,7 +105,7 @@ class TelegramOutreach:
             return False
         print(f"[Alert] {messages[code]}")
         if not dry:
-            channel.record("alerts",key,{"code":code,"at":dt.datetime.now(dt.timezone.utc).isoformat()})
+            channel.record("alerts",key,{"code":code,"at":dt.datetime.now(dt.UTC).isoformat()})
         return True
 
     @staticmethod
@@ -118,7 +117,7 @@ class TelegramOutreach:
         from .context_engine import parse_utc
         state = channel.load()
         look_at, usual = channel.look_for_him_at(), _usual_wait(state)
-        now_utc = dt.datetime.now(dt.timezone.utc)
+        now_utc = dt.datetime.now(dt.UTC)
         stale_unanswered = []
         for k, v in unanswered_items:
             if v.get("felt_unanswered"):
@@ -162,13 +161,13 @@ class TelegramOutreach:
         channel = OperatorChannel()
         self._feel_silence(context, channel, self._unanswered(channel.load())[0])
 
-    def bond_facts(self, *, just_talked: bool = False) -> Dict[str, Any]:
+    def bond_facts(self, *, just_talked: bool = False) -> dict[str, Any]:
         """When they last wrote and what is possible now. Numbers only, never anything they said."""
         from .budget_manager import budget_manager
         from .mind_state import parse_time
         from .operator_channel import OperatorChannel
         state = OperatorChannel().load()
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         today = home_now().date().isoformat()
 
         def hours(stamp):
@@ -198,7 +197,7 @@ class TelegramOutreach:
                 **({"something_he_told_you_about_is": near[0]} if near and not sent_today else {}),
                 "just_talked": just_talked, "can_message_him": can_message, "can_send_him_photo": can_photo}
 
-    def reach_out(self, context, moment: Dict[str, Any], impulse: str = "", *, just_did: Optional[list] = None) -> bool:
+    def reach_out(self, context, moment: dict[str, Any], impulse: str = "", *, just_did: list | None = None) -> bool:
         """the mind: her private side decides whether she writes to him now, and what."""
         from .generator import generator
         from .operator_channel import OperatorChannel
@@ -230,6 +229,7 @@ class TelegramOutreach:
     def _deliver_outreach(self, context, channel, proposal, can_photo, today, outreach_today) -> bool:
         """Send her own message or photo to him and record it only once it is delivered."""
         import hashlib
+
         from .generator import generator
         outreach_key = f"{today}:{outreach_today + 1}:{hashlib.sha256(proposal['message'].encode('utf-8')).hexdigest()[:10]}"
         previous = getattr(self, "action_identity", "")
@@ -275,7 +275,7 @@ class TelegramOutreach:
         if not sent:
             return False
 
-        now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+        now_iso = dt.datetime.now(dt.UTC).isoformat()
         channel.record(
             "outreach",
             outreach_key,

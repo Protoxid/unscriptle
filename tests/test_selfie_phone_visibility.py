@@ -4,9 +4,6 @@ import re
 import unittest
 from unittest.mock import patch
 
-from agent.image_engine import ImageEngine
-from agent.visual_identity import build_image_prompt
-
 PHONE = re.compile(r"(?i)\b\w*phone\b")
 
 

@@ -1,11 +1,11 @@
 """The words a picture is made from: a plain phone snapshot, with the face and body left to the reference portraits."""
 
 from __future__ import annotations
-from .persona import NAME, worded
 
 import re
 from dataclasses import dataclass
-from typing import Optional, Union
+
+from .persona import NAME, worded
 
 
 @dataclass(frozen=True)
@@ -39,8 +39,8 @@ def shot_for_expression(expression: str, avoid=(), rng=None) -> ShotVariant:
     The smiling references are only used when she is actually smiling; otherwise an unsmiling one is used.
     """
     import random
-    from dataclasses import replace
     import re
+    from dataclasses import replace
     # "no smile", "not smiling", "without a smile" describe an unsmiling face.
     text = re.sub(r"\b(no|not|without|never|un)\s*(a\s+)?(smil\w*|grin\w*|laugh\w*)", "", (expression or "").lower())
     smiling = any(w in text for w in _SMILING)
@@ -57,7 +57,7 @@ def shot_for_expression(expression: str, avoid=(), rng=None) -> ShotVariant:
     return replace(chosen, expression=(expression or "").strip(), angle="")
 
 
-def place_setting(place: Optional[str] = None) -> str:
+def place_setting(place: str | None = None) -> str:
     """Keep place anchoring concise so the image model infers natural local details."""
     from .memory_store import memory_store
     where = (place or "").strip() or memory_store.home_place()
@@ -152,28 +152,28 @@ def format_looks_natural(looks_tail: str, scene_head: str = "") -> str:
 class ImagePromptRequest:
     """Parameters for building an image generation prompt."""
     scene_description: str
-    mood: Optional[str] = None
+    mood: str | None = None
     is_selfie: bool = True
     location_ref: bool = False
-    place: Optional[str] = None
-    shot: Optional[ShotVariant] = None
-    hair: Optional[str] = None
+    place: str | None = None
+    shot: ShotVariant | None = None
+    hair: str | None = None
     face_in_photo: bool = True
-    light: Optional[str] = None
-    include_body_ref: Optional[bool] = None
+    light: str | None = None
+    include_body_ref: bool | None = None
 
 
 def build_image_prompt(
-    scene_description: Union[str, ImagePromptRequest] = "",
-    mood: Optional[str] = None,
+    scene_description: str | ImagePromptRequest = "",
+    mood: str | None = None,
     is_selfie: bool = True,
     location_ref: bool = False,
-    place: Optional[str] = None,
-    shot: Optional[ShotVariant] = None,
-    hair: Optional[str] = None,
+    place: str | None = None,
+    shot: ShotVariant | None = None,
+    hair: str | None = None,
     face_in_photo: bool = True,
-    light: Optional[str] = None,
-    include_body_ref: Optional[bool] = None,
+    light: str | None = None,
+    include_body_ref: bool | None = None,
 ) -> str:
     """
     Synthesizes a short, natural phone-snapshot prompt for the Kie.ai image models.
@@ -220,7 +220,7 @@ def build_image_prompt(
     ).rstrip() + " " + place_setting(req.place)
 
 
-def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref: bool, *, body: bool = True) -> str:
+def _selfie_look(shot: ShotVariant | None, hair: str | None, location_ref: bool, *, body: bool = True) -> str:
     look = ""
     if shot and shot.expression:
         look += f"Expression: {shot.expression}. "
@@ -253,7 +253,7 @@ _COMFY_PHONE_OPTICS = (
 _COMFY_SELFIE_SKIN = "natural unretouched skin texture with visible pores, matte skin"
 
 
-def _phone_picture(light: Optional[str] = None) -> str:
+def _phone_picture(light: str | None = None) -> str:
     lit = strip_ai_buzzwords(light or "")
     if not lit:
         return _PHONE_PICTURE
@@ -328,9 +328,9 @@ def how_taken(scene: str) -> str:
 
 
 def _snapshot_prompt(clean_scene: str, mood_str: str, is_selfie: bool, location_ref: bool,
-                     shot: Optional[ShotVariant] = None, hair: Optional[str] = None,
-                     light: Optional[str] = None, taken_mode: Optional[str] = None,
-                     include_body_ref: Optional[bool] = None) -> str:
+                     shot: ShotVariant | None = None, hair: str | None = None,
+                     light: str | None = None, taken_mode: str | None = None,
+                     include_body_ref: bool | None = None) -> str:
     if is_selfie:
         mode = taken_mode or how_taken(clean_scene)
         shown_scene = _without_phone(clean_scene) if (taken_mode is None and mode == "in hand") else clean_scene
@@ -357,7 +357,7 @@ def _strip_closeup_prefix(text: str) -> str:
 
 
 def _close_up_prompt(clean_scene: str, mood_str: str, location_ref: bool,
-                     light: Optional[str] = None) -> str:
+                     light: str | None = None) -> str:
     """A photo of part of her without her face: her chosen expression and the word selfie would bring the face in."""
     taken_mode = how_taken(clean_scene)
     cleaned = _not_a_selfie(clean_scene)
@@ -438,7 +438,7 @@ def split_scene_scaffolding(text: str) -> list[str]:
     return [part.strip() for part in _SCENE_SCAFFOLDING_RE.split(text) if part and part.strip()]
 
 
-def scene_text_for_privacy(scene_desc: str, scene: Optional[dict] = None) -> str:
+def scene_text_for_privacy(scene_desc: str, scene: dict | None = None) -> str:
     """Assemble scene fields for privacy screening with internal code scaffolding stripped."""
     meta = scene or {}
     return "\n".join(

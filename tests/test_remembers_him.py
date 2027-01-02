@@ -19,7 +19,7 @@ from agent.operator_channel import OperatorChannel
 from agent.runtime import execution_mode
 
 CHAT = {"is_order": False, "action_type": None, "topic_hint": None, "needs_clarification": False}
-UTC = dt.timezone.utc
+UTC = dt.UTC
 
 
 class ChannelCase(unittest.TestCase):

@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-from typing import Any, Dict, Optional
+from typing import Any
 
-from .persona import NAME, worded
 from .bsky_client import bsky_client
 from .budget_manager import budget_manager
 from .candidates import ActionType
@@ -13,6 +12,7 @@ from .config import config
 from .generator import generator
 from .image_engine import image_engine
 from .memory_store import memory_store
+from .persona import NAME, worded
 from .tick_log import log_tick
 
 
@@ -25,7 +25,7 @@ def _record_life(context, text, uri, kind):
         print(f"[Life] Could not record post in life journal: {type(exc).__name__}")
 
 
-def _own_idea(outcome) -> Dict[str, str]:
+def _own_idea(outcome) -> dict[str, str]:
     """What she wanted to say, when her wakeup decision named it."""
     idea = outcome.target_data.get("idea")
     return {"idea": idea} if idea else {}
@@ -82,7 +82,7 @@ def scene_note(scene) -> str:
 def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, image_kind="unspecified",
                              aspect=None, earlier_scenes=(), *, counts_toward_limit: bool = True,
                              ordered: bool = False, purpose: str = "provider completion; estimated tariff",
-                             record_history: bool = True, meta: Optional[Dict[str, Any]] = None,
+                             record_history: bool = True, meta: dict[str, Any] | None = None,
                              gen=None, engine=None, budget=None):
     """Plan, generate and review one photo. Returns (bytes or None, alt_text, status)."""
     gen = gen or generator
@@ -174,7 +174,7 @@ _EARLY_EXIT = object()
 
 def _log_abort(context, is_dry, reason, result_details):
     """Log a NO_ACTION tick for a safety/restraint abort."""
-    now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+    now_iso = dt.datetime.now(dt.UTC).isoformat()
     log_tick({
         "ts": now_iso,
         "local_time": context.local_time_display,
@@ -188,7 +188,7 @@ def _log_abort(context, is_dry, reason, result_details):
 
 
 def _log_draft_unavailable(is_dry, status="draft_unavailable"):
-    log_tick({"ts": dt.datetime.now(dt.timezone.utc).isoformat(), "action": "NO_ACTION", "executed": False, "status": status, "dry_run": is_dry})
+    log_tick({"ts": dt.datetime.now(dt.UTC).isoformat(), "action": "NO_ACTION", "executed": False, "status": status, "dry_run": is_dry})
 
 
 def _execute_no_action(outcome, context, is_dry):
@@ -198,7 +198,7 @@ def _execute_no_action(outcome, context, is_dry):
 
 def _execute_text_post(outcome, context, is_dry):
     executed = False
-    result_details: Dict[str, Any] = {}
+    result_details: dict[str, Any] = {}
     print("\n[Generating Original Text Post...]")
     post_text, model_used = generator.generate_post(outcome.intent, context, topic_hint=outcome.target_data.get("topic_hint"),
                                                     post_kind=outcome.target_data.get("post_kind", "thought"),
@@ -225,7 +225,7 @@ def _execute_text_post(outcome, context, is_dry):
 
 def _execute_image_post(outcome, context, is_dry):
     executed = False
-    result_details: Dict[str, Any] = {}
+    result_details: dict[str, Any] = {}
     # The proposal step decides selfie vs first-person shot; anything else keeps the scene planner's choice.
     raw_kind = outcome.target_data.get("image_kind")
     image_kind = raw_kind if raw_kind in ("selfie", "pov") else "unspecified"
@@ -245,7 +245,7 @@ def _execute_image_post(outcome, context, is_dry):
         if index and not budget_manager.can_generate_image()[0]:
             break
         frame_kind = "pov" if image_kind == "pov" else (image_kind if index == 0 else "unspecified")
-        frame_meta: Dict[str, Any] = {}
+        frame_meta: dict[str, Any] = {}
         img_bytes, alt_text, status = _generate_reviewed_photo(
             seed, context, topic_hint, index, wanted, is_dry,
             image_kind=frame_kind, earlier_scenes=tuple(earlier_scenes),
@@ -307,7 +307,7 @@ def _execute_image_post(outcome, context, is_dry):
 
 def _execute_reply_comment(outcome, context, is_dry, auth_ok):
     executed = False
-    result_details: Dict[str, Any] = {}
+    result_details: dict[str, Any] = {}
     notif = outcome.target_data.get("notification", {})
     author_did = notif.get("author", {}).get("did", "")
     target_author = notif.get("author", {}).get("handle", "user")
@@ -358,7 +358,7 @@ def _execute_reply_comment(outcome, context, is_dry, auth_ok):
     print(f"  Draft Reply ({model_used}): \"{reply_text}\"")
 
     if not reply_text or model_used in ("failed", "fallback"):
-        print(f"  [RESTRAINT ABORT] Could not formulate authentic contextual reply. Remaining silent.")
+        print("  [RESTRAINT ABORT] Could not formulate authentic contextual reply. Remaining silent.")
         status = getattr(generator, "last_discussion_status", "")
         should_retire = (status == "chosen_silence") or (
             not is_dry and bool(target_uri) and memory_store.record_notification_attempt(target_uri) >= 2
@@ -409,7 +409,7 @@ def _execute_reply_comment(outcome, context, is_dry, auth_ok):
 def _execute_dm(outcome, context, is_dry):
     from .vault import vault
     executed = False
-    result_details: Dict[str, Any] = {}
+    result_details: dict[str, Any] = {}
     convo_id = outcome.target_data.get("convo_id", "")
     handle = outcome.target_data.get("handle", "user")
     profile = outcome.target_data.get("profile") or memory_store.get_user_profile(handle)
@@ -453,7 +453,7 @@ def _execute_dm(outcome, context, is_dry):
     print(f"  Draft DM ({model_used}): [private message generated: {len(reply_text)} chars]")
 
     if not reply_text or model_used in ("failed", "fallback", "budget_exceeded"):
-        print(f"  [RESTRAINT ABORT] Could not formulate authentic DM response. Remaining silent.")
+        print("  [RESTRAINT ABORT] Could not formulate authentic DM response. Remaining silent.")
         # Silence she chose closes the message; so do two failed drafts. An outage or an empty budget does not.
         status = getattr(generator, "last_discussion_status", "")
         outage = model_used == "budget_exceeded" or status in ("draft_unavailable", "review_unavailable")
@@ -540,7 +540,7 @@ def _like_along(outcome, uri, cid, author, text) -> None:
 
 def _execute_browse_reply(outcome, context, is_dry):
     executed = False
-    result_details: Dict[str, Any] = {}
+    result_details: dict[str, Any] = {}
     post = outcome.target_data.get("post", {})
     target_author = post.get("author", {}).get("handle", "user")
     author_did = post.get("author", {}).get("did", "")
@@ -575,7 +575,7 @@ def _execute_browse_reply(outcome, context, is_dry):
     print(f"  Draft Reply ({model_used}): \"{reply_text}\"")
 
     if not reply_text or model_used in ("failed", "fallback"):
-        print(f"  [RESTRAINT ABORT] Could not formulate authentic contextual reply to feed. Remaining silent.")
+        print("  [RESTRAINT ABORT] Could not formulate authentic contextual reply to feed. Remaining silent.")
         result_details = {"status": "aborted_generation_failed", "target_uri": target_uri}
         _log_abort(context, is_dry, f"Restraint abort: could not formulate authentic contextual reply to @{target_author}'s post.", result_details)
         return _EARLY_EXIT
@@ -611,7 +611,7 @@ def _execute_browse_reply(outcome, context, is_dry):
 
 def _execute_quote(outcome, context, is_dry):
     executed = False
-    result_details: Dict[str, Any] = {}
+    result_details: dict[str, Any] = {}
     post = outcome.target_data.get("post", {})
     target_author = post.get("author", {}).get("handle", "user")
     target_uri = post.get("uri", "")
@@ -638,7 +638,7 @@ def _execute_quote(outcome, context, is_dry):
     print(f"  Draft Quote ({model_used}): \"{quote_comment}\"")
 
     if not quote_comment or model_used in ("failed", "fallback"):
-        print(f"  [RESTRAINT ABORT] Could not formulate authentic quote commentary. Remaining silent.")
+        print("  [RESTRAINT ABORT] Could not formulate authentic quote commentary. Remaining silent.")
         result_details = {"status": "aborted_generation_failed", "target_uri": target_uri}
         _log_abort(context, is_dry, f"Restraint abort: could not formulate authentic quote commentary on @{target_author}.", result_details)
         return _EARLY_EXIT

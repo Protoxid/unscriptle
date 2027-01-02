@@ -5,16 +5,16 @@ import io
 import unittest
 from unittest.mock import Mock, patch
 
+from agent.candidates import ActionType, gather_candidates, waits_for_answer
 from agent.config import config
 from agent.context_engine import build_environment_context
-from agent.candidates import ActionType, gather_candidates, waits_for_answer
 from agent.runtime import execution_mode
 
 ME, THEM = "did:plc:me", "did:plc:sam"
 
 
 def convo(convo_id="c1", unread=0, hours=1.0, sender=THEM, text="hi, are you there?"):
-    sent = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
+    sent = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=hours)).isoformat().replace("+00:00", "Z")
     return {"id": convo_id, "unreadCount": unread,
             "members": [{"did": ME, "handle": "me.test"}, {"did": THEM, "handle": "sam.test"}],
             "lastMessage": {"id": "m-" + convo_id, "text": text, "sender": {"did": sender}, "sentAt": sent}}
@@ -75,8 +75,8 @@ class TestWaitsForAnswer(unittest.TestCase):
         self.assertEqual(self.offered[0].target_data["sent_at"], waiting["lastMessage"]["sentAt"])
 
     def test_operator_order_also_finds_it(self):
-        from agent.notifier import OperatorNotifier
         from agent.generator import generator
+        from agent.notifier import OperatorNotifier
         notifier = OperatorNotifier()
         with execution_mode("offline"), patch("agent.bsky_client.bsky_client") as client, patch("agent.memory_store.memory_store") as memory, \
              patch.object(generator, "generate_dm_reply", return_value=("hey", "m")), patch.object(notifier, "report_to_operator"), \

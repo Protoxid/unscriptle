@@ -1,7 +1,6 @@
 """Each character lives in a folder of its own, apart from the program's code and from every other character."""
 import contextlib
 import io
-import json
 import os
 import pathlib
 import subprocess

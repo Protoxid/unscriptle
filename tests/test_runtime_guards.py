@@ -1,9 +1,10 @@
-from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch, Mock
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from unittest.mock import patch
+
 from agent.budget_manager import BudgetManager
 from agent.config import config
 from agent.generator import ContentGenerator
@@ -123,7 +124,8 @@ class TestRuntimeGuards(unittest.TestCase):
         from agent.tick_log import _has_consecutive_model_unavailable
         with patch.object(runner_mod, "TICK_LOG_FILE", log_file):
             self.assertTrue(_has_consecutive_model_unavailable(3))
-        import contextlib, io
+        import contextlib
+        import io
         with patch.object(notifier, "send_telegram_message", return_value=True) as send, \
              contextlib.redirect_stdout(io.StringIO()) as log:
             self.assertTrue(notifier.operational_alert("model_unavailable", dry_run=True))

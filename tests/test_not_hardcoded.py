@@ -93,7 +93,7 @@ class TestSpendingDay(unittest.TestCase):
         return BudgetManager(file)
 
     def at(self, year, month, day):
-        return patch.object(ce, "home_now", return_value=dt.datetime(year, month, day, 20, tzinfo=dt.timezone.utc))
+        return patch.object(ce, "home_now", return_value=dt.datetime(year, month, day, 20, tzinfo=dt.UTC))
 
     def test_the_spending_day_follows_her_home(self):
         with self.at(2026, 12, 23):
@@ -214,6 +214,7 @@ class TestPersonaFile(unittest.TestCase):
 
     def test_no_character_comfy_trigger_is_hardcoded_in_code(self):
         import ast
+
         from agent.comfy_engine import build_comfy_prompt_text
 
         comfy_tree = ast.parse((ROOT / "agent" / "comfy_engine.py").read_text(encoding="utf-8"))

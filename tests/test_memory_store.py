@@ -1,14 +1,14 @@
-import json
 """
 tests/test_memory_store.py — Unit tests for the Persistent Memory Store.
 """
 
+import json
+import pathlib
 import shutil
 import tempfile
 import unittest
-import pathlib
 
-from agent.memory_store import MemoryStore, UserProfile
+from agent.memory_store import MemoryStore
 
 
 class TestMemoryStore(unittest.TestCase):
@@ -98,8 +98,9 @@ class TestMemoryStore(unittest.TestCase):
         self.assertTrue(self.store.has_replied_to_notification(another_notif))
 
     def test_naive_iso_timestamps_do_not_crash_recency_checks(self):
-        import datetime as dt, json
-        naive = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).isoformat()
+        import datetime as dt
+        import json
+        naive = dt.datetime.now(dt.UTC).replace(tzinfo=None).isoformat()
         data = {
             "posts": [{"text": "hi", "created_at": naive}],
             "replies": [{"target_handle": "a.bsky.social", "created_at": naive}],
@@ -134,8 +135,9 @@ class TestMemoryStore(unittest.TestCase):
         self.assertEqual(len(prof.history), 6)  # rolling cap of 6, zero JSON corruption or lost lock
 
     def test_telegram_outbox_append_uses_file_lock(self):
-        from unittest.mock import patch
         import contextlib
+        from unittest.mock import patch
+
         from agent import telegram_transport
         locked = []
 

@@ -2,8 +2,8 @@ import datetime as dt
 import unittest
 from unittest.mock import patch
 
-from agent.recency import post_recency, candidate_recency, MAX_POST_AGE
 from agent.candidates import ActionCandidate, ActionType
+from agent.recency import MAX_POST_AGE, candidate_recency, post_recency
 
 
 def post(when, uri="at://test/post/fresh"):
@@ -13,10 +13,10 @@ def post(when, uri="at://test/post/fresh"):
 class TestRecency(unittest.TestCase):
     def test_operator_reply_skips_old_notifications_and_feed(self):
         from agent.bsky_client import bsky_client
-        from agent.notifier import OperatorNotifier
         from agent.context_engine import build_environment_context
+        from agent.notifier import OperatorNotifier
         notifier = OperatorNotifier()
-        old = post(dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc))
+        old = post(dt.datetime(2020, 1, 1, tzinfo=dt.UTC))
         old["reason"] = "reply"
         with patch.object(bsky_client, "ensure_session"), patch.object(bsky_client, "list_notifications", return_value=[old]), patch.object(bsky_client, "get_discovery_feed", return_value=[{"post": old}]), patch.object(bsky_client, "publish_reply") as send, patch("agent.generator.generator.generate_reply") as draft, patch.object(notifier, "send_telegram_message"):
             result = notifier.execute_operator_directive({"action_type": "BROWSE_AND_REPLY"}, build_environment_context(), dry_run=True)
@@ -25,7 +25,7 @@ class TestRecency(unittest.TestCase):
         send.assert_not_called()
 
     def test_age_boundary_uses_authored_date(self):
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         self.assertEqual(post_recency(post(now - MAX_POST_AGE), now), "recent")
         old = post(now - MAX_POST_AGE - dt.timedelta(microseconds=1))
         old["indexedAt"] = now.isoformat()
@@ -33,7 +33,7 @@ class TestRecency(unittest.TestCase):
         self.assertEqual(post_recency(old, now), "stale")
 
     def test_invalid_dates_fail_closed(self):
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         for value in (None, "", "bad", "2026-10-30T12:00:00", 42):
             self.assertEqual(post_recency({"record": {"createdAt": value}}, now), "unknown_date")
         for value in (None, [], "broken"):
@@ -43,8 +43,8 @@ class TestRecency(unittest.TestCase):
         self.assertEqual(post_recency(post(offset), now), "recent")
 
     def test_new_turn_in_old_thread_is_eligible(self):
-        target = post(dt.datetime.now(dt.timezone.utc))
-        target["record"]["reply"] = {"root": post(dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc))}
+        target = post(dt.datetime.now(dt.UTC))
+        target["record"]["reply"] = {"root": post(dt.datetime(2020, 1, 1, tzinfo=dt.UTC))}
         for action in (ActionType.REPLY_COMMENT, ActionType.ANSWER_MENTION):
             self.assertEqual(candidate_recency(ActionCandidate(action, "", {"notification": target})), "recent")
         for action in (ActionType.ANSWER_DM, ActionType.PUBLISH_TEXT_POST, ActionType.NO_ACTION):
@@ -57,9 +57,9 @@ class TestRecency(unittest.TestCase):
             client.search_posts("movement")
         params = get.call_args.args[1]
         self.assertEqual(params["sort"], "latest")
-        self.assertLess(abs((dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(params["since"].replace("Z", "+00:00")) - MAX_POST_AGE).total_seconds()), 5)
-        old = post(dt.datetime(2020, 1, 1, tzinfo=dt.timezone.utc), "old")
-        fresh = post(dt.datetime.now(dt.timezone.utc))
+        self.assertLess(abs((dt.datetime.now(dt.UTC) - dt.datetime.fromisoformat(params["since"].replace("Z", "+00:00")) - MAX_POST_AGE).total_seconds()), 5)
+        old = post(dt.datetime(2020, 1, 1, tzinfo=dt.UTC), "old")
+        fresh = post(dt.datetime.now(dt.UTC))
         with patch.object(client, "get_timeline", return_value=[{"post": old}, {"post": fresh}]), patch.object(client, "search_posts", return_value=[old]):
             self.assertEqual([x["post"]["uri"] for x in client.get_discovery_feed(limit=1, topics=["movement"])], [fresh["uri"]])
         with patch.object(client, "get_timeline", return_value=[{"post": old}]), patch.object(client, "search_posts", return_value=[old]):

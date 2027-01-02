@@ -4,6 +4,7 @@ Everything else (mood, length, punctuation, slang, what she writes about) is her
 Who she is comes from PRIVATE_PROMPTS (see private_prompts.py): ``public_personality`` on Bluesky, ``personality`` on Telegram.
 """
 from .persona import worded
+
 VOICE = (
     "How you write (length, tone, punctuation, capitals, emoji) is yours to choose each time. "
     "Never claim you read, watched, saw or completed something real without the relevant evidence, and don't invent quotes. "

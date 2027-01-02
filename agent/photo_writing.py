@@ -6,17 +6,25 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from . import sealed
-from .persona import NAME, worded
-from .diagnostics import hidden
 from .config import config
+from .diagnostics import hidden
 from .llm_transport import _encode_review_image_data_url, parse_json_object
 from .memory_store import memory_store
+from .persona import NAME, worded
 from .private_writing import _directive_history
 from .public_writing import _current_age
-from .visual_identity import CLOTHES_LOOK_PREFIX, LOOKS, _without_phone, has_face_cue, how_taken, is_body_closeup_without_face, strip_ai_buzzwords
+from .visual_identity import (
+    CLOTHES_LOOK_PREFIX,
+    LOOKS,
+    _without_phone,
+    has_face_cue,
+    how_taken,
+    is_body_closeup_without_face,
+    strip_ai_buzzwords,
+)
 
 
 def _home_matches_reference_rooms(home: str) -> bool:
@@ -65,9 +73,7 @@ def _inferred_no_face(description: str, taken: str, request_text: str = "") -> b
     scene_text = f"{taken} {description}"
     if is_body_closeup_without_face(scene_text):
         return True
-    if request_text and is_body_closeup_without_face(request_text) and not has_face_cue(scene_text):
-        return True
-    return False
+    return bool(request_text and is_body_closeup_without_face(request_text) and not has_face_cue(scene_text))
 
 
 def _saved_looks(private_only: bool) -> dict:
@@ -474,8 +480,8 @@ class PhotoWriting:
         self.last_scene_error = ""
         if not post_text:
             return ""
-        from .continuity import ContinuityStore
         from .context_engine import prompt_context_without_mood
+        from .continuity import ContinuityStore
         fanvue_shoot = bool(allow_adult and not private_only)
         home, locations, today, her_life, saved_looks, now, worn = self._scene_life_context(
             context, private_only=private_only, fanvue_shoot=fanvue_shoot,
@@ -495,7 +501,7 @@ class PhotoWriting:
             payload["where_she_is_now"] = {"location": now["location"], "activity": now.get("activity", "")}
         if worn:
             from .mind import _hours_ago
-            payload["wearing"] = {"what": worn["what"], "since_hours": _hours_ago(worn["since"], datetime.now(timezone.utc))}
+            payload["wearing"] = {"what": worn["what"], "since_hours": _hours_ago(worn["since"], datetime.now(UTC))}
         if image_kind in {"selfie", "pov"}:
             payload["requested_image_kind"] = image_kind
         if image_kind != "pov":
@@ -545,7 +551,7 @@ class PhotoWriting:
         images = [{"type":"text","text":json.dumps({"caption":caption,"intended_scene":review_scene})},
                   {"type":"image_url","image_url":{"url":_encode_review_image_data_url(image_bytes)}}]
         if scene_made.get("is_selfie") and scene_made.get("face_in_photo") is not False:
-            from .image_engine import FRONT_PATH, BODY_PATH
+            from .image_engine import BODY_PATH, FRONT_PATH
             for path in (FRONT_PATH, BODY_PATH):
                 if not path.exists():
                     self.last_review_reason = "missing_reference"

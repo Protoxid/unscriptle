@@ -15,6 +15,7 @@ Nothing here prints, stores or returns any of the compared text, only those cate
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import pathlib
@@ -22,7 +23,6 @@ import re
 import threading
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Optional
 
 from .life import _COMMON
 from .memory_index import _SMALL_WORDS
@@ -46,13 +46,7 @@ _DATE = re.compile(r"(?:19|20)\d\d[-./ ]?[01]\d[-./ ]?[0-3]\d")
 _MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Written with a capital, but nobody's secret.
 _ORDINARY = set(
-    "monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october "
-    "november december christmas easter chuseok seollal seoul korea korean koreans english german germany japan japanese china chinese "
-    "america american europe european france french spain spanish italy italian london paris berlin tokyo asia asian "
-    "bluesky telegram instagram youtube netflix spotify kakao kakaotalk google internet "
-    "single married dating divorced secret private none nothing nobody everything someone something always never sometimes happy lonely "
-    "yes maybe home work money family friends mother father mom dad sister brother boyfriend girlfriend husband wife love life "
-    "she her his him they this that there here when where what who how why with without not and but for from living lives".split())
+    ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "christmas", "easter", "chuseok", "seollal", "seoul", "korea", "korean", "koreans", "english", "german", "germany", "japan", "japanese", "china", "chinese", "america", "american", "europe", "european", "france", "french", "spain", "spanish", "italy", "italian", "london", "paris", "berlin", "tokyo", "asia", "asian", "bluesky", "telegram", "instagram", "youtube", "netflix", "spotify", "kakao", "kakaotalk", "google", "internet", "single", "married", "dating", "divorced", "secret", "private", "none", "nothing", "nobody", "everything", "someone", "something", "always", "never", "sometimes", "happy", "lonely", "yes", "maybe", "home", "work", "money", "family", "friends", "mother", "father", "mom", "dad", "sister", "brother", "boyfriend", "girlfriend", "husband", "wife", "love", "life", "she", "her", "his", "him", "they", "this", "that", "there", "here", "when", "where", "what", "who", "how", "why", "with", "without", "not", "and", "but", "for", "from", "living", "lives"])
 
 
 def _plain(text: str) -> str:
@@ -82,7 +76,7 @@ def _names(text: str) -> set:
     for sentence in _SENTENCE.split(text):
         words = re.findall(r"[^\W\d_]+", sentence)
         like = [_is_name_word(w) for w in words]
-        found.update(w for i, (w, yes) in enumerate(zip(words, like)) if yes and (i or (all(like) and len(words) <= 3)))
+        found.update(w for i, (w, yes) in enumerate(zip(words, like, strict=True)) if yes and (i or (all(like) and len(words) <= 3)))
     return ({w.lower() for w in found} | set(_NAMED_KOREAN.findall(text))) - _ORDINARY
 
 
@@ -175,10 +169,11 @@ def _clear_cache() -> None:
         _COLLECT_CACHE.clear()
 
 
-def _stat_sig(path) -> Optional[tuple]:
-    if not isinstance(path, (str, pathlib.Path)):
-        if not (isinstance(path, os.PathLike) and "Mock" not in type(path).__name__):
-            return None
+def _stat_sig(path) -> tuple | None:
+    if not isinstance(path, (str, pathlib.Path)) and not (
+        isinstance(path, os.PathLike) and "Mock" not in type(path).__name__
+    ):
+        return None
     p = pathlib.Path(path)
     try:
         resolved = str(p.resolve())
@@ -192,6 +187,16 @@ def _stat_sig(path) -> Optional[tuple]:
         return (resolved, None, None, None)
 
 
+@functools.lru_cache(maxsize=128)
+def _handle_pattern(handle: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![a-z0-9_]){re.escape(handle)}(?![a-z0-9_])")
+
+
+@functools.lru_cache(maxsize=128)
+def _chat_id_pattern(chat_id: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\d){re.escape(chat_id)}(?!\d)")
+
+
 def _prepare_records(r: Records) -> _Prepared:
     public_text, private_text = "\n".join(r.public), "\n".join(r.texts)
     public_low = _plain(public_text).lower()
@@ -201,14 +206,14 @@ def _prepare_records(r: Records) -> _Prepared:
     handle_pats = tuple(
         pat
         for h in r.handles
-        for pat in (re.compile(rf"(?<![a-z0-9_]){re.escape(h)}(?![a-z0-9_])"),)
+        for pat in (_handle_pattern(h),)
         if not pat.search(public_low)
     )
     public_capitals = set(re.findall(r"[^\W\d_]+", _plain(public_text)))
     chat_id_pats = tuple(
         pat
         for cid in r.chat_ids
-        for pat in (re.compile(rf"(?<!\d){re.escape(cid)}(?!\d)"),)
+        for pat in (_chat_id_pattern(cid),)
         if not pat.search(public_text)
     )
     known_numbers = _numbers(private_text) - _numbers(public_text)

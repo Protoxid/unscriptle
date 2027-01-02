@@ -1,5 +1,6 @@
 """Every character Studio can open. Each has a folder of its own, so none of them mixes with the code or with another."""
 from agent import places, sealed
+
 from .store import Refused, Store
 
 INSIDE = "."  # the one loose in the program's folder, from before characters had their own; never a folder's name

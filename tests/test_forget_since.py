@@ -11,7 +11,7 @@ from agent.mind_state import MindStateStore
 from agent.operator_channel import OperatorChannel
 from agent.state_manager import StateManager
 
-CUT = dt.datetime(2026, 12, 21, 15, 22, tzinfo=dt.timezone.utc)
+CUT = dt.datetime(2026, 12, 21, 15, 22, tzinfo=dt.UTC)
 BEFORE = "2026-12-21T15:21:00+00:00"
 AFTER = "2026-12-21T15:30:00+00:00"
 
@@ -105,8 +105,8 @@ class ForgetSinceTest(unittest.TestCase):
 
     def test_a_feeling_from_before_stays_after_a_new_one_restamps_it_by_fading(self):
         from agent.emotions import apply_appraisal
-        morning = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.timezone.utc)
-        tonight = dt.datetime(2026, 12, 21, 16, 0, tzinfo=dt.timezone.utc)
+        morning = dt.datetime(2026, 12, 21, 9, 0, tzinfo=dt.UTC)
+        tonight = dt.datetime(2026, 12, 21, 16, 0, tzinfo=dt.UTC)
         emotions = apply_appraisal({}, {"calm": {"level": 0.9, "lasts_hours": 48}}, "a slow morning", "public", now=morning)
         emotions = apply_appraisal(emotions, {"hurt": 0.8}, "the line", "private", now=tonight)
         self.assertEqual(emotions["calm"]["at"], tonight.isoformat())  # fading moved it; when she felt it did not
@@ -144,6 +144,7 @@ class ForgetSinceTest(unittest.TestCase):
 
     def test_her_life_journal_since_goes_and_her_life_choices_stay(self):
         from unittest.mock import patch
+
         from agent import life as life_module
         journal = life_module.LifeJournal(self.dir / "life.json")
         with patch.object(life_module, "_utc_now", return_value=BEFORE):
@@ -167,11 +168,12 @@ class ForgetSinceTest(unittest.TestCase):
 
     def test_summaries_written_since_go(self):
         from unittest.mock import patch
+
         from agent import mind_state
         store = MindStateStore(self.dir / "mind_state.json")
-        with patch.object(mind_state, "_now", return_value=dt.datetime(2026, 12, 21, 15, 0, tzinfo=dt.timezone.utc)):
+        with patch.object(mind_state, "_now", return_value=dt.datetime(2026, 12, 21, 15, 0, tzinfo=dt.UTC)):
             store.add_chapter("operator", "old week", "before")
-        with patch.object(mind_state, "_now", return_value=dt.datetime(2026, 12, 21, 16, 0, tzinfo=dt.timezone.utc)):
+        with patch.object(mind_state, "_now", return_value=dt.datetime(2026, 12, 21, 16, 0, tzinfo=dt.UTC)):
             store.add_chapter("operator", "this week", "tonight")
             store.add_chapter("public", "this week", "tonight")
         store._change(lambda d: d["operator_chapters"].insert(0, {"period": "legacy", "summary": "no time"}))

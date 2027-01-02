@@ -2,16 +2,18 @@ import contextlib
 import datetime as dt
 import io
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
-from agent.operator_channel import OperatorChannel
-from agent.notifier import OperatorNotifier
-from agent.generator import generator
-from agent.context_engine import build_environment_context
-from agent.runtime import execution_mode
+
 from agent.config import config
+from agent.context_engine import build_environment_context
+from agent.generator import generator
+from agent.notifier import OperatorNotifier
+from agent.operator_channel import OperatorChannel
+from agent.runtime import execution_mode
+
 
 class TestOperatorChannel(unittest.TestCase):
     def test_selfie_authorization_carries_runtime_capability_and_image_type(self):
@@ -38,8 +40,8 @@ class TestOperatorChannel(unittest.TestCase):
 
     def test_explicit_selfie_reaches_image_pipeline_and_receipt(self):
         from agent.bsky_client import bsky_client
-        from agent.image_engine import image_engine
         from agent.budget_manager import budget_manager
+        from agent.image_engine import image_engine
         generator.last_scene={"is_selfie":True}
         with patch.object(bsky_client,"ensure_session"), \
              patch.object(generator,"generate_post",return_value=("a quiet frame","mock")), \
@@ -58,15 +60,18 @@ class TestOperatorChannel(unittest.TestCase):
 
     def setUp(self):
         from agent.memory_store import memory_store
-        self.temp=tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self._orig_ctx=memory_store.recent_context_file
         memory_store.recent_context_file=Path(self.temp.name)/"recent_context.json"
         memory_store.recent_context_file.write_text("{}",encoding="utf-8")
         self.addCleanup(setattr,memory_store,"recent_context_file",self._orig_ctx)
         self.channel=OperatorChannel(Path(self.temp.name)/"operator.json",persist=lambda:None)
         self.patch=patch("agent.operator_channel.OperatorChannel",return_value=self.channel)
-        self.patch.start(); self.addCleanup(self.patch.stop)
-        self.notifier=OperatorNotifier(); self.context=build_environment_context()
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.notifier = OperatorNotifier()
+        self.context = build_environment_context()
     def test_casual_mentions_never_use_keyword_execution(self):
         for message in ("i liked that selfie", "don't publish a post", "what if you wrote a post?", "someone said '/photo a portrait'"):
             with patch.object(generator,"_call_llm",return_value=('{"mode":"chat"}',"mock")) as call:
@@ -78,7 +83,8 @@ class TestOperatorChannel(unittest.TestCase):
                     '{"mode":"execute","action_type":"PUBLISH_TEXT_POST","confidence":1,"authorization_quote":"fabricated request"}'):
             with patch.object(generator,"_call_llm",return_value=(raw,"mock")):
                 result=generator.parse_operator_directive("publish this thought")
-                self.assertFalse(result["is_order"]); self.assertTrue(result["needs_clarification"])
+                self.assertFalse(result["is_order"])
+                self.assertTrue(result["needs_clarification"])
     def test_natural_explicit_request_can_execute(self):
         message="please publish this thought on bluesky"
         answer={"mode":"execute","action_type":"PUBLISH_TEXT_POST","confidence":.99,"authorization_quote":message}
@@ -132,7 +138,8 @@ class TestOperatorChannel(unittest.TestCase):
              patch("agent.continuity.learn_interaction"), patch("agent.delivery.checkpoint"):
             self.assertEqual(self.notifier.process_operator_inbox(self.context), 1)
         download.assert_called_once_with("FILE")
-        parse.assert_not_called(); execute.assert_not_called()
+        parse.assert_not_called()
+        execute.assert_not_called()
         heard = draft.call_args.args[0]
         self.assertIn("a grey cat asleep on a sofa", heard)
         self.assertFalse(draft.call_args.kwargs["directive"]["is_order"])
@@ -164,19 +171,24 @@ class TestOperatorChannel(unittest.TestCase):
     def test_failed_ack_reuses_frozen_reply_and_does_not_execute(self):
         item={"update_id":10,"text":"private request"}
         first=self.run_inbox([item],sent=False)
-        self.assertEqual(first[0],0); first[3].assert_not_called()
+        self.assertEqual(first[0], 0)
+        first[3].assert_not_called()
         second=self.run_inbox([item])
-        second[1].assert_not_called(); second[3].assert_called_once()
+        second[1].assert_not_called()
+        second[3].assert_called_once()
         self.assertEqual(first[2].call_args.args[0],second[2].call_args.args[0])
     def test_completed_command_not_reexecuted_after_restart(self):
         item={"update_id":11,"text":"private request"}
         self.run_inbox([item])
         replay=self.run_inbox([item])
-        replay[1].assert_not_called(); replay[2].assert_not_called(); replay[3].assert_not_called()
+        replay[1].assert_not_called()
+        replay[2].assert_not_called()
+        replay[3].assert_not_called()
     def test_interrupted_command_is_held_and_can_be_resolved_without_retry(self):
         self.channel.update("12",inbound="secret",reply="ack",ack_sent=True,stage="running",directive={"is_order":True})
         result=self.run_inbox([{"update_id":12,"text":"secret"}])
-        result[3].assert_not_called(); result[5].assert_called_once()
+        result[3].assert_not_called()
+        result[5].assert_called_once()
         self.channel.resolve("12","verified delivery receipt")
         result=self.run_inbox([{"update_id":12,"text":"secret"}])
         result[3].assert_not_called()
@@ -187,7 +199,8 @@ class TestOperatorChannel(unittest.TestCase):
         self.run_inbox([item])[3].assert_not_called()
     def test_unavailable_bluesky_keeps_private_response_but_blocks_action(self):
         result=self.run_inbox([{"update_id":14,"text":"private request"}],actions=False)
-        result[2].assert_called_once(); result[3].assert_not_called()
+        result[2].assert_called_once()
+        result[3].assert_not_called()
         self.assertFalse(result[1].call_args.kwargs["directive"]["execution_available"])
     def test_operator_learning_stays_in_operator_scope(self):
         result=self.run_inbox([{"update_id":15,"text":"private preference"}])
@@ -208,11 +221,12 @@ class TestOperatorChannel(unittest.TestCase):
         with patch.object(generator,"generate_daily_report") as report, patch.object(self.notifier,"send_telegram_message",return_value=True) as send:
             self.assertFalse(self.notifier.bond_facts()["can_message_him"])
             self.assertTrue(self.notifier.operational_alert("authentication_failed"))
-            report.assert_not_called(); send.assert_not_called()
+            report.assert_not_called()
+            send.assert_not_called()
         self.assertEqual([v["code"] for v in self.channel.load()["alerts"].values()],["authentication_failed"])
     def test_no_like_success_without_receipt(self):
         from agent.bsky_client import bsky_client
-        with patch.object(bsky_client,"ensure_session"),patch.object(bsky_client,"get_discovery_feed",return_value=[{"post":{"uri":"at://test","cid":"cid","record":{"createdAt":dt.datetime.now(dt.timezone.utc).isoformat()}}}]),patch.object(bsky_client,"like_post",return_value={}),patch.object(self.notifier,"send_telegram_message") as send:
+        with patch.object(bsky_client,"ensure_session"),patch.object(bsky_client,"get_discovery_feed",return_value=[{"post":{"uri":"at://test","cid":"cid","record":{"createdAt":dt.datetime.now(dt.UTC).isoformat()}}}]),patch.object(bsky_client,"like_post",return_value={}),patch.object(self.notifier,"send_telegram_message") as send:
             result=self.notifier.execute_operator_directive({"action_type":"BROWSE_AND_LIKE"},self.context,dry_run=True)
         self.assertFalse(result["success"])
         self.assertIn("not confirmed", send.call_args.args[0])  # he hears that it failed, never "done"
@@ -220,7 +234,7 @@ class TestOperatorChannel(unittest.TestCase):
     def pending_reply(self):
         self.channel.update("10",inbound="reply to someone else's post",reply="shall i choose?",
             directive={"needs_clarification":True,"pending_action":"BROWSE_AND_REPLY"},
-            stage="done",ack_sent=True,created_at=dt.datetime.now(dt.timezone.utc).isoformat())
+            stage="done",ack_sent=True,created_at=dt.datetime.now(dt.UTC).isoformat())
 
     def test_delegated_choice_continues_only_exact_pending_action(self):
         self.pending_reply()
@@ -238,7 +252,7 @@ class TestOperatorChannel(unittest.TestCase):
 
     def test_expired_completed_or_intervening_chat_cannot_be_continued(self):
         self.pending_reply()
-        self.channel.update("10",created_at=(dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=2)).isoformat())
+        self.channel.update("10",created_at=(dt.datetime.now(dt.UTC)-dt.timedelta(days=2)).isoformat())
         self.assertIsNone(self.channel.pending_request())
         self.pending_reply()
         self.channel.update("11",stage="done",ack_sent=True,directive={"is_order":False},inbound="never mind")
@@ -316,7 +330,7 @@ class TestOperatorChannel(unittest.TestCase):
             directive=d1,
             stage="done",
             ack_sent=True,
-            created_at=dt.datetime.now(dt.timezone.utc).isoformat(),
+            created_at=dt.datetime.now(dt.UTC).isoformat(),
         )
         pending=self.channel.pending_request()
         self.assertIsNotNone(pending)
@@ -340,8 +354,8 @@ class TestOperatorChannel(unittest.TestCase):
 
     def test_operator_multi_photo_directive_generates_and_publishes_multiple_images(self):
         from agent.bsky_client import bsky_client
-        from agent.image_engine import image_engine
         from agent.budget_manager import budget_manager
+        from agent.image_engine import image_engine
         msg = "Make a post about your last trip and attach a few photos from there"
         raw_over = json.dumps({
             "mode": "execute",
@@ -394,7 +408,7 @@ class TestOperatorChannel(unittest.TestCase):
             directive=d1,
             stage="done",
             ack_sent=True,
-            created_at=dt.datetime.now(dt.timezone.utc).isoformat(),
+            created_at=dt.datetime.now(dt.UTC).isoformat(),
         )
         follow = "Just post them"
         reply_json = json.dumps({
@@ -479,11 +493,11 @@ class TestOperatorChannel(unittest.TestCase):
         self.assertIsNone(generator.last_scene["expression"])
 
     def test_a_private_photo_is_a_paid_picture_and_one_try(self):
-        from agent.image_engine import image_engine
         from agent.budget_manager import budget_manager
+        from agent.image_engine import image_engine
         for outcome, released in (("rejected", 1), ("uncertain", 0)):  # money that may have been spent stays booked
-            def refuse(*args, **kwargs):
-                image_engine.last_outcome = outcome
+            def refuse(*args, _outcome=outcome, **kwargs):
+                image_engine.last_outcome = _outcome
                 return None, "p", "refused"
             with patch.object(budget_manager, "can_generate_image", return_value=(True, "")), \
                  patch.object(budget_manager, "reserve", return_value="res") as reserve, \
@@ -495,8 +509,8 @@ class TestOperatorChannel(unittest.TestCase):
             self.assertEqual((reserve.call_args.args[0], reserve.call_args.kwargs["provider"]), (config.image_price_usd, "kie.ai"))
 
     def test_a_close_up_without_her_face_reaches_the_engine(self):
-        from agent.image_engine import image_engine
         from agent.budget_manager import budget_manager
+        from agent.image_engine import image_engine
         with patch.object(budget_manager, "can_generate_image", return_value=(True, "")), \
              patch.object(budget_manager, "reserve", return_value="res"), \
              patch.object(budget_manager, "release"), \
@@ -509,8 +523,8 @@ class TestOperatorChannel(unittest.TestCase):
 
     def test_send_private_photo_delivers_only_to_telegram_never_bluesky(self):
         from agent.bsky_client import bsky_client
-        from agent.image_engine import image_engine
         from agent.budget_manager import budget_manager
+        from agent.image_engine import image_engine
 
         slash_dir = generator.parse_operator_directive("/private_photo bathroom mirror selfie")
         self.assertTrue(slash_dir["is_order"])
@@ -557,9 +571,10 @@ class TestOperatorChannel(unittest.TestCase):
 
 class TestHistoryTimes(unittest.TestCase):
     def test_past_messages_say_how_long_ago_they_were(self):
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
+
         from agent.operator_channel import ago
-        now = datetime.now(timezone.utc)
+        now = datetime.now(dt.UTC)
         self.assertEqual(ago((now - timedelta(seconds=20)).isoformat(), now), "just now")
         self.assertEqual(ago((now - timedelta(minutes=2)).isoformat(), now), "2 minutes ago")
         self.assertEqual(ago((now - timedelta(hours=5)).isoformat(), now), "5 hours ago")

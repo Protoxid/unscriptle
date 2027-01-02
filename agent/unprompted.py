@@ -41,7 +41,7 @@ def come_over_her(context, state_manager, generator, now: dt.datetime | None = N
     from .emotions import faded, feeling_name, with_lasts
     from .mind_state import parse_time
     try:
-        now = now or dt.datetime.now(dt.timezone.utc)
+        now = now or dt.datetime.now(dt.UTC)
         state = state_manager.get_state()
         last, before = parse_time(state.unprompted.get("at")), list(state.unprompted.get("before") or [])[-BEFORE:]
         strength = chance((now - last).total_seconds() / 3600) if last else None

@@ -2,21 +2,21 @@
 from __future__ import annotations
 
 import io
-from typing import Callable, Optional, Tuple
+from collections.abc import Callable
 
 
 def compress_jpeg_to_limit(
     image_bytes: bytes,
     target_bytes: int,
     *,
-    hard_limit_bytes: Optional[int] = None,
+    hard_limit_bytes: int | None = None,
     initial_quality: int = 90,
     min_quality: int = 50,
     quality_step: int = 5,
     min_side: int = 320,
     scale_factor: float = 0.85,
-    on_decode_error: Optional[Callable[[BaseException], None]] = None,
-) -> Tuple[Optional[bytes], int, int]:
+    on_decode_error: Callable[[BaseException], None] | None = None,
+) -> tuple[bytes | None, int, int]:
     """Recompress (and downscale if needed) image bytes to JPEG within a byte limit.
 
     Returns ``(jpeg_bytes, width, height)``, or ``(None, 0, 0)`` if the bytes cannot

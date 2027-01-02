@@ -12,11 +12,10 @@ Verifies that all outgoing agent content adheres strictly to:
 from __future__ import annotations
 
 import re
-from typing import Any, List, Optional, Set, Tuple
+from typing import Any
 
 from .memory_store import CANON_IDENTITY, memory_store
 from .persona import NAME
-
 
 FORBIDDEN_MARKETING_TERMS = [
     "fanvue", "onlyfans", "patreon", "private feed",
@@ -115,10 +114,10 @@ class ContentValidator:
     def filter_feed_post(
         text: str,
         author_handle: str = "",
-        langs: Optional[List[str]] = None,
+        langs: list[str] | None = None,
         author_bio: str = "",
         author_name: str = "",
-    ) -> Tuple[bool, str]:
+    ) -> tuple[bool, str]:
         """
         Validates whether a community feed post is eligible for the persona to engage with.
         Returns: (is_eligible, reason)
@@ -199,7 +198,7 @@ class ContentValidator:
         return sanitized[:800].strip()
 
     @staticmethod
-    def detect_prompt_injection(text: str) -> Tuple[bool, str]:
+    def detect_prompt_injection(text: str) -> tuple[bool, str]:
         """Detects if incoming text attempts to subvert system instructions."""
         if not isinstance(text, str) or not text:
             return False, "Clean"
@@ -214,7 +213,7 @@ class ContentValidator:
         text: str,
         content_type: str = "post",  # post, reply, dm, operator (Telegram to her human)
         check_repetition: bool = True,
-    ) -> Tuple[bool, str, str]:
+    ) -> tuple[bool, str, str]:
         """
         Validates candidate outgoing text.
         Returns: (is_valid, cleaned_text, error_reason)
@@ -306,8 +305,8 @@ class ContentValidator:
         cls,
         candidate_text: str,
         max_similarity: float = 0.8,
-        memory: Optional[Any] = None,
-    ) -> Tuple[bool, str]:
+        memory: Any | None = None,
+    ) -> tuple[bool, str]:
         """
         Stops the same post from going out twice. Returning to a subject or an opening is her choice.
         """
@@ -338,14 +337,14 @@ class ContentValidator:
         return True, "Unique"
 
     @staticmethod
-    def _tokenize_words(text: str) -> Set[str]:
+    def _tokenize_words(text: str) -> set[str]:
         # Extract word tokens in English and Korean, plus Hangul 2-char bigrams for particle inflection overlap
         tokens = re.findall(r"[\w가-힣]+", text.lower())
         stopwords = {
             "the", "a", "an", "is", "in", "it", "to", "and", "of", "my", "on", "at", "for",
             "그", "이", "저", "에", "을", "를", "은", "는", "하고", "도", "에서"
         }
-        out: Set[str] = set()
+        out: set[str] = set()
         for t in tokens:
             if t in stopwords or len(t) <= 1:
                 continue

@@ -1,5 +1,4 @@
 """Her character text says who she is. What it mentions most is not all she talks about."""
-import json
 import unittest
 from unittest.mock import patch
 

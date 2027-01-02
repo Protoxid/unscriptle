@@ -1,17 +1,16 @@
 """Explicit operator tools. No outbound network requests or social messages. With more than one persona, add which: --persona NAME"""
 import argparse
-from contextlib import closing
+import contextlib
 import json
-from pathlib import Path
 import sys
+from contextlib import closing
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
-        try:
+        with contextlib.suppress(Exception):
             _stream.reconfigure(encoding="utf-8", errors="replace")
-        except Exception:
-            pass
 
 
 def files(args) -> int:
@@ -92,8 +91,8 @@ def main():
             return 1 if there else 0
         if vault.enc_file.exists() and not vault.load_vault():
             return 1
-        from agent.delivery import Outbox
         from agent.budget_manager import budget_manager
+        from agent.delivery import Outbox
         outbox = Outbox()
         if args.command == "pending":
             from agent.operator_channel import OperatorChannel
@@ -114,8 +113,10 @@ def main():
                               "unconfirmed_deliveries": len(outbox.pending())}))
         elif args.command == "resolve-operator":
             from agent.operator_channel import OperatorChannel
-            try: OperatorChannel().resolve(args.update_id,args.evidence)
-            except ValueError as error: parser.error(str(error))
+            try:
+                OperatorChannel().resolve(args.update_id, args.evidence)
+            except ValueError as error:
+                parser.error(str(error))
             print("Interrupted command closed after review. It will not be repeated.")
         elif args.command == "forget-telegram-chat":
             from agent.delivery import Outbox
@@ -169,8 +170,10 @@ def main():
                 print(json.dumps({"sources":len(data["sources"]), "interpretations":len(data["claims"]),
                                   "quarantined_urls":data.get("quarantined_urls",[])}, indent=2))
             else:
-                try: library.reopen_source(args.url, args.evidence)
-                except ValueError as error: parser.error(str(error))
+                try:
+                    library.reopen_source(args.url, args.evidence)
+                except ValueError as error:
+                    parser.error(str(error))
                 print("Source reopened for fresh retrieval. Prior interpretations retired.")
         elif args.command == "export-work":
             from agent.continuity import ContinuityStore

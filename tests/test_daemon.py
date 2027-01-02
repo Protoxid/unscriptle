@@ -20,7 +20,7 @@ from agent.notifier import OperatorNotifier
 from agent.runtime import execution_mode
 from agent.storage import LockBusy, file_lock
 
-START = dt.datetime(2026, 12, 20, 3, 0, tzinfo=dt.timezone.utc)
+START = dt.datetime(2026, 12, 20, 3, 0, tzinfo=dt.UTC)
 MINUTE = 60
 
 
@@ -98,7 +98,7 @@ class World(unittest.TestCase):
 
     def assertTimes(self, found, expected):
         self.assertEqual(len(found), len(expected), found)
-        for a, b in zip(found, expected):
+        for a, b in zip(found, expected, strict=True):
             self.assertAlmostEqual(a, b, delta=0.6)
 
 
@@ -416,9 +416,8 @@ class TestStart(unittest.TestCase):
         with subprocess.Popen([sys.executable, "-c", code, repo, str(self.root / "runtime")],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as other:
             self.assertEqual(other.stdout.readline().strip(), "held")
-            with self.assertRaises(LockBusy):
-                with file_lock(self.root / "runtime", wait=False):
-                    self.fail("got a lock that is taken")
+            with self.assertRaises(LockBusy), file_lock(self.root / "runtime", wait=False):
+                self.fail("got a lock that is taken")
             other.communicate("\n")
         with file_lock(self.root / "runtime", wait=False):
             pass

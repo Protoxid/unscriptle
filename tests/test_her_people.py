@@ -8,11 +8,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from agent import mind, her_people
+from agent import her_people, mind
 from agent.config import config
 from agent.mind_state import MindStateStore
 
-NOW = dt.datetime(2026, 12, 22, 12, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 22, 12, tzinfo=dt.UTC)
 FRIEND = {"id": None, "name": "Mirae", "who": "old school friend", "between": "easy, a bit out of touch", "lately": "looking for a flat"}
 
 
@@ -217,7 +217,7 @@ class TestChance(WithStore):
 
     def test_her_mind_sees_what_happened(self):
         from agent.context_engine import build_environment_context
-        self.store.take_news([], dt.datetime.now(dt.timezone.utc), "the lift stopped")
+        self.store.take_news([], dt.datetime.now(dt.UTC), "the lift stopped")
         with patch("agent.mind_state.mind_store", return_value=self.store):
             picture, _ = mind.build_picture(build_environment_context(), self.store.load(), [], {}, {})
         self.assertEqual(picture["just_happened"], ["the lift stopped"])
@@ -272,7 +272,7 @@ class TestInHerLife(WithStore):
     def test_her_mind_sees_her_people_and_the_mirror(self):
         from agent.context_engine import build_environment_context
         self.friend()
-        self.store.add_stream({"at": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=3)).isoformat(), "activity": "x", "with": [], "at_home": True})
+        self.store.add_stream({"at": (dt.datetime.now(dt.UTC) - dt.timedelta(days=3)).isoformat(), "activity": "x", "with": [], "at_home": True})
         with patch("agent.mind_state.mind_store", return_value=self.store):
             picture, _ = mind.build_picture(build_environment_context(), self.store.load(), [], {}, {})
         self.assertEqual(picture["her_people"][0]["name"], "Mirae")

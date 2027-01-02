@@ -5,12 +5,11 @@ import json
 import re
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from .diagnostics import hidden
 from .config import config
+from .diagnostics import hidden
 from .media_utils import compress_jpeg_to_limit
-
 
 _TAG_PATTERN = re.compile(r'(?:^|\s)(#([^\s#.,!?:;()\[\]{}"\'<>]+))')
 _URL_PATTERN = re.compile(r'https?://[^\s]+')
@@ -40,7 +39,7 @@ class BskyContent:
             return False
 
     @classmethod
-    def extract_image_urls(cls, post_dict: Dict[str, Any]) -> List[str]:
+    def extract_image_urls(cls, post_dict: dict[str, Any]) -> list[str]:
         """
         Safely extracts hydrated Bluesky CDN image URLs (preferring thumb over fullsize)
         from a post view or quoted embed view.
@@ -51,7 +50,7 @@ class BskyContent:
         if not isinstance(embed, dict):
             return []
 
-        image_lists: List[Any] = []
+        image_lists: list[Any] = []
         if isinstance(embed.get("images"), list):
             image_lists.append(embed["images"])
         if isinstance(embed.get("media", {}).get("images"), list):
@@ -67,7 +66,7 @@ class BskyContent:
                     if isinstance(sub_embed.get("media", {}).get("images"), list):
                         image_lists.append(sub_embed["media"]["images"])
 
-        urls: List[str] = []
+        urls: list[str] = []
         for images in image_lists:
             for img in images:
                 if not isinstance(img, dict):
@@ -80,7 +79,7 @@ class BskyContent:
         return urls
 
     @classmethod
-    def has_attached_images(cls, post_dict: Dict[str, Any]) -> bool:
+    def has_attached_images(cls, post_dict: dict[str, Any]) -> bool:
         """Returns True if a post view or raw notification record contains image embeds."""
         if not isinstance(post_dict, dict):
             return False
@@ -93,7 +92,7 @@ class BskyContent:
                 return True
         return False
 
-    def fetch_post_images(self, urls: List[str], max_images: int = 2) -> List[str]:
+    def fetch_post_images(self, urls: list[str], max_images: int = 2) -> list[str]:
         """
         Downloads up to max_images safe Bluesky CDN images and converts them into
         compact data:image/jpeg;base64 URLs for multimodal vision inspection.
@@ -102,10 +101,11 @@ class BskyContent:
         from .runtime import MODE
         if MODE.get() == "offline" or not urls or max_images <= 0:
             return []
-        from .generator import _encode_review_image_data_url
         import requests
 
-        data_urls: List[str] = []
+        from .generator import _encode_review_image_data_url
+
+        data_urls: list[str] = []
         for url in dict.fromkeys(urls):
             if len(data_urls) >= max_images:
                 break
@@ -140,7 +140,7 @@ class BskyContent:
         return data_urls
 
     @staticmethod
-    def extract_image_alt_texts(post_dict: Dict[str, Any]) -> List[str]:
+    def extract_image_alt_texts(post_dict: dict[str, Any]) -> list[str]:
         """
         Safely extracts user-provided accessibility alt text from image embeds.
         Returns a list of sanitized alt text strings.
@@ -166,7 +166,7 @@ class BskyContent:
         return alt_texts
 
     @classmethod
-    def extract_embed_summary(cls, post_dict: Dict[str, Any]) -> Dict[str, Any]:
+    def extract_embed_summary(cls, post_dict: dict[str, Any]) -> dict[str, Any]:
         """Safely extracts readable quoted-post text and external link-card metadata from a post embed."""
         if not isinstance(post_dict, dict):
             return {}
@@ -175,7 +175,7 @@ class BskyContent:
             return {}
 
         from .validator import ContentValidator
-        summary: Dict[str, Any] = {}
+        summary: dict[str, Any] = {}
 
         rec_container = embed.get("record")
         if isinstance(rec_container, dict):
@@ -208,7 +208,7 @@ class BskyContent:
         return summary
 
     @staticmethod
-    def detect_langs(text: str) -> List[str]:
+    def detect_langs(text: str) -> list[str]:
         """Infers Bluesky language tags from outgoing text without mislabeling single-language posts."""
         from .languages import tags
         return tags(text)
@@ -222,7 +222,7 @@ class BskyContent:
         return url
 
     @staticmethod
-    def parse_facets(text: str) -> List[Dict[str, Any]]:
+    def parse_facets(text: str) -> list[dict[str, Any]]:
         """Parses hashtags and URLs, formatting them as AT Protocol facets with UTF-8 byte offsets."""
         facets = []
         # 1. Hashtags (ATProto maxGraphemes=64, maxLength=640 bytes)
@@ -260,7 +260,7 @@ class BskyContent:
         facets.sort(key=lambda f: f["index"]["byteStart"])
         return facets
 
-    def build_facets(self, text: str) -> List[Dict[str, Any]]:
+    def build_facets(self, text: str) -> list[dict[str, Any]]:
         """Builds hashtag, link, and @mention facets (DID resolution skipped when offline or dry-run)."""
         facets = self.parse_facets(text)
         from .runtime import MODE
@@ -300,7 +300,7 @@ class BskyContent:
             on_decode_error=lambda error: hidden("pictures", error),
         )
 
-    def upload_image_blob(self, image_bytes: bytes) -> Optional[Dict[str, Any]]:
+    def upload_image_blob(self, image_bytes: bytes) -> dict[str, Any] | None:
         """Compresses image to <950KB JPEG and uploads blob via com.atproto.repo.uploadBlob."""
         from .runtime import may_publish
         if self.dry_run or not may_publish():

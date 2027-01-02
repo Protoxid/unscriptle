@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, Dict
+from typing import Any
 
-from .persona import worded
 from .candidates import NAMED_BY_HIM, ActionCandidate, ActionType, eligible_candidates, gather_candidates
 from .config import config
 from .delivery import exclude_completed_candidates
+from .persona import worded
 
 MAX_NAMED = 3
 _POST_LINK = re.compile(r"bsky\.app/profile/([^/\s]+)/post/([a-z0-9]+)", re.I)
@@ -84,7 +84,7 @@ def _what_she_sees(words: str, context, client) -> tuple:
     return picture, refs, limits
 
 
-def _in_words(action: Dict[str, Any], notes: list) -> str:
+def _in_words(action: dict[str, Any], notes: list) -> str:
     """One action as a plain fact, such as ``edit profile (bio: ...)``."""
     if "page" in action:
         facts = {k: action["page"].get(k) for k in ("name", "bio", "picture", "banner", "text", "handle")}
@@ -96,14 +96,14 @@ def _in_words(action: Dict[str, Any], notes: list) -> str:
     return action["type"].replace("_", " ") + (f" ({told})" if told else "")
 
 
-def carry_out_order(notifier, words: str, context, dry_run) -> Dict[str, Any]:
+def carry_out_order(notifier, words: str, context, dry_run) -> dict[str, Any]:
     """Do on Bluesky what he told her to, and tell him exactly how it went. ``words`` is his own message."""
     from . import mind, shutdown
     from .bsky_client import bsky_client as client
     from .generator import generator
     from .operator_channel import OperatorChannel
     from .wakeup import _mind_do, _run_her_page
-    result: Dict[str, Any] = {"action_type": "DO_ON_BLUESKY", "success": False}
+    result: dict[str, Any] = {"action_type": "DO_ON_BLUESKY", "success": False}
     identity = str(getattr(notifier, "action_identity", "") or "")
     if not identity.startswith("operator:"):
         identity = "operator:" + identity

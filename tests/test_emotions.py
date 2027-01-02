@@ -9,7 +9,7 @@ from unittest.mock import patch
 from agent import emotions
 from agent.state_manager import StateManager
 
-NOW = dt.datetime(2026, 12, 15, 3, 0, tzinfo=dt.timezone.utc)
+NOW = dt.datetime(2026, 12, 15, 3, 0, tzinfo=dt.UTC)
 
 
 class TestEmotionModel(unittest.TestCase):
@@ -216,7 +216,7 @@ class TestEmotionWiring(unittest.TestCase):
         self.assertIn("happy", self.manager.get_state().emotions)
 
     def test_nuanced_emotions_decay_and_stay_public_safe(self):
-        now = dt.datetime(2026, 12, 15, 3, 0, tzinfo=dt.timezone.utc)
+        now = dt.datetime(2026, 12, 15, 3, 0, tzinfo=dt.UTC)
         for name in ("warm", "amused", "relieved", "restless", "wistful", "grateful"):
             self.assertIn(name, emotions.EMOTIONS)
         state = emotions.apply_appraisal(
@@ -276,6 +276,7 @@ class TestEmotionWiring(unittest.TestCase):
 
     def test_public_system_prompt_uses_fresh_feelings_and_strips_stale_mood(self):
         import dataclasses
+
         from agent.context_engine import build_environment_context
         from agent.generator import ContentGenerator
 
@@ -305,9 +306,9 @@ class TestEmotionWiring(unittest.TestCase):
     def test_mind_live_preserves_safe_public_feeling_when_wants_to_say_is_unsafe(self):
         from agent import mind
         from agent.context_engine import build_environment_context
-        from agent.mind_state import MindStateStore
         from agent.generator import generator
         from agent.life import LifeJournal
+        from agent.mind_state import MindStateStore
 
         root = pathlib.Path(self.tmp.name)
         store = MindStateStore(root / "mind_state.json")
@@ -323,9 +324,7 @@ class TestEmotionWiring(unittest.TestCase):
         }
 
         def _fake_safe(payload):
-            if "feeling" in payload and "PRIVATE" not in json.dumps(payload):
-                return True
-            return False
+            return "feeling" in payload and "PRIVATE" not in json.dumps(payload)
 
         with patch("agent.mind_state.mind_store", return_value=store), \
              patch("agent.life.journal", return_value=life_journal), \
@@ -343,7 +342,7 @@ class TestEmotionWiring(unittest.TestCase):
     def test_korean_feeling_names_are_accepted_and_respect_scope(self):
         self.assertEqual(emotions.feeling_name("설렘"), "설렘")
         self.assertEqual(emotions.feeling_name("조금 답답함"), "조금 답답함")
-        now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.timezone.utc)
+        now = dt.datetime(2026, 12, 18, 12, 0, tzinfo=dt.UTC)
         bag = emotions.apply_appraisal({}, {"설렘": 0.7}, cause="rainy walk", scope="public", now=now)
         bag = emotions.apply_appraisal(bag, {"서운함": 0.8}, cause="quiet chat", scope="private", now=now)
         pub = emotions.describe(bag, scope="public", now=now)

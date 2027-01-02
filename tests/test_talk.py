@@ -1,8 +1,8 @@
 """She talks on Bluesky the way people do: no form for small talk, one more try after a refusal, and her own time for telling him things."""
 
+import contextlib
 import datetime as dt
 import io
-import contextlib
 import json
 import pathlib
 import tempfile
@@ -20,8 +20,8 @@ from agent.runtime import execution_mode
 
 OK = '{"approved":true,"issue":"none"}'
 SOURCE = {"id": "source1", "url": "https://www.unicode.org/faq/korean.html", "text": "Hangul syllables consist of jamo letters.",
-          "partial": False, "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat()}
-UTC = dt.timezone.utc
+          "partial": False, "retrieved_at": dt.datetime.now(dt.UTC).isoformat()}
+UTC = dt.UTC
 
 
 def refused(issue, why="too much like a doctor"):

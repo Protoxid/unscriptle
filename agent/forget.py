@@ -179,7 +179,7 @@ def diary(path, cutoff) -> dict:
     earlier = [i for i, (_, when) in enumerate(times) if when is not None and when < cutoff and i < first_later]
     last_earlier = earlier[-1] if earlier else -1
     kept, gone, unplaced = [], 0, 0
-    for i, (line, (readable, when)) in enumerate(zip(lines, times)):
+    for i, (line, (readable, when)) in enumerate(zip(lines, times, strict=True)):
         if not readable:
             kept.append(line)
         elif (when is not None and when >= cutoff) or (when is None and i > first_later):
@@ -263,7 +263,7 @@ def waiting(queue_file, cutoff) -> int:
         if not isinstance(item, dict):
             return False
         try:
-            sent = dt.datetime.fromtimestamp(int(item["date"]), dt.timezone.utc) if item.get("date") is not None else None
+            sent = dt.datetime.fromtimestamp(int(item["date"]), dt.UTC) if item.get("date") is not None else None
         except (TypeError, ValueError, OverflowError, OSError):
             sent = None
         return (sent is not None and sent >= cutoff) or _since(item.get("first_read_at"), cutoff)

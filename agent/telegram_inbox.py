@@ -1,17 +1,19 @@
 """His waiting messages: each is understood once, answered or carried out, and kept until that is certain."""
 from __future__ import annotations
 
+from datetime import UTC
 
-from .persona import worded
 from . import shutdown
+from .persona import worded
 
 
 def _not_yet(item) -> bool:
     """True while a message she chose to answer later is still before her time."""
-    from datetime import datetime, timezone
+    from datetime import datetime
+
     from .context_engine import parse_utc
     due = parse_utc(item.get("answer_after")) if isinstance(item, dict) else None
-    return due is not None and due > datetime.now(timezone.utc)
+    return due is not None and due > datetime.now(UTC)
 
 
 class TelegramInbox:
@@ -39,11 +41,12 @@ class TelegramInbox:
     @staticmethod
     def _answer_later(read, minutes):
         """She read these and answers at her own time: until then they wait, unread, in the durable queue."""
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
+
         from .delivery import checkpoint
         from .storage import read_json, write_json
         from .vault import vault
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         queue_file = vault.vault_dir / "telegram_inbox.json"
         queue = read_json(queue_file, {})
         for key, heard in read:
@@ -58,8 +61,8 @@ class TelegramInbox:
     def _tell_him_later(self, channel, key, heard, line, his_messages=None):
         """The line she sends when she puts off her answer, once: one that may not have arrived is neither repeated nor
         remembered as said. It is a turn of its own; the answer still to come gets the message's own key."""
-        from datetime import datetime, timezone
-        now = datetime.now(timezone.utc).isoformat()
+        from datetime import datetime
+        now = datetime.now(UTC).isoformat()
         identity = self.action_identity
         self.action_identity = f"{identity}:later:{now}"
         try:
@@ -146,7 +149,8 @@ class TelegramInbox:
         is_dry: bool,
     ):
         """Parse, feel, draft, and durably stage a new operator turn. Returns ``(status, row)``."""
-        from datetime import datetime, timezone
+        from datetime import datetime
+
         from .generator import generator
         from .operator_channel import LIFE_CAPABILITIES
         from .private_writing import ANSWER_LATER, LEFT_UNANSWERED, REACTED
@@ -196,7 +200,7 @@ class TelegramInbox:
             "ack_sent": left,
             **({"left_unanswered": True} if left else {}),
             **({"reacted": reacted} if reacted else {}),
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
             **({"answers": [k for k, _ in waiting]} if waiting else {}),
         }
         if not is_dry:
@@ -274,9 +278,7 @@ class TelegramInbox:
         elif action_type == "LIFE":
             result = {"success": True, "action_type": "LIFE"}
             self.send_telegram_message(self._format_life_answer(directive, is_dry), dry_run=is_dry)
-        elif not actions_available and action_type not in LIFE_CAPABILITIES:
-            result = {"success": False, "action_type": action_type}
-        elif action_type in BLUESKY_ACTIONS and not is_dry and ensure_bluesky is not None and not ensure_bluesky():
+        elif not actions_available and action_type not in LIFE_CAPABILITIES or action_type in BLUESKY_ACTIONS and not is_dry and ensure_bluesky is not None and not ensure_bluesky():
             result = {"success": False, "action_type": action_type}
         else:
             result = self.execute_operator_directive(directive, context, dry_run=is_dry)
@@ -292,6 +294,7 @@ class TelegramInbox:
     def _finalize_operator_turn(self, channel, key: str, row: dict, turn_started: float, is_dry: bool) -> None:
         """Record continuity learning, clear queue state, and record reply latency."""
         import time
+
         from . import diagnostics
 
         if is_dry:
@@ -308,9 +311,10 @@ class TelegramInbox:
     def process_operator_inbox(self, context, dry_run=None, actions_available=True, ensure_bluesky=None):
         """Freeze each response and command stage before sending. Never rerun an interrupted command."""
         import time
-        from .runtime import may_publish
-        from .operator_channel import OperatorChannel
+
         from .bsky_client import bsky_client
+        from .operator_channel import OperatorChannel
+        from .runtime import may_publish
         is_dry = bool(dry_run) or not may_publish()
         channel = OperatorChannel()
         incoming = self.get_operator_messages(dry_run=is_dry)
@@ -421,9 +425,12 @@ class TelegramInbox:
                 applied = []
                 for c in checked_changes(changes):
                     is_pub = not c["private"] and (c["remove"] or generator.is_public_safe({"life_change": [c["what"], c["now"]]}))
-                    if journal().change_life(context.date_display, c["what"], c["now"], private=not is_pub, remove=c["remove"]):
-                        if is_pub and not c["remove"]:
-                            applied.append(c)
+                    if (
+                        journal().change_life(context.date_display, c["what"], c["now"], private=not is_pub, remove=c["remove"])
+                        and is_pub
+                        and not c["remove"]
+                    ):
+                        applied.append(c)
                 if applied:
                     from .notifier import notifier
                     notifier.tell_life_changes(applied)

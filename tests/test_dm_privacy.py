@@ -10,20 +10,18 @@ Verifies:
 
 import io
 import json
-import os
 import pathlib
 import shutil
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 import agent.runner as runner_module
 from agent.bsky_client import bsky_client
 from agent.candidates import ActionCandidate, ActionType
 from agent.generator import generator
 from agent.memory_store import memory_store
-from agent.vault import vault, set_encryption_key_override
+from agent.vault import set_encryption_key_override, vault
 
 
 class TestDmPrivacy(unittest.TestCase):

@@ -13,8 +13,8 @@ from unittest.mock import patch
 from agent import diagnostics, privacy_guard
 from agent.bsky_client import BlueskyClient
 from agent.continuity import ContinuityStore
-from agent.mind_state import MindStateStore
 from agent.life import LifeJournal
+from agent.mind_state import MindStateStore
 from agent.operator_channel import OperatorChannel
 from agent.runtime import execution_mode
 from agent.storage import read_json, write_json

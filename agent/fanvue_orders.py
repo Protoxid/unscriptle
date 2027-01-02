@@ -7,21 +7,21 @@ and reports honestly what succeeded, failed, or is not supported by the API.
 """
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 from .config import config
 from .persona import worded
 from .runtime import may_publish
 
 
-def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, Any]:
+def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> dict[str, Any]:
     """Carry out whatever the operator asked on Fanvue, and report the exact outcome."""
     from . import fanvue_queue, mind, shutdown
     from .generator import generator
     from .operator_channel import OperatorChannel
 
     is_dry = (dry_run if dry_run is not None else config.dry_run) or not may_publish()
-    result: Dict[str, Any] = {"action_type": "DO_ON_FANVUE", "success": False}
+    result: dict[str, Any] = {"action_type": "DO_ON_FANVUE", "success": False}
     if not config.uses_fanvue:
         notifier.report_to_operator(
             context,

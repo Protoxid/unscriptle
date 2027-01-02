@@ -140,7 +140,7 @@ class TestFanvuePKCEAndOAuth(unittest.TestCase):
             self.assertIn(b"code_verifier=pkce-ver", sent)
             raw_env = env_path.read_text(encoding="utf-8")
             self.assertNotIn("ref-1", raw_env)
-            val = [l.split("=", 1)[1] for l in raw_env.splitlines() if l.startswith("FANVUE_REFRESH_TOKEN=")][0]
+            val = [line.split("=", 1)[1] for line in raw_env.splitlines() if line.startswith("FANVUE_REFRESH_TOKEN=")][0]
             self.assertEqual(sealed.unseal_value(val), "ref-1")
 
 
@@ -309,7 +309,7 @@ class TestFanvueQueue(unittest.TestCase):
             fake_gen = MagicMock()
             fake_gen._call_llm.return_value = ("slow morning light before espresso.", "mock")
             fake_note = MagicMock()
-            now1 = dt.datetime(2027, 1, 1, 18, 0, tzinfo=dt.timezone.utc)
+            now1 = dt.datetime(2027, 1, 1, 18, 0, tzinfo=dt.UTC)
 
             with patch.object(config, "fanvue_enabled", True), \
                  patch.object(config, "fanvue_client_id", "c"), \
@@ -364,7 +364,7 @@ class TestFanvueQueue(unittest.TestCase):
             fake_gen = MagicMock()
             fake_gen._call_llm.return_value = ("secret private detail", "mock")
             fake_note = MagicMock()
-            now1 = dt.datetime(2027, 1, 1, 15, 0, tzinfo=dt.timezone.utc)
+            now1 = dt.datetime(2027, 1, 1, 15, 0, tzinfo=dt.UTC)
 
             with patch.object(config, "fanvue_enabled", True), \
                  patch.object(config, "fanvue_client_id", "c"), \
@@ -567,7 +567,7 @@ class TestMindFanvueIntegration(unittest.TestCase):
             fake_gen = MagicMock()
             fake_gen._call_llm.return_value = ("just slipping into something comfy, you up?", "mock")
             fake_note = MagicMock()
-            now1 = dt.datetime(2027, 1, 1, 20, 0, tzinfo=dt.timezone.utc)
+            now1 = dt.datetime(2027, 1, 1, 20, 0, tzinfo=dt.UTC)
 
             with patch.object(config, "fanvue_enabled", True), \
                  patch.object(config, "fanvue_client_id", "c"), \
@@ -681,7 +681,7 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
 
         def fake_comfy(scene_desc, **kwargs):
             comfy_calls.append((scene_desc, kwargs))
-            return (f"img-{len(comfy_calls)}".encode("utf-8"), scene_desc, f"pid-{len(comfy_calls)}", "comfyui:wf")
+            return (f"img-{len(comfy_calls)}".encode(), scene_desc, f"pid-{len(comfy_calls)}", "comfyui:wf")
 
         fake_client = MagicMock()
         fake_client.upload_media.side_effect = ["m-1", "m-2", "m-3"]
@@ -1280,8 +1280,8 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
 
 class TestFanvueReadEndpoints(unittest.TestCase):
     def test_oauth_scopes_include_read_scopes_and_default_port_avoids_studio(self):
-        from agent.fanvue_client import OAUTH_SCOPES
         from agent.config import AgentConfig
+        from agent.fanvue_client import OAUTH_SCOPES
 
         scopes = set(OAUTH_SCOPES.split())
         for expected in ("read:self", "read:media", "read:post", "read:insights"):

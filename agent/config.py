@@ -11,7 +11,6 @@ import math
 import os
 import pathlib
 from dataclasses import dataclass, field
-from typing import List, Optional
 
 from . import local_llm, places, safe_http, sealed
 from .persona import EXISTS, PERSONA, problems
@@ -96,7 +95,7 @@ def _text_model(key: str, default: str) -> str:
     return _get_str(key, local_llm.LOCAL + everywhere if everywhere else default)
 
 
-def _default_custom_feeds() -> List[str]:
+def _default_custom_feeds() -> list[str]:
     raw = os.environ.get("BSKY_CUSTOM_FEEDS", "").strip()
     if raw:
         return [u.strip() for u in raw.split(",") if u.strip().startswith("at://")]
@@ -132,6 +131,9 @@ class AgentConfig:
     local_llm_thinking: bool = field(default_factory=lambda: _get_bool("LOCAL_LLM_THINKING", False))
     local_llm_timeout: int = field(default_factory=lambda: _get_int("LOCAL_LLM_TIMEOUT", 300))  # seconds for one answer; 0 waits as long as it takes
     # Optional OpenRouter cloud defaults (used when OPENROUTER_API_KEY is set and no local/ model is chosen).
+    # _text_model() resolves each role in order: explicit per-role env var -> LOCAL_LLM_MODEL (as local/<id>) ->
+    # default OpenRouter ID below. If a default cloud model ID is unavailable or rotated, set its per-role env var
+    # (or LOCAL_LLM_MODEL for all roles); FALLBACK_TEXT_MODEL handles runtime fallback on OpenRouter errors.
     # Anthropic Claude Haiku 5.5 for nuanced, intelligent persona writing at 20x lower cost than Sonnet 5.5
     primary_text_model: str = field(
         default_factory=lambda: _text_model("PRIMARY_TEXT_MODEL", "anthropic/claude-haiku-5.5")
@@ -150,16 +152,16 @@ class AgentConfig:
     chat_effort: str = field(default_factory=lambda: _get_str("CHAT_EFFORT", "none"))
     # How long her mind thinks about one moment.
     mind_effort: str = field(default_factory=lambda: _get_str("MIND_EFFORT", "low"))
-    # OpenRouter model that plays the fictional people, places, ripples, and chance in her life (cross-family for separation).
+    # OpenRouter model that plays the fictional people, places, ripples, and chance in her life (cross-family for separation; override via PEOPLE_MODEL).
     people_model: str = field(default_factory=lambda: _text_model("PEOPLE_MODEL", "x-ai/grok-4.20"))
     people_every_hours: float = field(default_factory=lambda: _get_float("PEOPLE_EVERY_HOURS", 1.0))
     # How many things happen to her by chance in a day, on average; 0 turns chance off.
     chance_events_per_day: float = field(default_factory=lambda: _get_float("CHANCE_EVENTS_PER_DAY", 2.0))
     # How often a feeling comes over her that nothing brought on, in a day, on average; 0 turns this off.
     unprompted_feelings_per_day: float = field(default_factory=lambda: _get_float("UNPROMPTED_FEELINGS_PER_DAY", 1.0))
-    # OpenRouter model for emotional appraisal and subtext before replying.
+    # OpenRouter model for emotional appraisal and subtext before replying (override via FEELINGS_MODEL).
     feelings_model: str = field(default_factory=lambda: _text_model("FEELINGS_MODEL", "moonshotai/kimi-k3.1-pro"))
-    # OpenRouter model for narrow JSON classifiers (directive parsing, photo-promise check).
+    # OpenRouter model for narrow JSON classifiers (directive parsing, photo-promise check; override via CLASSIFIER_MODEL).
     classifier_model: str = field(default_factory=lambda: _text_model("CLASSIFIER_MODEL", "anthropic/claude-haiku-5.5"))
     # Optional local voice-note transcription via faster-whisper (off by default).
     voice_stt: bool = field(default_factory=lambda: _get_bool("VOICE_STT", False))
@@ -170,7 +172,7 @@ class AgentConfig:
     semantic_memory: bool = field(default_factory=lambda: _get_bool("SEMANTIC_MEMORY", False))
     semantic_memory_model: str = field(default_factory=lambda: _get_str("SEMANTIC_MEMORY_MODEL", "intfloat/multilingual-e5-small"))
     # OpenRouter model for everything written to the operator on Telegram (private side)
-    # and for private photo scenes. Bluesky never uses it.
+    # and for private photo scenes. Bluesky never uses it (override via OPERATOR_TEXT_MODEL).
     operator_text_model: str = field(
         default_factory=lambda: _text_model("OPERATOR_TEXT_MODEL", "moonshotai/kimi-k3.1-pro")
     )
@@ -178,7 +180,7 @@ class AgentConfig:
     openrouter_base_url: str = field(
         default_factory=lambda: _get_str("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
     )
-    # Secondary resilient fallback on OpenRouter
+    # Secondary resilient fallback on OpenRouter (override via FALLBACK_TEXT_MODEL or LOCAL_LLM_MODEL if rotated).
     fallback_text_model: str = field(
         default_factory=lambda: _text_model("FALLBACK_TEXT_MODEL", "deepseek/deepseek-v4.1-flash")
     )
@@ -222,6 +224,7 @@ class AgentConfig:
     fanvue_redirect_uri: str = field(default_factory=lambda: _get_str("FANVUE_REDIRECT_URI", "http://127.0.0.1:8766/callback"))
     # --- the mind: one decision per wakeup; false pauses her own wakeups (Telegram and forced actions keep working) ---
     enable_wakeups: bool = field(default_factory=lambda: _get_bool("ENABLE_WAKEUPS", True))
+    # Default OpenRouter orchestrator for mind wakeups (override via ORCHESTRATOR_MODEL or LOCAL_LLM_MODEL if rotated).
     orchestrator_model: str = field(
         default_factory=lambda: _text_model("ORCHESTRATOR_MODEL", "anthropic/claude-opus-5.6")
     )
@@ -237,6 +240,7 @@ class AgentConfig:
     wakeup_max_telegram_per_day: int = field(default_factory=lambda: _get_int("WAKEUP_MAX_TELEGRAM_PER_DAY", 0))
     wakeup_max_telegram_photos_per_day: int = field(default_factory=lambda: _get_int("WAKEUP_MAX_TELEGRAM_PHOTOS_PER_DAY", 0))
     enable_continuity: bool = field(default_factory=lambda: _get_bool("ENABLE_CONTINUITY", True))
+    # Default OpenRouter vision model for photo review (override via VISION_MODEL or LOCAL_LLM_MODEL if rotated).
     vision_model: str = field(default_factory=lambda: _text_model("VISION_MODEL", "anthropic/claude-haiku-5.5"))
 
     # --- Bluesky Credentials ---
@@ -256,7 +260,7 @@ class AgentConfig:
     )
 
     # --- Discovery ---
-    custom_feed_uris: List[str] = field(default_factory=_default_custom_feeds)
+    custom_feed_uris: list[str] = field(default_factory=_default_custom_feeds)
     enable_custom_feed_discovery: bool = field(
         default_factory=lambda: _get_bool("ENABLE_CUSTOM_FEED_DISCOVERY", True)
     )
@@ -265,7 +269,7 @@ class AgentConfig:
 
     # --- Outbound Operator Communication (Telegram) ---
     # When the persona needs guidance, approval, or unknown facts, she sends a Telegram message
-    telegram_bot_token: Optional[str] = field(
+    telegram_bot_token: str | None = field(
         default_factory=lambda: os.environ.get("TELEGRAM_BOT_TOKEN")
     )
     telegram_chat_id: str = field(
@@ -300,8 +304,8 @@ class AgentConfig:
     observation_days: int = field(default_factory=lambda: _get_int("OBSERVATION_DAYS", 30))
 
     # --- API Keys ---
-    kie_api_key: Optional[str] = field(default_factory=lambda: os.environ.get("KIE_API_KEY") or None)
-    openrouter_api_key: Optional[str] = field(
+    kie_api_key: str | None = field(default_factory=lambda: os.environ.get("KIE_API_KEY") or None)
+    openrouter_api_key: str | None = field(
         default_factory=lambda: os.environ.get("OPENROUTER_API_KEY")
     )
 

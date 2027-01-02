@@ -15,7 +15,6 @@ from agent.bsky_client import BlueskyClient
 from agent.candidates import ActionCandidate, ActionType
 from agent.runtime import execution_mode
 
-
 ME = "did:plc:me"
 PROFILE = {"$type": "app.bsky.actor.profile", "displayName": "Mira", "description": "AI character", "createdAt": "2026-09-05T15:15:14Z",
            "avatar": {"ref": "old"}, "labels": {"$type": "com.atproto.label.defs#selfLabels", "values": [{"val": "bot"}]}, "pinnedPost": {"uri": "at://x", "cid": "c"}}

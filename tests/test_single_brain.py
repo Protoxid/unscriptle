@@ -14,7 +14,7 @@ from agent.runtime import execution_mode
 
 
 def _now():
-    return dt.datetime.now(dt.timezone.utc).isoformat()
+    return dt.datetime.now(dt.UTC).isoformat()
 
 
 def _reply(uri="at://did:plc:a/app.bsky.feed.post/r1", text="i liked this one a lot", handle="someone.bsky.social"):

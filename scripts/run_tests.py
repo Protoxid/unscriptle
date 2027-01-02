@@ -6,11 +6,11 @@
 """
 import argparse
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FOLDERS = ("agent", "studio", "tests", "scripts", "persona.example", ".github", "deploy", "docs")
@@ -39,7 +39,7 @@ def start(modules, folder: Path):
     env.pop("PERSONA_MODE", None)
     env.pop("PERSONA_HOME", None)
     (folder / "data" / "memory").mkdir(parents=True)
-    log = open(folder / "result.txt", "w+", encoding="utf-8")
+    log = open(folder / "result.txt", "w+", encoding="utf-8")  # noqa: SIM115  # closed by caller after process exits
     return subprocess.Popen([sys.executable, "-c", RUN, *(f"tests.{m}" for m in modules)], cwd=folder, env=env, stdout=log, stderr=log), log
 
 

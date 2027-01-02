@@ -1,6 +1,5 @@
 """Spontaneous self-initiated Telegram outreach: privacy, pacing guards, photo safety, and continuity."""
 import contextlib
-import datetime as dt
 import io
 import json
 import pathlib
@@ -16,7 +15,6 @@ from agent.image_engine import image_engine
 from agent.notifier import OperatorNotifier
 from agent.operator_channel import OperatorChannel
 from agent.runtime import execution_mode
-
 
 # She thinks first (tests/test_thoughts_of_him.py), then writes.
 THOUGHT = (json.dumps({"thoughts": ["he comes to mind"], "want": "to tell him"}), "mock")

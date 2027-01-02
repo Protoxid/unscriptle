@@ -69,7 +69,7 @@ def tags(text: str, spoken=None) -> list:
 def foreign(text: str, langs=None, spoken=None) -> str:
     """Why a post is in none of the persona's languages, or "" when it can be read."""
     own = _own(spoken)
-    tagged = [{"kr": "ko"}.get(t, t) for t in (str(l).lower().split("-")[0] for l in langs or [] if isinstance(l, str)) if t]
+    tagged = [{"kr": "ko"}.get(t, t) for t in (str(lang).lower().split("-")[0] for lang in langs or [] if isinstance(lang, str)) if t]
     if tagged and not any(t in own for t in tagged):
         return f"Non-target language in record langs: {langs}"
     read = {s for code in own for s in (LANGUAGES[code]["script"], *LANGUAGES[code].get("also", ()))}

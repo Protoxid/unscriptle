@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import pathlib
 import sys
-from typing import Optional
 
 from . import shutdown
 from .bsky_client import bsky_client
@@ -16,12 +15,12 @@ from .memory_store import memory_store
 from .notifier import notifier
 from .persona import FULL_NAME
 from .tick_log import print_header
-from .wakeup import _mind_background, _run_mind_tick, _run_forced_action, _save_everything
+from .wakeup import _mind_background, _run_forced_action, _run_mind_tick, _save_everything
 
 
 def run_tick(
-    dry_run: Optional[bool] = None,
-    force_action: Optional[str] = None,
+    dry_run: bool | None = None,
+    force_action: str | None = None,
     telegram_only: bool = False,
 ) -> int:
     """One autonomous tick. ``telegram_only`` answers the operator's Telegram messages (and runs the
@@ -71,11 +70,13 @@ def run_tick(
 
     from .vault import vault
     if vault.enc_file.exists():
-        if getattr(vault, "_opened", False) is not True or getattr(vault, "_load_failed", False):
-            if not vault.load_vault():
-                print("[CRITICAL] Existing encrypted vault (vault.enc) could not be decrypted.")
-                print("Stopping execution safely to prevent data loss or state corruption.")
-                return 1
+        if (
+            (getattr(vault, "_opened", False) is not True or getattr(vault, "_load_failed", False))
+            and not vault.load_vault()
+        ):
+            print("[CRITICAL] Existing encrypted vault (vault.enc) could not be decrypted.")
+            print("Stopping execution safely to prevent data loss or state corruption.")
+            return 1
     else:
         vault.load_vault()
 

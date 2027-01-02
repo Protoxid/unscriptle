@@ -13,21 +13,20 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Optional
+from typing import Any
 
-from .persona import worded
 from . import shutdown
-from .config import config, LOGS_DIR
+from .config import LOGS_DIR, config
 from .context_engine import home_now
 from .media_utils import compress_jpeg_to_limit
 from .net_utils import is_pre_connect_error as _never_left
+from .persona import worded
 from .storage import file_lock
-
 
 _MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 
-def _photo_file_id(msg: Dict[str, Any]) -> Optional[str]:
+def _photo_file_id(msg: dict[str, Any]) -> str | None:
     """The file id of a photo (or image file) in a Telegram message: the largest size up to 1600 px."""
     sizes = [p for p in (msg.get("photo") or []) if isinstance(p, dict) and p.get("file_id")]
     if sizes:
@@ -39,7 +38,7 @@ def _photo_file_id(msg: Dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _voice_file_info(msg: Dict[str, Any]) -> tuple[Optional[str], int, str]:
+def _voice_file_info(msg: dict[str, Any]) -> tuple[str | None, int, str]:
     """Return ``(file_id, duration_seconds, suffix)`` for an eligible voice/audio message, else ``(None, 0, '')``."""
     voice = msg.get("voice")
     if isinstance(voice, dict) and voice.get("file_id"):
@@ -85,7 +84,7 @@ _OTHER_CONTENT = {
 }
 
 
-def _other_content(msg: Dict[str, Any]) -> str:
+def _other_content(msg: dict[str, Any]) -> str:
     """A note about anything he sent that she cannot open, or "" (words, pictures and Telegram's own notices)."""
     for kind, name in _OTHER_CONTENT.items():
         sent = msg.get(kind)
@@ -99,7 +98,7 @@ def _other_content(msg: Dict[str, Any]) -> str:
     return ""
 
 
-def _reply_context(msg: Dict[str, Any]) -> str:
+def _reply_context(msg: dict[str, Any]) -> str:
     """Short context note when a Telegram message swipe-replies to an earlier message.
 
     Used strictly as conversational context (``heard``), never for directive authorization.
@@ -123,7 +122,7 @@ def _reply_context(msg: Dict[str, Any]) -> str:
     return worded(f"[Replying to {label}: ⟦{snippet}⟧]")
 
 
-def _edit_queued(queue: Dict[str, Any], message_id, text: str) -> bool:
+def _edit_queued(queue: dict[str, Any], message_id, text: str) -> bool:
     """He changed a message that still waits for her answer: it is answered as it reads now. Had she read it already, she knows what it first said."""
     changed = False
     for item in queue.values():
@@ -141,7 +140,7 @@ def _edit_queued(queue: Dict[str, Any], message_id, text: str) -> bool:
     return changed
 
 
-def _refusal(status: int, body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _refusal(status: int, body: dict[str, Any]) -> dict[str, Any] | None:
     """What Telegram's own error answer means: refused and never delivered, or None when that is not certain (5xx)."""
     if not 400 <= status < 500:
         return None
@@ -166,18 +165,17 @@ class TelegramTransport:
         self.chat_id = config.telegram_chat_id
         self.operator_handle = config.operator_telegram_handle
 
-    def _log_to_outbox(self, entry: Dict[str, Any]) -> None:
+    def _log_to_outbox(self, entry: dict[str, Any]) -> None:
         LOGS_DIR.mkdir(parents=True, exist_ok=True)
-        with file_lock(TELEGRAM_OUTBOX_FILE):
-            with open(TELEGRAM_OUTBOX_FILE, "a", encoding="utf-8") as f:
-                safe = {k:v for k,v in entry.items() if k != "text"}
-                safe["text"] = "[private message to my human]"
-                f.write(json.dumps(safe, ensure_ascii=False) + "\n")
+        with file_lock(TELEGRAM_OUTBOX_FILE), open(TELEGRAM_OUTBOX_FILE, "a", encoding="utf-8") as f:
+            safe = {k:v for k,v in entry.items() if k != "text"}
+            safe["text"] = "[private message to my human]"
+            f.write(json.dumps(safe, ensure_ascii=False) + "\n")
 
     def send_telegram_message(
         self,
         text: str,
-        dry_run: Optional[bool] = None,
+        dry_run: bool | None = None,
     ) -> bool:
         """
         Sends an outbound text message to the human creator on Telegram.
@@ -203,7 +201,7 @@ class TelegramTransport:
         now_home = home_now().strftime("%Y-%m-%d %H:%M:%S %Z")
 
         outbox_entry = {
-            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "timestamp": dt.datetime.now(dt.UTC).isoformat(),
             "local_time": now_home,
             "recipient": "operator",
             "text": text,
@@ -243,7 +241,7 @@ class TelegramTransport:
         self._log_to_outbox(outbox_entry)
         return bool(receipt.get("id"))
 
-    def _post(self, method: str, body: Dict[str, Any]):
+    def _post(self, method: str, body: dict[str, Any]):
         """One request: (receipt, seconds until another try); the wait is None when there is no point or no certainty."""
         from .delivery import NOT_SENT
         token = config.telegram_bot_token or self.bot_token
@@ -272,19 +270,19 @@ class TelegramTransport:
             print(f"[Telegram] Delivery uncertain ({_error_kind(exc)}); private details redacted.")
         return {}, None
 
-    def _deliver(self, method: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    def _deliver(self, method: str, body: dict[str, Any]) -> dict[str, Any]:
         """The receipt, trying again only while it is certain that nothing arrived."""
-        receipt: Dict[str, Any] = {}
+        receipt: dict[str, Any] = {}
         for wait in (*RETRY_WAITS, None):
             receipt, asked = self._post(method, body)
             if asked is None or wait is None or asked > MAX_RETRY_WAIT or shutdown.requested():
                 break
-            shutdown.interruptible(lambda: time.sleep(asked or wait))
+            shutdown.interruptible(lambda _a=asked, _w=wait: time.sleep(_a or _w))
             if shutdown.requested():
                 break
         return receipt
 
-    def _react(self, message_id, emoji: str, dry_run: Optional[bool] = None) -> bool:
+    def _react(self, message_id, emoji: str, dry_run: bool | None = None) -> bool:
         """Put her emoji on his message. Setting the same one again changes nothing, so an uncertain one is simply repeated."""
         from .runtime import may_publish
         self.last_abandoned = self.last_refused = False
@@ -387,7 +385,7 @@ class TelegramTransport:
             over.set()
             sign.join(timeout=1)  # so that no late sign follows her message
 
-    def send_telegram_bubbles(self, text: str, dry_run: Optional[bool] = None, sleep=None) -> bool:
+    def send_telegram_bubbles(self, text: str, dry_run: bool | None = None, sleep=None) -> bool:
         """Send one Telegram message, or several short consecutive bubbles split on || with natural typing pauses.
 
         Every bubble, the first too, is typed first: he sees her typing only once there is something to send.
@@ -419,7 +417,7 @@ class TelegramTransport:
         return all_sent
 
     @staticmethod
-    def _prepare_jpeg_for_telegram(image_bytes: bytes, max_bytes: int = _MAX_PHOTO_BYTES) -> Optional[bytes]:
+    def _prepare_jpeg_for_telegram(image_bytes: bytes, max_bytes: int = _MAX_PHOTO_BYTES) -> bytes | None:
         data, _, _ = compress_jpeg_to_limit(
             image_bytes,
             max_bytes,
@@ -434,14 +432,16 @@ class TelegramTransport:
         self,
         image_bytes: bytes,
         caption: str = "",
-        dry_run: Optional[bool] = None,
+        dry_run: bool | None = None,
     ) -> bool:
         """
         Sends an outbound private photo to the human creator on Telegram via sendPhoto.
         Never publishes to Bluesky; logs only redacted metadata to telegram_outbox.jsonl.
         """
         import hashlib
+
         import requests
+
         from .runtime import may_publish
 
         is_dry = (dry_run if dry_run is not None else config.dry_run) or not may_publish()
@@ -450,7 +450,7 @@ class TelegramTransport:
         now_home = home_now().strftime("%Y-%m-%d %H:%M:%S %Z")
         digest = hashlib.sha256(image_bytes).hexdigest()[:16]
         outbox_entry = {
-            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "timestamp": dt.datetime.now(dt.UTC).isoformat(),
             "local_time": now_home,
             "recipient": "operator",
             "action": "sendPhoto",
@@ -545,7 +545,7 @@ class TelegramTransport:
         except Exception:
             return "failed"
 
-    def get_operator_messages(self, dry_run: Optional[bool] = None) -> list[Dict[str, Any]]:
+    def get_operator_messages(self, dry_run: bool | None = None) -> list[dict[str, Any]]:
         """
         Polls the Telegram Bot API for incoming messages sent by my human.
         Only processes messages matching the operator's chat ID.
@@ -571,7 +571,7 @@ class TelegramTransport:
 
         operator_chat_id = str(config.telegram_chat_id or self.chat_id or "").strip()
 
-        messages: list[Dict[str, Any]] = []
+        messages: list[dict[str, Any]] = []
         edits: list[tuple] = []
         highest_seen = 0
         ignored = 0
@@ -621,16 +621,16 @@ class TelegramTransport:
                         })
                     else:
                         ignored += 1
-        except Exception as e:
+        except Exception:
             print("[OperatorNotifier] Polling failed; details redacted.")
         if ignored:
             # Counts only: workflow logs of a public repository are public.
             print(f"[Telegram Notice] Ignored {ignored} message(s) from unauthorized senders.")
 
         # Queue encrypted messages durably before acknowledging Telegram updates.
-        from .vault import vault
-        from .storage import read_json, write_json
         from .delivery import checkpoint
+        from .storage import read_json, write_json
+        from .vault import vault
         queue_file = vault.vault_dir / "telegram_inbox.json"
         queue = read_json(queue_file, {})
         for item in messages:
@@ -650,7 +650,7 @@ class TelegramTransport:
             self._confirm_telegram_updates(token, highest_seen)
         return list(queue.values())
 
-    def _with_photo(self, text: str, file_id: Optional[str], is_dry: bool) -> str:
+    def _with_photo(self, text: str, file_id: str | None, is_dry: bool) -> str:
         """His message as she takes it in: the words, plus what she sees in a photo he sent."""
         if not file_id:
             return text
@@ -664,7 +664,7 @@ class TelegramTransport:
                 else worded("[He sent you a photo, but it would not open for you.]"))
         return f"{text}\n{note}" if text else note
 
-    def _with_voice(self, text: str, file_id: Optional[str], duration: int = 0, suffix: str = ".ogg", is_dry: bool = False) -> tuple[str, bool]:
+    def _with_voice(self, text: str, file_id: str | None, duration: int = 0, suffix: str = ".ogg", is_dry: bool = False) -> tuple[str, bool]:
         """Transcribe a voice/audio message locally when ``VOICE_STT`` is enabled. Returns ``(updated_text, ok)``."""
         if not file_id or not config.voice_stt or is_dry:
             return text, False
@@ -680,7 +680,7 @@ class TelegramTransport:
         note = worded(f"[He sent you a voice message⟦{dur_note}⟧. What he said: ⟦{transcript}⟧]")
         return (f"{text}\n{note}" if text else note), True
 
-    def _download_telegram_file(self, file_id: str) -> Optional[bytes]:
+    def _download_telegram_file(self, file_id: str) -> bytes | None:
         """Bytes of a file he sent (up to 10 MB), or None."""
         import requests
         token = config.telegram_bot_token or self.bot_token

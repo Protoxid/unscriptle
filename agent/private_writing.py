@@ -7,17 +7,16 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
-from .persona import NAME, worded
 from .config import config
 from .context_engine import EnvironmentContext, prompt_context_without_mood
 from .llm_transport import SPONTANEOUS_INBOUND_MARKER, _encode_review_image_data_url, parse_json_object
 from .memory_store import memory_store
+from .persona import NAME, worded
 from .private_prompts import NOT_A_TOPIC, private_prompt
 from .public_writing import _current_age
 from .validator import validator, without_markers
-
 
 _PUBLICATION_WORDS = re.compile(
     r"(?i)\b(post|posts|posting|publish|upload|share|bluesky|bsky|feed|timeline)\b|올려|게시|포스팅|업로드"
@@ -44,8 +43,8 @@ def _memories_for(query) -> list:
 
     Just the memory itself: ids, sources and scores are bookkeeping.
     """
-    from .operator_channel import ago
     from .continuity import ContinuityStore
+    from .operator_channel import ago
     found = ContinuityStore().context(query, scope="operator", subject="operator", fitting=True)
     try:
         rows = json.loads(found) if isinstance(found, str) else found
@@ -268,9 +267,9 @@ class PrivateWriting:
         She gets her own short note of each moment (``in_short``), not the scene, her thoughts or her posts: whatever is
         written out here comes back in her messages, word for word and whatever he wrote about.
         """
-        from .mind_state import have_on, mind_store
         from .her_people import named
         from .life import journal, not_yet_told
+        from .mind_state import have_on, mind_store
         from .operator_channel import ago
         store = mind_store()
         data = store.load()
@@ -371,7 +370,7 @@ class PrivateWriting:
             + "\nOutput only your message."
         )
 
-    def appraise_operator_message(self, operator_text: str, context) -> Tuple[Dict[str, float], str]:
+    def appraise_operator_message(self, operator_text: str, context) -> tuple[dict[str, float], str]:
         """How his latest Telegram message makes her feel, judged from its content and their history.
 
         Returns ({emotion: 0..1}, short cause in her words), or ({}, "") when unavailable. Receiving a
@@ -474,7 +473,7 @@ class PrivateWriting:
                 return feelings, (because.strip()[:120] if isinstance(because, str) else "")
         return {}, ""
 
-    def appraise_moment(self, events: dict, context) -> List[Tuple[Dict[str, float], str, str]]:
+    def appraise_moment(self, events: dict, context) -> list[tuple[dict[str, float], str, str]]:
         """What, if anything, she feels about what just happened: what she read, what she did, the world, him.
 
         She decides herself, in her own words, knowing how she already feels. Returns
@@ -508,7 +507,7 @@ class PrivateWriting:
             items = parse_json_object(raw).get("feelings") or []
         except (ValueError, TypeError, AttributeError):
             return []
-        grouped: Dict[str, Tuple[Dict[str, object], List[str]]] = {}
+        grouped: dict[str, tuple[dict[str, object], list[str]]] = {}
         for item in items[:4] if isinstance(items, list) else []:
             if not isinstance(item, dict):
                 continue
@@ -530,7 +529,7 @@ class PrivateWriting:
                 causes.append(because.strip()[:120])
         return [(f, "; ".join(c)[:120], scope) for scope, (f, c) in grouped.items() if f]
 
-    def parse_operator_directive(self, operator_text: str) -> Dict[str, Any]:
+    def parse_operator_directive(self, operator_text: str) -> dict[str, Any]:
         """What he orders, if anything. Without a Bluesky account an order for it is talk: she knows she has none, and says so."""
         from .operator_channel import BLUESKY_ACTIONS
         found = self._read_order(operator_text)
@@ -538,7 +537,7 @@ class PrivateWriting:
             return {"is_order": False, "action_type": None, "topic_hint": None, "needs_clarification": False}
         return found
 
-    def _read_order(self, operator_text: str) -> Dict[str, Any]:
+    def _read_order(self, operator_text: str) -> dict[str, Any]:
         """Separate conversation, ambiguity and explicit authorization; never keyword-trigger publishing."""
         quiet = {"is_order": False, "action_type": None, "topic_hint": None, "needs_clarification": False}
         commands = {"/post":"PUBLISH_TEXT_POST", "/photo":"PUBLISH_IMAGE_POST", "/post_image":"PUBLISH_IMAGE_POST",
@@ -678,8 +677,8 @@ class PrivateWriting:
         return {**quiet,"needs_clarification":True}
 
     def generate_operator_reply(self, operator_text, context, directive=None, read_before=None):
-        from .operator_channel import OperatorChannel, ago, capabilities
         from .memory_index import recall_private
+        from .operator_channel import OperatorChannel, ago, capabilities
         from .voice import PRIVATE_TEXTING_VOICE
         directive = directive or {}
         is_operational = bool(directive.get("is_order") or directive.get("needs_clarification"))
@@ -822,9 +821,10 @@ class PrivateWriting:
         except (ValueError, TypeError, AttributeError):
             return False
 
-    def write_life_plan(self, request: str, context, plans: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def write_life_plan(self, request: str, context, plans: list[dict[str, Any]]) -> dict[str, Any] | None:
         """Turn his order into a plan for her own life (private model). None when no usable plan comes back."""
         import datetime as dt
+
         from .context_engine import home_now
         from .life import journal
         from .operator_channel import OperatorChannel
@@ -855,7 +855,7 @@ class PrivateWriting:
             return None
         return {**plan, "public_steps": steps}
 
-    def pick_plan(self, request: str, plans: List[Dict[str, Any]]) -> Optional[str]:
+    def pick_plan(self, request: str, plans: list[dict[str, Any]]) -> str | None:
         """Which open plan he means, as an exact id; None when it is unclear."""
         raw, _ = self._call_operator_llm(
             worded("He called off one of the plans below. Return the id of the one he means, or null when more than one could be meant "
@@ -896,7 +896,7 @@ class PrivateWriting:
             return ""
         return description.strip()[:500] if isinstance(description, str) else ""
 
-    def what_to_look_up(self, request: str) -> List[str]:
+    def what_to_look_up(self, request: str) -> list[str]:
         """The web searches (or links) that answer what he asked, in her choice of words. Empty when none is needed or on failure."""
         from .operator_channel import OperatorChannel
         raw, _ = self._call_operator_llm(
@@ -912,7 +912,7 @@ class PrivateWriting:
             return []
         return [" ".join(q.split())[:300] for q in wanted if isinstance(q, str) and q.strip()][:3] if isinstance(wanted, list) else []
 
-    def tell_what_she_found(self, request: str, found: List[Dict[str, Any]], context) -> str:
+    def tell_what_she_found(self, request: str, found: list[dict[str, Any]], context) -> str:
         """Her answer to him from the pages she found; "" when generation fails."""
         from .operator_channel import OperatorChannel
         from .public_boundary import public_data
@@ -962,8 +962,8 @@ class PrivateWriting:
             return ""
         return clean
 
-    def think_of_him(self, context, moment: Dict[str, Any], impulse: str, facts: Dict[str, Any],
-                     *, just_did: Optional[List[Dict[str, Any]]] = None) -> Optional[Dict[str, Any]]:
+    def think_of_him(self, context, moment: dict[str, Any], impulse: str, facts: dict[str, Any],
+                     *, just_did: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
         """Her train of thought from this moment to him: {"thoughts", "want"}; None when no usable answer comes back.
 
         The writer used to get only the scene and what made her think of him, so her messages described the scene. Here she
@@ -1014,8 +1014,8 @@ class PrivateWriting:
                 return {"thoughts": thoughts, "want": "" if want.lower() in ("null", "none") else want}
         return None
 
-    def draft_outreach(self, context, moment: Dict[str, Any], impulse: str, facts: Dict[str, Any],
-                       *, just_did: Optional[List[Dict[str, Any]]] = None, want: str = "") -> Optional[Dict[str, Any]]:
+    def draft_outreach(self, context, moment: dict[str, Any], impulse: str, facts: dict[str, Any],
+                       *, just_did: list[dict[str, Any]] | None = None, want: str = "") -> dict[str, Any] | None:
         """The message to him that her thinking led to (``want``), or None when she leaves it after all."""
         from .operator_channel import OperatorChannel
         from .voice import PRIVATE_TEXTING_VOICE
@@ -1064,7 +1064,7 @@ class PrivateWriting:
         return self._read_outreach(raw, history, can_photo)[0]
 
     @staticmethod
-    def _read_outreach(raw, recent_history, can_photo) -> Tuple[Optional[Dict[str, Any]], str]:
+    def _read_outreach(raw, recent_history, can_photo) -> tuple[dict[str, Any] | None, str]:
         """Validate her answer about writing to him (raw text or legacy JSON). (None, reason) when nothing should be sent."""
         if not raw or not isinstance(raw, str):
             return None, "unavailable"
@@ -1074,7 +1074,7 @@ class PrivateWriting:
         wants_photo = False
         image_kind = "selfie"
         photo_idea = ""
-        message: Optional[str] = None
+        message: str | None = None
         if text.startswith("{") or text.startswith("```"):
             try:
                 data = parse_json_object(text)
@@ -1127,10 +1127,10 @@ class PrivateWriting:
 
     def generate_daily_report(
         self,
-        summary_data: Dict[str, Any],
+        summary_data: dict[str, Any],
         context: EnvironmentContext,
         is_catchup: bool = False,
-    ) -> Tuple[str, str]:
+    ) -> tuple[str, str]:
         """
         Generates an authentic, in-character end-of-day message to her human
         summarizing what she posted, replied to, liked, and observed that day.

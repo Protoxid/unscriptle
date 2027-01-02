@@ -6,21 +6,18 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from agent import holidays
+from agent import holidays, languages
 from agent.consolidator import MemoryConsolidator
 from agent.context_engine import WeatherSnapshot, build_environment_context, home_now
 from agent.continuity import ContinuityStore, learn_interaction
 from agent.discussion import casual_draft, grounded_draft
-from agent import languages
 from agent.generator import ContentGenerator
-from agent.image_engine import ImageEngine, _load_visual_history, _record_visual_history
 from agent.life import LifeJournal, _annotate_day_for_phase
 from agent.memory_store import MemoryStore, UserProfile
 from agent.public_boundary import BOUNDARY
 from agent.runtime import execution_mode
 from agent.state_manager import StateManager
 from agent.validator import ContentValidator
-from agent.vault import vault
 from agent.voice import OWN_POST_VOICE, VOICE
 
 
@@ -294,7 +291,7 @@ class TestVisualHistoryAndWeather(unittest.TestCase):
                 "is_raining": False,
                 "is_snowing": False,
                 "windspeed_kmh": 4.0,
-                "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "retrieved_at": dt.datetime.now(dt.UTC).isoformat(),
                 "place": "seoul, south korea", "legacy_extra": "ignored",
             }), encoding="utf-8")
             with patch.object(ce, "WEATHER_CACHE_FILE", cache_file):

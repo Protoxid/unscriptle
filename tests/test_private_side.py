@@ -8,9 +8,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from agent import private_prompts
-from agent.mind_state import MindStateStore
 from agent.generator import generator
 from agent.image_engine import image_engine, private_scene_blocked
+from agent.mind_state import MindStateStore
 from agent.operator_channel import CAPABILITIES
 
 
@@ -147,7 +147,7 @@ class TestPrivateSide(unittest.TestCase):
     def test_she_knows_his_local_time_in_private_only(self):
         ctx = type("Ctx", (), {"to_prompt_context": lambda self: "CTX"})()
         with patch.dict("os.environ", {"OPERATOR_TIMEZONE": "UTC"}), \
-             patch("zoneinfo.ZoneInfo", return_value=dt.timezone.utc), \
+             patch("zoneinfo.ZoneInfo", return_value=dt.UTC), \
              patch("agent.continuity.ContinuityStore.context", return_value=""):
             self.assertRegex(generator._build_private_system_prompt(ctx), r"His local time right now: \d\d:\d\d \(\w+\)")
             self.assertNotIn("His local time", generator._build_system_prompt(ctx))
@@ -419,8 +419,9 @@ class TestTelegramTexting(unittest.TestCase):
 class TestOperatorModelRoom(unittest.TestCase):
     def test_operator_model_gets_room_and_fallback_keeps_the_original_limit(self):
         from unittest.mock import patch
+
         from agent.config import config
-        from agent.generator import generator, OPERATOR_MODEL_MIN_TOKENS
+        from agent.generator import OPERATOR_MODEL_MIN_TOKENS, generator
         with patch.object(config, "operator_text_model", "aion-labs/aion-3.5"), \
              patch.object(generator, "_call_llm", side_effect=[(None, "failed"), ("ok", "haiku")]) as call:
             self.assertEqual(generator._call_operator_llm("s", "u", max_tokens=120), ("ok", "haiku"))

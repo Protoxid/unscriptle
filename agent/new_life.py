@@ -26,7 +26,7 @@ def begin(vault) -> str:
     for path in found:
         if path.exists():
             return path.name
-    (vault.vault_dir / "begun.json").write_text(json.dumps({"begun": dt.datetime.now(dt.timezone.utc).isoformat()}), encoding="utf-8")
+    (vault.vault_dir / "begun.json").write_text(json.dumps({"begun": dt.datetime.now(dt.UTC).isoformat()}), encoding="utf-8")
     vault.save_vault()
     (data / ".state_base").write_text("")  # no backup exists yet
     return ""

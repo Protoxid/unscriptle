@@ -50,7 +50,7 @@ class TestCasualThreadDraft(unittest.TestCase):
         return gen
 
     def test_parts_validated_separately_and_joined(self):
-        from agent.discussion import casual_draft, THREAD_SEPARATOR
+        from agent.discussion import THREAD_SEPARATOR, casual_draft
         gen = self._gen("first part\n---\nsecond part", '{"approved":true,"issue":"none"}')
         with patch("agent.validator.validator.validate_outgoing_text", side_effect=lambda t, **k: (True, t, None)) as validate:
             text, _ = casual_draft(gen, "system", "prompt", max_parts=3)

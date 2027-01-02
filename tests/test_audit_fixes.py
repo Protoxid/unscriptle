@@ -23,9 +23,9 @@ def _make_png(size=(400, 533), color=(180, 170, 160)) -> bytes:
 
 class TestPhase32ImageAndVisionFixes(unittest.TestCase):
     def test_private_earlier_today_selfie_uses_raw_turns_and_home_tz(self):
-        from agent.generator import generator
-        from agent.context_engine import build_environment_context
         from agent import context_engine as ce
+        from agent.context_engine import build_environment_context
+        from agent.generator import generator
 
         ctx = build_environment_context()
         ctx.date_display = "2026-12-26"
@@ -54,8 +54,8 @@ class TestPhase32ImageAndVisionFixes(unittest.TestCase):
         self.assertEqual(payload.get("earlier_today_selfie"), "kitchen counter selfie in grey sweater")
 
     def test_describe_operator_photo_uses_vision_model_and_fails_closed_if_blind(self):
-        from agent.generator import generator
         from agent.config import config
+        from agent.generator import generator
         from agent.model_catalog import catalog
 
         with patch.object(config, "primary_text_model", "text-only/model"), \
@@ -140,9 +140,9 @@ class TestPhase32ImageAndVisionFixes(unittest.TestCase):
         self.assertEqual(embed_img["aspectRatio"], {"width": 300, "height": 400})
 
     def test_telegram_send_photo_converts_png_to_jpeg(self):
-        from agent.telegram_transport import TelegramTransport
         from agent.config import config
         from agent.runtime import execution_mode
+        from agent.telegram_transport import TelegramTransport
 
         tp = TelegramTransport()
         sent = {}
@@ -337,7 +337,6 @@ class TestPhase4PrivacySafetyAndProtocols(unittest.TestCase):
         from agent.telegram_transport import _reply_context
 
         msg = {"reply_to_message": {"text": "hey there", "from": {"is_bot": False}}}
-        out = _reply_context(msg)
         with patch("agent.persona.PERSONA", {"pronouns": "they/them", "given_name": "Alex", "operator": {"pronouns": "she/her"}}):
             out_she = _reply_context(msg)
         self.assertIn("her earlier message", out_she)
@@ -418,14 +417,14 @@ class TestPhase4PrivacySafetyAndProtocols(unittest.TestCase):
         self.assertFalse(any(c.action == candidates.ActionType.FOLLOW for c in found))
 
     def test_telegram_bubbles_returns_false_on_partial_failure_and_outreach_floor(self):
-        from agent.telegram_transport import TelegramTransport
         from agent.telegram_outreach import _usual_wait
+        from agent.telegram_transport import TelegramTransport
 
         tp = TelegramTransport()
         with patch.object(tp, "send_telegram_message", side_effect=[True, False]):
             self.assertFalse(tp.send_telegram_bubbles("first\n\nsecond", dry_run=True))
 
-        now = dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc)
+        now = dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.UTC)
         state = {
             "turns": {"1": {"created_at": (now - dt.timedelta(minutes=59)).isoformat()}},
             "outreach": {"o1": {"sent": True, "sent_at": (now - dt.timedelta(minutes=60)).isoformat()}},
@@ -452,12 +451,12 @@ class TestPhase4PrivacySafetyAndProtocols(unittest.TestCase):
         self.assertEqual(lt.last_attempt_status, "rejected")
 
     def test_habits_trailing_emoji_question_and_unprompted_uses_now(self):
-        from agent.habits import cadence_habits
         from agent import emotions, unprompted
+        from agent.habits import cadence_habits
 
         self.assertIn("ending most messages with a question", cadence_habits(["a? ❤️", "b? ❤️", "c? ❤️", "d? ❤️"]))
 
-        now = dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.timezone.utc)
+        now = dt.datetime(2026, 12, 26, 12, 0, tzinfo=dt.UTC)
         st = SimpleNamespace(
             emotions={"calm": {"strength": 0.5, "since": (now - dt.timedelta(hours=50)).isoformat(), "lasts_hours": 1.0}},
             unprompted={"at": (now - dt.timedelta(hours=1)).isoformat(), "before": []},
@@ -480,9 +479,8 @@ class TestPhase5RuntimeDaemonAndStudioFixes(unittest.TestCase):
 
         with patch("sys.argv", ["agent_runner.py", "--help"]), \
              patch("agent.storage.file_lock") as lock, \
-             patch("agent.runner.main", side_effect=SystemExit(0)):
-            with self.assertRaises(SystemExit) as cm:
-                cli.main()
+             patch("agent.runner.main", side_effect=SystemExit(0)), self.assertRaises(SystemExit) as cm:
+            cli.main()
         self.assertEqual(cm.exception.code, 0)
         lock.assert_not_called()
 
@@ -506,7 +504,7 @@ class TestPhase5RuntimeDaemonAndStudioFixes(unittest.TestCase):
             data_dir = pathlib.Path(tmp) / "data"
             data_dir.mkdir()
             (data_dir / ".state_base").write_text("", encoding="utf-8")
-            d = Daemon(pathlib.Path(tmp), backup_minutes=0, now=lambda: dt.datetime(2026, 12, 26, tzinfo=dt.timezone.utc), sleep=lambda _: None)
+            d = Daemon(pathlib.Path(tmp), backup_minutes=0, now=lambda: dt.datetime(2026, 12, 26, tzinfo=dt.UTC), sleep=lambda _: None)
             with patch("agent.daemon.state_moved") as sm:
                 d.sync()
             sm.assert_not_called()

@@ -88,7 +88,7 @@ class TestContextEngine(unittest.TestCase):
                 "lon": 139.6917,
                 "timezone": "Asia/Tokyo",
                 "utc_offset_seconds": 32400,
-                "cached_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "cached_at": dt.datetime.now(dt.UTC).isoformat(),
             }
             paris_info = {
                 "query": "Paris, France",
@@ -98,7 +98,7 @@ class TestContextEngine(unittest.TestCase):
                 "lon": 2.3522,
                 "timezone": "Europe/Paris",
                 "utc_offset_seconds": 3600,
-                "cached_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "cached_at": dt.datetime.now(dt.UTC).isoformat(),
             }
             loc_cache.write_text(json.dumps({
                 "shimokitazawa, tokyo": tokyo_info,
@@ -110,7 +110,7 @@ class TestContextEngine(unittest.TestCase):
                 "is_raining": False,
                 "is_snowing": False,
                 "windspeed_kmh": 4.0,
-                "retrieved_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "retrieved_at": dt.datetime.now(dt.UTC).isoformat(),
                 "place": "shimokitazawa, tokyo",
                 "country_code": "JP",
             }), encoding="utf-8")
@@ -141,7 +141,7 @@ class TestContextEngine(unittest.TestCase):
     def _at(self, home, zone="Europe/Lisbon", found_zone="Europe/Lisbon"):
         """Her surroundings when only the city of her time zone can be looked up."""
         info = {"name": "Lisbon", "country_code": "PT", "lat": 38.7, "lon": -9.1, "timezone": found_zone, "utc_offset_seconds": 0}
-        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        now = dt.datetime.now(dt.UTC).isoformat()
         self.asked = []
 
         def look_up(place):
@@ -197,9 +197,9 @@ class TestContextEngine(unittest.TestCase):
             return MagicMock(__enter__=lambda s: MagicMock(read=lambda: json.dumps({"results": [
                 {"name": "X", "latitude": 1, "longitude": 1, "timezone": zone}]}).encode()), __exit__=lambda *a: False)
         for zone, taken in (("Asia/Manila", False), ("Europe/Lisbon", True)):
-            def answer(request, timeout=5):
+            def answer(request, timeout=5, _zone=zone):
                 whole = "%20" in request.full_url
-                return MagicMock(__enter__=lambda s: MagicMock(read=lambda: b"{}"), __exit__=lambda *a: False) if whole else found(zone)
+                return MagicMock(__enter__=lambda s: MagicMock(read=lambda: b"{}"), __exit__=lambda *a: False) if whole else found(_zone)
             with tempfile.TemporaryDirectory() as tmp, patch.object(ce, "LOCATION_CACHE_FILE", pathlib.Path(tmp) / "l.json"), \
                  patch.object(ce, "_is_offline_or_test", return_value=False), patch.object(ce, "_home_clock", {"timezone": "Europe/Lisbon"}), \
                  patch("agent.context_engine.urllib.request.urlopen", side_effect=answer):
@@ -264,7 +264,7 @@ class TestContextEngine(unittest.TestCase):
             store = MindStateStore(root / "mind_state.json")
             loc_cache = root / "location_cache.json"
             weather_cache = root / "weather_cache.json"
-            now_iso = dt.datetime.now(dt.timezone.utc).isoformat()
+            now_iso = dt.datetime.now(dt.UTC).isoformat()
             today = ce.home_now().date()
             trip = {"start_date": (today - dt.timedelta(days=1)).isoformat(), "end_date": (today + dt.timedelta(days=1)).isoformat()}
             loc_cache.write_text(json.dumps({

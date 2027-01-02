@@ -24,15 +24,16 @@ Security & Invariants:
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import pathlib
 import shutil
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any
 
-from .config import DATA_DIR, config
+from .config import DATA_DIR
 
 VAULT_DIR = DATA_DIR / ".vault"
 VAULT_ENC_FILE = DATA_DIR / "vault.enc"
@@ -54,10 +55,10 @@ TICK_HISTORY_KEEP = 3000
 COMPRESSED_MAGIC = b"zlib1:"
 ZLIB_LEVEL = 3
 
-_OVERRIDE_KEY: Optional[str] = None
+_OVERRIDE_KEY: str | None = None
 
 
-def set_encryption_key_override(key: Optional[str]) -> None:
+def set_encryption_key_override(key: str | None) -> None:
     """Used in unit tests to explicitly configure or clear test encryption keys."""
     global _OVERRIDE_KEY
     _OVERRIDE_KEY = key
@@ -75,7 +76,7 @@ def _is_test_environment() -> bool:
     )
 
 
-def _get_encryption_key(key_override: Optional[str] = None) -> bytes:
+def _get_encryption_key(key_override: str | None = None) -> bytes:
     """
     Retrieves or derives a 32-byte urlsafe-base64 key suitable for Fernet.
     Priority:
@@ -114,7 +115,7 @@ def _get_encryption_key(key_override: Optional[str] = None) -> bytes:
 
 class PrivateVault:
     def __init__(self, vault_dir: pathlib.Path = VAULT_DIR, enc_file: pathlib.Path = VAULT_ENC_FILE,
-                 data_dir: Optional[pathlib.Path] = None):
+                 data_dir: pathlib.Path | None = None):
         self.vault_dir = vault_dir
         self.enc_file = enc_file
         self.data_dir = data_dir or enc_file.parent
@@ -122,10 +123,10 @@ class PrivateVault:
         self._state_restored = False
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         self._load_failed: bool = False
-        self._load_error: Optional[str] = None
+        self._load_error: str | None = None
         self._opened = False  # vault_dir holds what vault.enc holds, or something newer
 
-    def _decrypt(self, key_override: Optional[str] = None) -> Dict[str, str]:
+    def _decrypt(self, key_override: str | None = None) -> dict[str, str]:
         """Everything in vault.enc."""
         from cryptography.fernet import Fernet
         # No credential-derived fallback: the vault is encrypted only with the dedicated key.
@@ -135,7 +136,7 @@ class PrivateVault:
             data = zlib.decompress(data[len(COMPRESSED_MAGIC):])
         return json.loads(data.decode("utf-8"))
 
-    def _private_files(self) -> Dict[str, str]:
+    def _private_files(self) -> dict[str, str]:
         """What lies in vault_dir and belongs in vault.enc."""
         return {item.name: item.read_text(encoding="utf-8") for item in self.vault_dir.iterdir()
                 if item.is_file() and item.suffix not in {".lock", ".tmp"} and not item.name.startswith(MEMORY_INDEX)}
@@ -166,7 +167,7 @@ class PrivateVault:
             print(f"[PrivateVault] The readable copy in data/.vault could not be removed: {type(error).__name__}.")
             return False
 
-    def load_vault(self, key_override: Optional[str] = None) -> bool:
+    def load_vault(self, key_override: str | None = None) -> bool:
         """
         Decrypts data/vault.enc into data/.vault/ if it exists.
         If decryption fails, flags _load_failed = True to prevent destructive overwrites.
@@ -213,7 +214,7 @@ class PrivateVault:
             print(f"[PrivateVault] CRITICAL: Decryption failed for {self.enc_file.name}: {type(e).__name__}")
             return False
 
-    def save_vault(self, key_override: Optional[str] = None) -> bool:
+    def save_vault(self, key_override: str | None = None) -> bool:
         """
         Packages all files in data/.vault/ and encrypts them into data/vault.enc.
         Strictly refuses to overwrite if previous load/decryption failed (_load_failed == True).
@@ -263,7 +264,7 @@ class PrivateVault:
             print(f"[PrivateVault] Warning: Failed to save/encrypt vault: {type(e).__name__}")
             raise
 
-    def snapshot_daily(self, day_str: str, keep_days: int = 7) -> Optional[pathlib.Path]:
+    def snapshot_daily(self, day_str: str, keep_days: int = 7) -> pathlib.Path | None:
         """Keep one encrypted daily copy of ``vault.enc`` under ``data/snapshots/`` for multi-day rollback."""
         if self._load_failed or not self.enc_file.exists() or not day_str:
             return None
@@ -280,13 +281,11 @@ class PrivateVault:
         if keep_days > 0:
             snaps = sorted(snap_dir.glob("vault-*.enc"))
             for old in snaps[:-keep_days]:
-                try:
+                with contextlib.suppress(OSError):
                     old.unlink()
-                except OSError:
-                    pass
         return target
 
-    def _state_target(self, relative: str) -> Optional[pathlib.Path]:
+    def _state_target(self, relative: str) -> pathlib.Path | None:
         """Map a bundled state path to data/, accepting only the known state locations."""
         parts = pathlib.PurePosixPath(relative).parts
         if not parts or any(p in {"", ".", ".."} for p in parts) or "\\" in relative or relative in STATE_EXCLUDE:
@@ -295,8 +294,8 @@ class PrivateVault:
             return None
         return self.data_dir.joinpath(*parts)
 
-    def _collect_state(self) -> Dict[str, str]:
-        state: Dict[str, str] = {}
+    def _collect_state(self) -> dict[str, str]:
+        state: dict[str, str] = {}
         candidates = [self.data_dir / f for f in STATE_FILES]
         for directory in STATE_DIRS:
             folder = self.data_dir / directory
@@ -315,7 +314,7 @@ class PrivateVault:
             state[STATE_PREFIX + relative] = text
         return state
 
-    def append_journal(self, entry: Dict[str, Any]) -> None:
+    def append_journal(self, entry: dict[str, Any]) -> None:
         """Appends a private journal entry inside the secure vault."""
         if self._load_failed:
             raise RuntimeError(
@@ -327,12 +326,12 @@ class PrivateVault:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         self.save_vault()
 
-    def read_journal_entries(self, limit: int = 10, notes: int = 0) -> List[Dict[str, Any]]:
+    def read_journal_entries(self, limit: int = 10, notes: int = 0) -> list[dict[str, Any]]:
         """The last ``limit`` reflections from the secure vault, then the last ``notes`` short notes of a moment."""
         journal_path = self.vault_dir / "private_journal.jsonl"
         if not journal_path.exists():
             return []
-        entries: List[Dict[str, Any]] = []
+        entries: list[dict[str, Any]] = []
         unreadable = 0
         try:
             lines = journal_path.read_text(encoding="utf-8").splitlines()
@@ -362,7 +361,7 @@ class PrivateVault:
         self.vault_dir.mkdir(parents=True, exist_ok=True)
         dms_path = self.vault_dir / "private_dms.jsonl"
         entry = {
-            "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "ts": dt.datetime.now(dt.UTC).isoformat(),
             "convo_id": convo_id,
             "handle": handle,
             "incoming": incoming,

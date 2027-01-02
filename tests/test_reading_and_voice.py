@@ -29,9 +29,9 @@ class TestReadingAndVoice(unittest.TestCase):
         self.assertTrue(result[0]["partial"])
 
     def test_shared_voice_reaches_generation_and_independent_review(self):
-        from agent.generator import ContentGenerator
         from agent.context_engine import build_environment_context
         from agent.discussion import grounded_draft
+        from agent.generator import ContentGenerator
         from agent.voice import VOICE
         self.assertIn(VOICE, ContentGenerator()._build_system_prompt(build_environment_context()))
         gen = Mock()
@@ -42,8 +42,9 @@ class TestReadingAndVoice(unittest.TestCase):
             self.assertIn(VOICE, call.args[0])
 
     def test_atomic_write_retries_only_transient_windows_failure(self):
-        from agent.storage import write_json, read_json
         import os
+
+        from agent.storage import read_json, write_json
         original = os.replace
         transient = PermissionError("busy")
         transient.winerror = 32
@@ -60,7 +61,9 @@ class TestReadingAndVoice(unittest.TestCase):
                 write_json(path, {"new": True})
             self.assertEqual(replace.call_count, 2)
             self.assertEqual(read_json(path, {}), {"new": True})
-            with patch("agent.storage.os.replace", side_effect=PermissionError("permanent")) as replace:
-                with self.assertRaises(PermissionError):
-                    write_json(path, {"new": True})
+            with (
+                patch("agent.storage.os.replace", side_effect=PermissionError("permanent")) as replace,
+                self.assertRaises(PermissionError),
+            ):
+                write_json(path, {"new": True})
             replace.assert_called_once()

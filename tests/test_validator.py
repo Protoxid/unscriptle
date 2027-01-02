@@ -3,8 +3,8 @@ tests/test_validator.py — Unit tests for Safety, Persona, Repetition, and Anti
 """
 
 import unittest
+
 from agent.validator import ContentValidator, validator
-from agent.memory_store import memory_store
 
 
 class TestValidator(unittest.TestCase):
@@ -58,9 +58,10 @@ class TestValidator(unittest.TestCase):
         self.assertIn("Can you recommend a coffee place?", sanitized)
 
     def test_repetition_detection(self):
+        import pathlib
         import shutil
         import tempfile
-        import pathlib
+
         from agent.memory_store import MemoryStore
 
         tmp_dir = pathlib.Path(tempfile.mkdtemp())

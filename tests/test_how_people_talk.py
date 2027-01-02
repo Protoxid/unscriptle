@@ -18,7 +18,7 @@ from agent.notifier import OperatorNotifier
 from agent.operator_channel import OperatorChannel
 from agent.runtime import execution_mode
 
-UTC = dt.timezone.utc
+UTC = dt.UTC
 CHAT = {"is_order": False, "action_type": None, "topic_hint": None, "needs_clarification": False}
 LONG = " ".join(f"word{n}" for n in range(30))
 

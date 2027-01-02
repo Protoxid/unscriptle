@@ -16,7 +16,7 @@ from agent.generator import generator
 from agent.model_catalog import catalog
 from agent.runtime import execution_mode
 from studio import accounts
-from studio.store import Refused, Store
+from studio.store import Store
 
 HOME = "http://127.0.0.1:1234/v1"
 LM_STUDIO = {"/api/v0/models": {"data": [

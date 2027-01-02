@@ -40,7 +40,7 @@ class TestFeedMemory(unittest.TestCase):
     def age(self, days):
         data = self.store.load()
         for event in data["events"].values():
-            event["occurred_at"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).isoformat()
+            event["occurred_at"] = (dt.datetime.now(dt.UTC) - dt.timedelta(days=days)).isoformat()
         self.store._save(data)
         self.saves.clear()
 
@@ -89,7 +89,7 @@ class TestHiddenProblems(unittest.TestCase):
             diagnostics.hidden("weather", OSError("SECRET"))
         self.assertNotIn("SECRET", out.getvalue())
         self.assertIn("ValueError", out.getvalue())
-        self.assertIn("hidden problems: 3 (memory 2, weather 1)", "\n".join(health._checks(dt.datetime.now(dt.timezone.utc))))
+        self.assertIn("hidden problems: 3 (memory 2, weather 1)", "\n".join(health._checks(dt.datetime.now(dt.UTC))))
 
     def test_a_file_that_is_not_there_yet_is_no_problem(self):
         diagnostics.hidden("memory", FileNotFoundError("x"))

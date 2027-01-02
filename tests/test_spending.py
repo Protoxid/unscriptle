@@ -12,7 +12,7 @@ from agent.config import config
 from agent.generator import ContentGenerator
 from agent.runtime import execution_mode
 
-UTC = dt.timezone.utc
+UTC = dt.UTC
 MODELS = {"data": [
     {"id": "lab/thinker", "pricing": {"prompt": "0.000004", "completion": "0.00002", "input_cache_write_1h": "0.000008"},
      "reasoning": {"mandatory": True, "supported_efforts": ["max", "high", "low"], "default_effort": "high"},
