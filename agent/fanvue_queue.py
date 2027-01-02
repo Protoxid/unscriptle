@@ -20,7 +20,7 @@ from PIL import Image
 
 from . import comfy_engine, privacy_guard
 from .config import config
-from .fanvue_client import VALID_AUDIENCES, fanvue_client
+from .fanvue_client import LIVE_CACHE_TTL, VALID_AUDIENCES, FanvueClient, fanvue_client
 from .persona import NAME, PICTURES
 from .private_prompts import private_prompt
 from .storage import read_json, write_json
@@ -28,8 +28,7 @@ from .visual_identity import split_scene_scaffolding
 
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 DEFAULT_QUEUE_DIR = PICTURES / "fanvue_queue"
-_LIVE_CACHE: Dict[str, object] = {"at": 0.0, "data": None}
-_LIVE_CACHE_TTL = 300.0
+_LIVE_CACHE_TTL = LIVE_CACHE_TTL
 
 
 def _default_state_path() -> pathlib.Path:
@@ -171,18 +170,20 @@ def mind_snapshot(
         "recent_posts": recent,
     }
     if include_live and config.uses_fanvue:
-        live_data = None
-        if client is None:
-            cached_at = float(_LIVE_CACHE.get("at") or 0.0)
-            if _LIVE_CACHE.get("data") and (time.monotonic() - cached_at) < _LIVE_CACHE_TTL:
-                live_data = _LIVE_CACHE["data"]
+        target_client = fanvue_client if client is None else client
+        if isinstance(target_client, FanvueClient):
+            live_data = target_client.cached_live_page_overview(post_limit=5, ttl=_LIVE_CACHE_TTL)
+        elif client is None and hasattr(target_client, "__dict__"):
+            # Backwards-compatibility for tests patching fanvue_queue.fanvue_client with a mock object.
+            cache = target_client.__dict__.get("_fanvue_live_cache")
+            if isinstance(cache, dict) and cache.get("data") and (time.monotonic() - float(cache.get("at") or 0.0)) < _LIVE_CACHE_TTL:
+                live_data = cache["data"]
             else:
-                live_data = fanvue_client.live_page_overview(post_limit=5)
+                live_data = target_client.live_page_overview(post_limit=5)
                 if live_data:
-                    _LIVE_CACHE["at"] = time.monotonic()
-                    _LIVE_CACHE["data"] = live_data
+                    target_client.__dict__["_fanvue_live_cache"] = {"at": time.monotonic(), "data": dict(live_data)}
         else:
-            live_data = client.live_page_overview(post_limit=5)
+            live_data = target_client.live_page_overview(post_limit=5)
         if isinstance(live_data, dict):
             for key in ("live_profile", "live_posts", "earnings_summary", "recent_notifications"):
                 if live_data.get(key) is not None:
@@ -190,9 +191,12 @@ def mind_snapshot(
     return snap
 
 
-def _invalidate_live_cache() -> None:
-    _LIVE_CACHE["at"] = 0.0
-    _LIVE_CACHE["data"] = None
+def _invalidate_live_cache(client=None) -> None:
+    target = fanvue_client if client is None else client
+    if isinstance(target, FanvueClient):
+        target.invalidate_live_cache()
+    elif hasattr(target, "__dict__"):
+        target.__dict__.pop("_fanvue_live_cache", None)
 
 
 def _draft_caption(
@@ -412,7 +416,7 @@ def _finalize_fanvue_post(
     if low_queue_left is not None:
         _maybe_low_queue_alert(state, low_queue_left, current, note)
     _save_state(spath, state, save_vault=save_vault)
-    _invalidate_live_cache()
+    _invalidate_live_cache(client)
     result: Dict[str, Any] = {
         "status": "posted",
         "source": source,

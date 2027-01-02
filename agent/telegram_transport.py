@@ -19,6 +19,8 @@ from .persona import worded
 from . import shutdown
 from .config import config, LOGS_DIR
 from .context_engine import home_now
+from .media_utils import compress_jpeg_to_limit
+from .net_utils import is_pre_connect_error as _never_left
 from .storage import file_lock
 
 
@@ -137,20 +139,6 @@ def _edit_queued(queue: Dict[str, Any], message_id, text: str) -> bool:
         item["text"] = text
         changed = True
     return changed
-
-
-def _never_left(exc: BaseException) -> bool:
-    """True only when no connection was made at all, so nothing can have arrived. A timeout may have."""
-    import errno
-    import socket
-    import requests
-    from urllib3.exceptions import NameResolutionError, NewConnectionError
-    if isinstance(exc, requests.exceptions.ConnectionError) and exc.args:
-        reason = getattr(exc.args[0], "reason", exc.args[0])
-        return isinstance(reason, (NewConnectionError, NameResolutionError))
-    reason = getattr(exc, "reason", exc)
-    return isinstance(reason, (socket.gaierror, ConnectionRefusedError)) or (
-        isinstance(reason, OSError) and reason.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH})
 
 
 def _refusal(status: int, body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -432,26 +420,15 @@ class TelegramTransport:
 
     @staticmethod
     def _prepare_jpeg_for_telegram(image_bytes: bytes, max_bytes: int = _MAX_PHOTO_BYTES) -> Optional[bytes]:
-        import io
-        from PIL import Image
-        try:
-            with Image.open(io.BytesIO(image_bytes)) as opened:
-                im = opened.convert("RGB")
-        except Exception:
-            return None
-        def _enc(img, quality: int) -> bytes:
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=quality, optimize=True)
-            return buf.getvalue()
-        quality = 92
-        data = _enc(im, quality)
-        while len(data) > max_bytes and quality > 55:
-            quality -= 5
-            data = _enc(im, quality)
-        while len(data) > max_bytes and min(im.size) > 480:
-            im = im.resize((max(480, int(im.width * 0.85)), max(480, int(im.height * 0.85))), Image.Resampling.LANCZOS)
-            data = _enc(im, quality)
-        return data if len(data) <= max_bytes else None
+        data, _, _ = compress_jpeg_to_limit(
+            image_bytes,
+            max_bytes,
+            hard_limit_bytes=max_bytes,
+            initial_quality=92,
+            min_quality=55,
+            min_side=480,
+        )
+        return data
 
     def send_telegram_photo(
         self,

@@ -92,6 +92,89 @@ def reworded(row, message_id, text) -> None:
     known[message_id]=text
 
 
+def _merge_sense_update(data: dict, *, sense, look_again_minutes, now) -> bool:
+    from datetime import timedelta
+    noticed = {}
+    if isinstance(sense, str) and sense.strip().lower() not in ("", "null", "none"):
+        noticed.update(sense=sense.strip()[:400], at=now.isoformat())
+    if type(look_again_minutes) in (int, float) and look_again_minutes == look_again_minutes:
+        noticed["look_at"] = (now + timedelta(minutes=min(max(look_again_minutes, 5), 1440))).isoformat()
+    if data.get("him_now", {}) == noticed:
+        return False
+    data["him_now"] = noticed
+    return True
+
+
+def _merge_his_dates(data: dict, noticed, now) -> bool:
+    from datetime import date, timedelta
+    import secrets
+    rows = [r for r in noticed if isinstance(r, dict)] if isinstance(noticed, list) else []
+    if not rows:
+        return False
+    oldest = (his_today() - timedelta(days=DAYS_AFTER)).isoformat()
+    kept = {d["id"]: d for d in data.get("his_dates") or []}
+    for row in rows:
+        known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
+        if row.get("over") is True:
+            if known:
+                del kept[known["id"]]
+            continue
+        what = row["what"].strip()[:120] if isinstance(row.get("what"), str) else ""
+        what = what or (known or {}).get("what", "")
+        try:
+            day = date.fromisoformat(str(row.get("day"))).isoformat()
+        except ValueError:
+            continue
+        if not what:
+            continue
+        known = known or next((d for d in kept.values() if d["what"].lower() == what.lower()), None)
+        key = known["id"] if known else secrets.token_hex(3)
+        kept[key] = {"id": key, "what": what, "day": day, "at": now.isoformat()}
+    dates = sorted((d for d in kept.values() if d["day"] >= oldest), key=lambda d: d["day"])[:HIS_DATES_KEPT]
+    if dates == (data.get("his_dates") or []):
+        return False
+    data["his_dates"] = dates
+    return True
+
+
+def _merge_open_items(data: dict, noticed, now) -> bool:
+    import secrets
+    rows = [r for r in noticed if isinstance(r, dict)] if isinstance(noticed, list) else []
+    if not rows:
+        return False
+    kept = {o["id"]: o for o in data.get("open_between") or []}
+    for row in rows:
+        known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
+        if row.get("over") is True:
+            if known:
+                del kept[known["id"]]
+            continue
+        what = row["what"].strip()[:200] if isinstance(row.get("what"), str) else ""
+        if not what:
+            continue
+        known = known or next((o for o in kept.values() if o["what"].lower() == what.lower()), None)
+        key = known["id"] if known else secrets.token_hex(3)
+        kept.pop(key, None)  # what was touched last is last
+        kept[key] = {"id": key, "what": what, "at": now.isoformat()}
+    still = list(kept.values())[-OPEN_KEPT:]
+    if still == (data.get("open_between") or []):
+        return False
+    data["open_between"] = still
+    return True
+
+
+def _append_thought(data: dict, thoughts, want: str, *, reading_him: bool, now) -> str:
+    import secrets
+    steps = [t.strip()[:400] for t in thoughts or [] if isinstance(t, str) and t.strip()][:12]
+    if not steps:
+        return ""
+    key = secrets.token_hex(3)
+    row = {"id": key, "at": now.isoformat(), "thoughts": steps, **({"want": want[:400]} if want else {}),
+           **({"reading_him": True} if reading_him else {})}
+    data["thoughts"] = [*(data.get("thoughts") or []), row][-THOUGHTS_KEPT:]
+    return key
+
+
 class OperatorChannel:
     def __init__(self, path=None, persist=None):
         if path is None:
@@ -205,74 +288,18 @@ class OperatorChannel:
     def record_appraisal(self, *, update_sense: bool = False, sense=None, look_again_minutes=None,
                          his_dates=None, open_items=None, thoughts=None, want: str = "", reading_him: bool = False) -> str:
         """Apply sense, dates, open items, and a thought inside one lock and one vault save."""
-        from datetime import date, datetime, timedelta, timezone
-        import secrets
+        from datetime import datetime, timezone
         now = datetime.now(timezone.utc)
         thought_key = ""
         with file_lock(self.path):
             data = self.load()
             dirty = False
             if update_sense:
-                noticed = {}
-                if isinstance(sense, str) and sense.strip().lower() not in ("", "null", "none"):
-                    noticed.update(sense=sense.strip()[:400], at=now.isoformat())
-                if type(look_again_minutes) in (int, float) and look_again_minutes == look_again_minutes:
-                    noticed["look_at"] = (now + timedelta(minutes=min(max(look_again_minutes, 5), 1440))).isoformat()
-                if data.get("him_now", {}) != noticed:
-                    data["him_now"] = noticed
-                    dirty = True
-            date_rows = [r for r in his_dates if isinstance(r, dict)] if isinstance(his_dates, list) else []
-            if date_rows:
-                oldest = (his_today() - timedelta(days=DAYS_AFTER)).isoformat()
-                kept = {d["id"]: d for d in data.get("his_dates") or []}
-                for row in date_rows:
-                    known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
-                    if row.get("over") is True:
-                        if known:
-                            del kept[known["id"]]
-                        continue
-                    what = row["what"].strip()[:120] if isinstance(row.get("what"), str) else ""
-                    what = what or (known or {}).get("what", "")
-                    try:
-                        day = date.fromisoformat(str(row.get("day"))).isoformat()
-                    except ValueError:
-                        continue
-                    if not what:
-                        continue
-                    known = known or next((d for d in kept.values() if d["what"].lower() == what.lower()), None)
-                    key = known["id"] if known else secrets.token_hex(3)
-                    kept[key] = {"id": key, "what": what, "day": day, "at": now.isoformat()}
-                dates = sorted((d for d in kept.values() if d["day"] >= oldest), key=lambda d: d["day"])[:HIS_DATES_KEPT]
-                if dates != (data.get("his_dates") or []):
-                    data["his_dates"] = dates
-                    dirty = True
-            open_rows = [r for r in open_items if isinstance(r, dict)] if isinstance(open_items, list) else []
-            if open_rows:
-                kept = {o["id"]: o for o in data.get("open_between") or []}
-                for row in open_rows:
-                    known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
-                    if row.get("over") is True:
-                        if known:
-                            del kept[known["id"]]
-                        continue
-                    what = row["what"].strip()[:200] if isinstance(row.get("what"), str) else ""
-                    if not what:
-                        continue
-                    known = known or next((o for o in kept.values() if o["what"].lower() == what.lower()), None)
-                    key = known["id"] if known else secrets.token_hex(3)
-                    kept.pop(key, None)
-                    kept[key] = {"id": key, "what": what, "at": now.isoformat()}
-                still = list(kept.values())[-OPEN_KEPT:]
-                if still != (data.get("open_between") or []):
-                    data["open_between"] = still
-                    dirty = True
-            steps = [t.strip()[:400] for t in thoughts or [] if isinstance(t, str) and t.strip()][:12]
-            if steps:
-                thought_key = secrets.token_hex(3)
-                row = {"id": thought_key, "at": now.isoformat(), "thoughts": steps, **({"want": want[:400]} if want else {}),
-                       **({"reading_him": True} if reading_him else {})}
-                data["thoughts"] = [*(data.get("thoughts") or []), row][-THOUGHTS_KEPT:]
-                dirty = True
+                dirty |= _merge_sense_update(data, sense=sense, look_again_minutes=look_again_minutes, now=now)
+            dirty |= _merge_his_dates(data, his_dates, now)
+            dirty |= _merge_open_items(data, open_items, now)
+            thought_key = _append_thought(data, thoughts, want, reading_him=reading_him, now=now)
+            dirty |= bool(thought_key)
             if dirty:
                 write_json(self.path, data)
                 self.persist()
@@ -289,35 +316,12 @@ class OperatorChannel:
 
     def keep_his_dates(self, noticed) -> None:
         """What is coming up in his own life, as he told her: new days, moved ones and ones that are off."""
-        from datetime import date, datetime, timedelta, timezone
-        import secrets
-        rows = [r for r in noticed if isinstance(r, dict)] if isinstance(noticed, list) else []
-        if not rows:
+        from datetime import datetime, timezone
+        if not isinstance(noticed, list) or not any(isinstance(r, dict) for r in noticed):
             return
-        oldest = (his_today() - timedelta(days=DAYS_AFTER)).isoformat()
         with file_lock(self.path):
             data = self.load()
-            kept = {d["id"]: d for d in data.get("his_dates") or []}
-            for row in rows:
-                known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
-                if row.get("over") is True:
-                    if known:
-                        del kept[known["id"]]
-                    continue
-                what = row["what"].strip()[:120] if isinstance(row.get("what"), str) else ""
-                what = what or (known or {}).get("what", "")
-                try:
-                    day = date.fromisoformat(str(row.get("day"))).isoformat()
-                except ValueError:
-                    continue
-                if not what:
-                    continue
-                known = known or next((d for d in kept.values() if d["what"].lower() == what.lower()), None)
-                key = known["id"] if known else secrets.token_hex(3)
-                kept[key] = {"id": key, "what": what, "day": day, "at": datetime.now(timezone.utc).isoformat()}
-            dates = sorted((d for d in kept.values() if d["day"] >= oldest), key=lambda d: d["day"])[:HIS_DATES_KEPT]
-            if dates != (data.get("his_dates") or []):
-                data["his_dates"] = dates
+            if _merge_his_dates(data, noticed, datetime.now(timezone.utc)):
                 write_json(self.path, data)
                 self.persist()
 
@@ -332,29 +336,11 @@ class OperatorChannel:
     def keep_open(self, noticed) -> None:
         """What the two of them left open, from her side: new, moved on, or settled."""
         from datetime import datetime, timezone
-        import secrets
-        rows = [r for r in noticed if isinstance(r, dict)] if isinstance(noticed, list) else []
-        if not rows:
+        if not isinstance(noticed, list) or not any(isinstance(r, dict) for r in noticed):
             return
         with file_lock(self.path):
             data = self.load()
-            kept = {o["id"]: o for o in data.get("open_between") or []}
-            for row in rows:
-                known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
-                if row.get("over") is True:
-                    if known:
-                        del kept[known["id"]]
-                    continue
-                what = row["what"].strip()[:200] if isinstance(row.get("what"), str) else ""
-                if not what:
-                    continue
-                known = known or next((o for o in kept.values() if o["what"].lower() == what.lower()), None)
-                key = known["id"] if known else secrets.token_hex(3)
-                kept.pop(key, None)  # what was touched last is last
-                kept[key] = {"id": key, "what": what, "at": datetime.now(timezone.utc).isoformat()}
-            still = list(kept.values())[-OPEN_KEPT:]
-            if still != (data.get("open_between") or []):
-                data["open_between"] = still
+            if _merge_open_items(data, noticed, datetime.now(timezone.utc)):
                 write_json(self.path, data)
                 self.persist()
 
@@ -369,18 +355,12 @@ class OperatorChannel:
     def keep_thought(self, thoughts, want: str = "", *, reading_him: bool = False) -> str:
         """One train of thought of hers about him, and what she wanted from it; "" when there was none. Returns its id."""
         from datetime import datetime, timezone
-        import secrets
-        steps = [t.strip()[:400] for t in thoughts or [] if isinstance(t, str) and t.strip()][:12]
-        if not steps:
-            return ""
-        key = secrets.token_hex(3)
         with file_lock(self.path):
             data = self.load()
-            row = {"id": key, "at": datetime.now(timezone.utc).isoformat(), "thoughts": steps, **({"want": want[:400]} if want else {}),
-                   **({"reading_him": True} if reading_him else {})}
-            data["thoughts"] = [*(data.get("thoughts") or []), row][-THOUGHTS_KEPT:]
-            write_json(self.path, data)
-            self.persist()
+            key = _append_thought(data, thoughts, want, reading_him=reading_him, now=datetime.now(timezone.utc))
+            if key:
+                write_json(self.path, data)
+                self.persist()
         return key
 
     def thought_was_sent(self, key: str) -> None:

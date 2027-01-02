@@ -1664,6 +1664,76 @@ class TestFanvueReadEndpoints(unittest.TestCase):
         self.assertEqual(chosen[0]["fanvue"]["file"], "01_morning_lace.png")
         self.assertEqual(chosen[0]["fanvue"]["audience"], "subscribers")
 
+    def test_live_cache_is_instance_owned_isolated_and_invalidates_cleanly(self):
+        from agent import fanvue_queue
+        from agent.fanvue_client import FanvueClient
+
+        self.assertFalse(hasattr(fanvue_queue, "_LIVE_CACHE"))
+        c1 = FanvueClient(client_id="c1", client_secret="s1", refresh_token="r1")
+        c2 = FanvueClient(client_id="c2", client_secret="s2", refresh_token="r2")
+        c1._access_token = "tok1"
+        c1._expires_at = time.time() + 3600
+        c2._access_token = "tok2"
+        c2._expires_at = time.time() + 3600
+
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir = pathlib.Path(tmp) / "q"
+            qdir.mkdir()
+            sp = pathlib.Path(tmp) / "state.json"
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"), \
+                 patch.object(c1, "live_page_overview", side_effect=[
+                     {"live_profile": {"handle": "alice"}},
+                     {"live_profile": {"handle": "alice-2"}},
+                     {"live_profile": {"handle": "alice-3"}},
+                 ]) as m1, \
+                 patch.object(c2, "live_page_overview", side_effect=[
+                     {"live_profile": {"handle": "bob"}},
+                     {"live_profile": {"handle": "bob-2"}},
+                 ]) as m2:
+                # Independent caches across distinct FanvueClient instances.
+                a1 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c1)
+                a2 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c1)
+                b1 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c2)
+                b2 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c2)
+                self.assertEqual(a1["live_profile"]["handle"], "alice")
+                self.assertEqual(a2["live_profile"]["handle"], "alice")
+                self.assertEqual(b1["live_profile"]["handle"], "bob")
+                self.assertEqual(b2["live_profile"]["handle"], "bob")
+                self.assertEqual(m1.call_count, 1)
+                self.assertEqual(m2.call_count, 1)
+
+                # Mutating returned dict must not corrupt the cached value.
+                fresh_copy = c1.cached_live_page_overview(post_limit=5)
+                fresh_copy["extra"] = "mutated"
+                self.assertNotIn("extra", c1.cached_live_page_overview(post_limit=5))
+
+                # Invalidating c1 only clears c1; c2 remains cached.
+                fanvue_queue._invalidate_live_cache(c1)
+                a3 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c1)
+                b3 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c2)
+                self.assertEqual(a3["live_profile"]["handle"], "alice-2")
+                self.assertEqual(b3["live_profile"]["handle"], "bob")
+                self.assertEqual(m1.call_count, 2)
+                self.assertEqual(m2.call_count, 1)
+
+                # Completed create_post invalidates only the posting client's cache.
+                with patch("agent.fanvue_client.urllib.request.urlopen", return_value=_mock_resp({"uuid": "p-1"}, status=201)):
+                    self.assertIsNotNone(c1.create_post("hello", audience="subscribers"))
+                a4 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c1)
+                b4 = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, include_live=True, client=c2)
+                self.assertEqual(a4["live_profile"]["handle"], "alice-3")
+                self.assertEqual(b4["live_profile"]["handle"], "bob")
+                self.assertEqual(m1.call_count, 3)
+                self.assertEqual(m2.call_count, 1)
+
+                # TTL expiry forces a refresh.
+                b5 = c2.cached_live_page_overview(post_limit=5, ttl=0.0)
+                self.assertEqual(b5["live_profile"]["handle"], "bob-2")
+                self.assertEqual(m2.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

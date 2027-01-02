@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from .persona import worded
 from .config import config
+from .net_utils import is_pre_connect_error
 
 
 def _jwt_expiry(token: Optional[str]) -> float:
@@ -134,11 +135,7 @@ class BskyTransport:
 
     @staticmethod
     def _is_pre_connect(exc: BaseException) -> bool:
-        import errno, socket
-        reason = getattr(exc, "reason", exc)
-        return isinstance(reason, (socket.gaierror, ConnectionRefusedError)) or (
-            isinstance(reason, OSError) and reason.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH}
-        )
+        return is_pre_connect_error(exc)
 
     def ensure_session(self) -> bool:
         if self.dry_run:

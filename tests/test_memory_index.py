@@ -1,8 +1,10 @@
 """The search index over her memories: finds Korean and English, keeps private rows private, rebuilds itself."""
 import contextlib
 import datetime as dt
+import hashlib
 import io
 import json
+import os
 import pathlib
 import sqlite3
 import tempfile
@@ -16,6 +18,7 @@ from agent.generator import generator
 from agent.life import LifeJournal
 from agent.memory_index import MemoryIndex, Source, recall_private, recall_public
 from agent.operator_channel import OperatorChannel
+from agent.storage import atomic_write_bytes
 
 NOW = dt.datetime(2027, 3, 1, tzinfo=dt.timezone.utc)
 
@@ -33,7 +36,7 @@ class IndexCase(unittest.TestCase):
 
     def source(self, *rows, name="life"):
         path = self.root / f"{name}.src"
-        path.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+        atomic_write_bytes(path, json.dumps(rows, ensure_ascii=False).encode("utf-8"))
         return Source(name, path, lambda: rows)
 
     def found(self, query, *rows, limit=10):
@@ -97,6 +100,48 @@ class TestRebuild(IndexCase):
         self.index.search_public([src], "harbor", 5)
         again = Source(src.name, src.path, lambda: self.fail("indexed twice"))
         self.assertEqual(len(self.index.search_public([again], "harbor", 5)), 1)
+
+    def test_unchanged_file_skips_read_and_sha256_hashing(self):
+        src = self.source(row("harbor lantern"))
+        self.assertEqual(len(self.index.search_public([src], "harbor", 5)), 1)
+        again = Source(src.name, src.path, lambda: self.fail("indexed twice"))
+        with patch.object(pathlib.Path, "read_bytes", side_effect=AssertionError("should not read file")), \
+             patch.object(hashlib, "sha256", side_effect=AssertionError("should not hash file")):
+            self.assertEqual(len(self.index.search_public([again], "harbor", 5)), 1)
+
+    def test_invalidation_on_size_mtime_and_deletion(self):
+        src = self.source(row("harbor alpha"))
+        self.assertEqual([r["item"]["text"] for r in self.index.search_public([src], "harbor", 5)], ["harbor alpha"])
+
+        # Same content with bumped mtime hashes once, updates stored stat, and keeps next search a stat hit.
+        st = src.path.stat()
+        os.utime(src.path, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+        with patch.object(hashlib, "sha256", wraps=hashlib.sha256) as sha_spy:
+            no_reindex = Source(src.name, src.path, lambda: self.fail("should not reindex identical bytes"))
+            self.assertEqual([r["item"]["text"] for r in self.index.search_public([no_reindex], "harbor", 5)], ["harbor alpha"])
+            self.assertEqual(sha_spy.call_count, 1)
+        with patch.object(pathlib.Path, "read_bytes", side_effect=AssertionError("should not re-read after stat refresh")), \
+             patch.object(hashlib, "sha256", side_effect=AssertionError("should not re-hash after stat refresh")):
+            self.assertEqual([r["item"]["text"] for r in self.index.search_public([src], "harbor", 5)], ["harbor alpha"])
+
+        # In-place same-size change with bumped mtime invalidates and re-indexes.
+        rows2 = (row("harbor bravo"),)
+        src.path.write_bytes(json.dumps(rows2, ensure_ascii=False).encode("utf-8"))
+        st2 = src.path.stat()
+        os.utime(src.path, ns=(st2.st_atime_ns, st2.st_mtime_ns + 4_000_000_000))
+        src2 = Source(src.name, src.path, lambda: rows2)
+        self.assertEqual([r["item"]["text"] for r in self.index.search_public([src2], "harbor", 5)], ["harbor bravo"])
+
+        # Size change invalidates and re-indexes.
+        src3 = self.source(row("harbor charlie longer entry"))
+        self.assertEqual([r["item"]["text"] for r in self.index.search_public([src3], "harbor", 5)], ["harbor charlie longer entry"])
+
+        # Deletion immediately clears rows and subsequent missing checks skip reads/hashes.
+        src3.path.unlink()
+        self.assertEqual(self.index.search_public([src3], "harbor", 5), [])
+        with patch.object(pathlib.Path, "read_bytes", side_effect=AssertionError("should not read missing file")), \
+             patch.object(hashlib, "sha256", side_effect=AssertionError("should not hash missing file")):
+            self.assertEqual(self.index.search_public([src3], "harbor", 5), [])
 
     def test_damaged_missing_and_outdated_index_files_are_rebuilt(self):
         self.found("harbor", row("harbor"))

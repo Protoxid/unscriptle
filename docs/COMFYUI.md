@@ -1,6 +1,6 @@
 # Photos from your own ComfyUI
 
-Optional. Without it, photos come from Kie.ai. With it, [ComfyUI](https://github.com/comfyanonymous/ComfyUI) on your own computer makes a photo when GPT Image refuses one, before Seedream is tried. With **Use local ComfyUI first** it makes every photo, and Kie.ai is only asked when ComfyUI does not deliver. These photos cost nothing.
+Optional. Without it, photos come from Kie.ai. By default (`COMFYUI_PRIMARY=false`), [ComfyUI](https://github.com/comfyanonymous/ComfyUI) on your own computer acts as a free fallback when GPT Image 2.6 gives a soft refusal or Kie.ai is unavailable. With opt-in **Use local ComfyUI first** (`COMFYUI_PRIMARY=true`), ComfyUI runs first and Kie.ai is only asked when ComfyUI does not deliver. Local renders cost nothing.
 
 ## What you need
 
@@ -38,6 +38,17 @@ The app replaces the prompt, the picture's size and the seed, and leaves everyth
 - Non-mirror selfies sanitize handheld, phone, and screen-light phrasing and add matte-skin and no-phone negatives automatically. Mirror selfies add double-phone negatives automatically (`two phones`, `multiple phones`, etc.).
 - Custom nodes and subgraphs often lose their settings in a workflow that was saved the normal way. Save it with **Export (API)** and enter the path to that file.
 - With several LoRAs, the ones with names like `turbo`, `lightning` or `detail` count as helpers and stay as they are. The others count as the character's.
+
+## Fallback order
+
+- **Everyday / SFW photos (`COMFYUI_PRIMARY=false`, recommended default):**
+  1. GPT Image 2.6 (via Kie.ai) runs first.
+  2. On a soft refusal or Kie unavailability (missing `KIE_API_KEY`, HTTP `402` out of credits, `401`/`429`/`5xx`, network error or timeout, or reference upload failure), Unscriptle tries local ComfyUI when `COMFYUI_URL` and `COMFYUI_WORKFLOW` are configured.
+  3. If ComfyUI is offline or fails after a soft refusal, Unscriptle tries a face-only GPT Image retry.
+  4. If that still soft-refuses, Unscriptle falls back to Seedream 5.5.
+  - **Hard safety refusals never fall back.**
+- **Opt-in `COMFYUI_PRIMARY=true`:** local ComfyUI runs first, then falls back to Kie.ai if ComfyUI does not deliver.
+- **Fanvue creator shoots:** ComfyUI-first coherent 1 to 3 photo sets when reachable (never calling Kie), or single-photo fallback from `persona/pictures/fanvue_queue/` when offline. See [docs/FANVUE.md](FANVUE.md).
 
 ## When a photo still comes from elsewhere
 

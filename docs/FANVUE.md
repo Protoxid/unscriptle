@@ -64,3 +64,15 @@ Optional `<stem>.json` sidecar file next to any image:
 | `FANVUE_REDIRECT_URI` | `http://127.0.0.1:8766/callback` | OAuth 2.0 callback URL used by `scripts/fanvue_auth.py` |
 
 Autonomous posts are skipped during `deep_night` in the persona's home timezone and respect `FANVUE_POST_EVERY_HOURS`. Explicit operator requests (`/fanvue` or plain-language Telegram orders) can run during `deep_night` and bypass the cooldown, while still pausing automatically (`pending_uncertain`) if `POST /posts` times out or returns an uncertain status.
+
+## 5. Image Generation Fallback Order
+
+- **Everyday / SFW photos (`COMFYUI_PRIMARY=false`, recommended default):** GPT Image 2.6 first, then local ComfyUI fallback on soft refusal or Kie unavailability (missing `KIE_API_KEY`, HTTP `402` out of credits, `401`/`429`/`5xx`, network error or timeout, or reference upload failure), then a face-only GPT Image retry, then Seedream 5.5 on soft refusal. Hard safety refusals never fall back.
+- **Opt-in `COMFYUI_PRIMARY=true`:** local ComfyUI first, then Kie.ai fallback.
+- **Fanvue creator shoots:** ComfyUI-first coherent 1 to 3 photo sets when reachable, or single-photo queue fallback from `persona/pictures/fanvue_queue/` when offline. Multi-photo sets fail closed when ComfyUI is offline.
+
+See [docs/COMFYUI.md](COMFYUI.md) for local ComfyUI setup.
+
+## 6. License
+
+Unscriptle is licensed under the [PolyForm Noncommercial License 1.0.0](../LICENSE.md). Personal, hobby, and noncommercial testing are permitted. Commercial use, including monetized Fanvue creator operations, requires separate commercial permission from the author.

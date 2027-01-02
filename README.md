@@ -74,7 +74,7 @@ The persona lives only while the Studio window it was started from, or its own `
 - **Fanvue, if you want it.** Posts through Fanvue's official OAuth 2.0 API (autonomous timing, audience tier and optional PPV pricing, or open-ended Telegram requests). Generates coherent 1 to 3 photo sets via local ComfyUI when online and falls back to single photos from `persona/pictures/fanvue_queue/` when offline. [docs/FANVUE.md](docs/FANVUE.md)
 - **A life.** Home, work, friends and past start undecided. The persona chooses them, keeps them consistent, meets fictional people who know each other and have lives of their own, returns to recurring places, experiences delayed consequences from earlier events, and has things happen to it by chance.
 - **Real time and weather.** Both come from the place it lives in. Until its home names a town, they come from the city of its time zone. Studio suggests the time zone of your computer; choose another if the persona lives elsewhere.
-- **Photos.** Made by Kie.ai from your reference pictures, with optional local ComfyUI fallback and Seedream 5.5 fallback if GPT Image refuses; see below. [docs/COMFYUI.md](docs/COMFYUI.md) explains how to use your own ComfyUI.
+- **Photos.** Made by Kie.ai (GPT Image 2.6) from your reference pictures, with optional local ComfyUI fallback on soft refusal or Kie unavailability, and Seedream 5.5 fallback if GPT Image still refuses; see below. [docs/COMFYUI.md](docs/COMFYUI.md) explains how to use your own ComfyUI.
 - **An encrypted memory.** One file, `data/vault.enc`, opened only by your memory key, with rolling encrypted daily snapshots under `data/snapshots/` created during nightly consolidation. Search uses disposable local SQLite FTS5 (`memory_index.db`), with optional local multilingual vector recall when `SEMANTIC_MEMORY=true`.
 
 ## Photos
@@ -156,4 +156,4 @@ To move a persona to another computer, follow step 3 of [deploy/README_VPS.md](d
 
 ## Licence
 
-Free to use, change and share for noncommercial purposes, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). For commercial use, ask the owner of this repository first. The libraries in `requirements.txt` have licences of their own.
+Free to use, change and share for noncommercial purposes, under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). Personal, hobby, and noncommercial testing are permitted. Commercial use, including operating a monetized Fanvue creator account with this software, requires separate commercial permission from the author. The libraries in `requirements.txt` have licences of their own.

@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import replace
 from typing import Dict, List, Optional, Tuple
 from PIL import Image
 
@@ -22,7 +23,14 @@ from .diagnostics import hidden
 from .config import config
 from . import sealed
 from .persona import PICTURES, worded
-from .visual_identity import ShotVariant, build_image_prompt, how_taken, is_body_closeup_without_face, shot_for_expression
+from .visual_identity import (
+    ImagePromptRequest,
+    ShotVariant,
+    build_image_prompt,
+    how_taken,
+    is_body_closeup_without_face,
+    shot_for_expression,
+)
 
 KIE_API_BASE = "https://api.kie.ai"
 KIE_UPLOAD_BASE = "https://kieai.redpandaai.co"
@@ -107,6 +115,62 @@ def _build_task_input(model: str, prompt: str, aspect: str, ref_urls: List[str])
     if ref_urls and "image-to-image" in model_lower:
         task_input["input_urls"] = ref_urls
     return task_input
+
+
+_UNAVAILABLE_MSG_RE = re.compile(
+    r"(?i)\b(unauthorized|invalid api key|authentication|insufficient (?:balance|credits|funds)|"
+    r"rate[ _-]?limit(?:ed)?|too many requests|quota exceeded|timeout|timed out|"
+    r"service unavailable|bad gateway|gateway timeout|internal server error|"
+    r"connection (?:reset|refused|aborted)|network is unreachable|temporary failure|"
+    r"urlerror|urlopen error|ssl|eof occurred|remote end closed)\b"
+)
+
+_UNAVAILABLE_HTTP_RE = re.compile(r"(?i)\bhttp error (?:401|402|429|5\d\d)\b")
+
+
+def _build_prompt(req: ImagePromptRequest) -> str:
+    """Single bridge from ``ImagePromptRequest`` to ``build_image_prompt`` preserving keyword args."""
+    return build_image_prompt(
+        req.scene_description,
+        mood=req.mood,
+        is_selfie=req.is_selfie,
+        location_ref=req.location_ref,
+        place=req.place,
+        shot=req.shot,
+        hair=req.hair,
+        face_in_photo=req.face_in_photo,
+        light=req.light,
+        include_body_ref=req.include_body_ref,
+    )
+
+
+def _infer_is_selfie(scene_description: str) -> bool:
+    desc_lower = scene_description.lower()
+    has_explicit_pov = any(p in desc_lower for p in (
+        "no people", "point-of-view", "pov", "looking down at",
+        "out the window", "stray cat", "cat on", "close-up of cup",
+        "close-up of book", "ceramic mug on", "steaming bowl", "pastry on",
+    ))
+    has_selfie_clues = any(s in desc_lower for s in (
+        "selfie", "wearing", worded("her hair"), worded("her face"), worded("herself"), "himself", "themself",
+        "portrait", "looking into camera", "in bed", "half-asleep", "holding phone",
+    ))
+    return not (has_explicit_pov and not has_selfie_clues)
+
+
+def _is_kie_unavailable_error(code: object, message: str, err: Optional[str], *, transport_error: bool = False) -> bool:
+    """True when Kie cannot serve the request (auth/credits/rate-limit/5xx/network); never true for hard refusals."""
+    code_str = str(code or "").strip()
+    haystack = re.sub(r"[_-]+", " ", f"{code_str} {message or ''} {err or ''}")
+    if _HARD_REFUSAL_RE.search(haystack):
+        return False
+    if transport_error:
+        return True
+    if code_str in {"401", "402", "429"} or (code_str.isdigit() and 500 <= int(code_str) < 600):
+        return True
+    if _UNAVAILABLE_HTTP_RE.search(err or ""):
+        return True
+    return bool(_UNAVAILABLE_MSG_RE.search(haystack))
 
 
 def _is_refusal(code: object, message: str) -> bool:
@@ -351,6 +415,213 @@ class ImageEngine:
         self.last_model = model
         return self._submit_and_poll_task(payload, model, prompt)
 
+    def _reset_last_state(self, face_in_photo: bool) -> None:
+        self.last_task_id = ""
+        self.last_outcome = "not_sent"
+        self.last_model = ""
+        self.last_fail_code = ""
+        self.last_fail_msg = ""
+        self.last_location = None
+        self.last_visual_entry = None
+        self.last_face_in_photo = face_in_photo
+        self._last_transport_error = False
+
+    def _comfyui_configured(self) -> bool:
+        return bool(config.comfyui_url and config.comfyui_workflow)
+
+    def _reconcile_comfyui_zero(self, comfy_id: str, comfy_label: str) -> None:
+        reservation = getattr(self, "reservation_id", None)
+        if not reservation:
+            return
+        from .budget_manager import budget_manager
+        mgr = getattr(self, "budget_mgr", None) or budget_manager
+        mgr.reconcile(
+            reservation,
+            0.0,
+            model=comfy_label,
+            action_type="image_generation",
+            details="local comfyui completion; no API cost",
+            request_id=comfy_id,
+        )
+
+    def _try_comfyui(
+        self,
+        scene_description: str,
+        *,
+        aspect: str,
+        is_selfie: bool,
+        place: Optional[str],
+        expression: Optional[str],
+        face_in_photo: bool,
+        light: Optional[str],
+    ) -> Tuple[Optional[bytes], str]:
+        from .comfy_engine import generate_via_comfyui
+        comfy_bytes, comfy_prompt, comfy_id, comfy_label = generate_via_comfyui(
+            scene_description,
+            aspect=aspect,
+            is_selfie=is_selfie,
+            place=place,
+            expression=expression,
+            face_in_photo=face_in_photo,
+            light=light,
+        )
+        if not comfy_bytes:
+            return None, ""
+        self.last_outcome = "completed"
+        self.last_task_id = comfy_id
+        self.last_model = comfy_label
+        self._reconcile_comfyui_zero(comfy_id, comfy_label)
+        return comfy_bytes, comfy_prompt
+
+    def _record_generation_history(
+        self,
+        scene_description: str,
+        shot: Optional[ShotVariant],
+        hair: Optional[str],
+        record_history: bool,
+    ) -> None:
+        from .runtime import MODE
+        if MODE.get() != "live":
+            return
+        try:
+            from .context_engine import home_now
+            entry = {
+                "date": home_now().date().isoformat(),
+                "shot": shot.key if shot else "",
+                "hair": hair or "",
+                "scene": scene_description[:160],
+            }
+            self.last_visual_entry = entry
+            if record_history:
+                _record_visual_history(entry)
+        except Exception as exc:
+            print(f"[ImageEngine] Visual history not recorded: {type(exc).__name__}")
+
+    def _make_dry_run_image(self, is_selfie: bool, loc_path: Optional[pathlib.Path]) -> bytes:
+        dry_model = config.kie_image_model if (is_selfie or loc_path) else config.kie_pov_model
+        print(f"[DRY-RUN Kie ImageEngine] Model: {dry_model}")
+        if is_selfie:
+            print(f"[DRY-RUN Kie ImageEngine] Master Ref: {FRONT_PATH.name}")
+        else:
+            print("[DRY-RUN Kie ImageEngine] POV Environmental Shot (No Person/Face)")
+        if loc_path:
+            print(f"[DRY-RUN Kie ImageEngine] Location Ref: {loc_path.name}")
+        print("[ImageEngine] Private generation prompt redacted.")
+        buf = io.BytesIO()
+        dummy_img = Image.new("RGB", (400, 533), color=(215, 210, 205))
+        dummy_img.save(buf, format="JPEG")
+        return buf.getvalue()
+
+    def _prepare_kie_references(
+        self,
+        prompt_req: ImagePromptRequest,
+        *,
+        shot: Optional[ShotVariant],
+        with_face: bool,
+        part_of_her: bool,
+        loc_path: Optional[pathlib.Path],
+    ) -> Tuple[List[str], List[str], Optional[pathlib.Path], Optional[str], ImagePromptRequest, str]:
+        # The whole-body picture makes a selfie from her own hand a far one, head to toe.
+        want_body_ref = with_face and how_taken(prompt_req.scene_description) != "in hand"
+        ref_urls: List[str] = self._identity_reference_urls(shot, want_body_ref) if with_face else []
+        face_only_ref_urls: List[str] = list(ref_urls[:-1]) if (want_body_ref and len(ref_urls) >= 2) else []
+        if part_of_her:
+            body = get_or_upload_reference(BODY_PATH, self.api_key)
+            ref_urls = [body] if body else []
+        prompt = _build_prompt(prompt_req)
+        if prompt_req.is_selfie and not ref_urls:
+            return [], [], loc_path, None, prompt_req, prompt
+
+        loc_url = get_or_upload_reference(loc_path, self.api_key) if loc_path else None
+        if loc_path and not loc_url:
+            # Location continuity is best-effort: regenerate the prompt without the place reference.
+            print("[ImageEngine] Location reference unavailable; continuing without it.")
+            loc_path = None
+            self.last_location = None
+            prompt_req = replace(prompt_req, location_ref=False)
+            prompt = _build_prompt(prompt_req)
+        if loc_url:
+            ref_urls.append(loc_url)
+            if face_only_ref_urls:
+                face_only_ref_urls.append(loc_url)
+        return ref_urls, face_only_ref_urls, loc_path, loc_url, prompt_req, prompt
+
+    def _is_kie_unavailable(self, err: Optional[str]) -> bool:
+        return _is_kie_unavailable_error(
+            self.last_fail_code,
+            self.last_fail_msg,
+            err,
+            transport_error=getattr(self, "_last_transport_error", False),
+        )
+
+    def _handle_kie_failure(
+        self,
+        img_bytes: Optional[bytes],
+        prompt_used: str,
+        err: Optional[str],
+        *,
+        model: str,
+        prompt_req: ImagePromptRequest,
+        prompt: str,
+        aspect: str,
+        ref_urls: List[str],
+        face_only_ref_urls: List[str],
+        use_i2i: bool,
+        comfy_tried: bool,
+        expression: Optional[str],
+    ) -> Tuple[Optional[bytes], str, Optional[str]]:
+        if img_bytes:
+            return img_bytes, prompt_used, err
+        soft_refusal = _is_gpt_image_model(model) and self._is_soft_refusal(img_bytes, err)
+        kie_unavailable = self._is_kie_unavailable(err)
+        if not soft_refusal and not kie_unavailable:
+            return img_bytes, prompt_used, err
+
+        from . import diagnostics
+        detail = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or err or '')[:120]}"
+        if soft_refusal:
+            diagnostics.count("image_refusal")
+        fallback_counted = False
+        if not comfy_tried and self._comfyui_configured():
+            diagnostics.count("image_fallback")
+            fallback_counted = True
+            reason = "refused" if soft_refusal else "unavailable"
+            print(f"[Kie ImageEngine] {model} {reason} ({detail}); trying local ComfyUI.")
+            comfy_bytes, comfy_prompt = self._try_comfyui(
+                prompt_req.scene_description,
+                aspect=aspect,
+                is_selfie=prompt_req.is_selfie,
+                place=prompt_req.place,
+                expression=expression,
+                face_in_photo=prompt_req.face_in_photo,
+                light=prompt_req.light,
+            )
+            if comfy_bytes:
+                return comfy_bytes, comfy_prompt, None
+
+        if not soft_refusal:
+            return img_bytes, prompt_used, err
+
+        reservation = getattr(self, "reservation_id", None)
+        if face_only_ref_urls:
+            print(f"[Kie ImageEngine] {model} refused ({detail}); retrying {model} without body reference.")
+            face_only_prompt = _build_prompt(replace(prompt_req, include_body_ref=False))
+            face_only_payload = {
+                "model": model,
+                "input": _build_task_input(model, face_only_prompt, aspect, face_only_ref_urls),
+            }
+            img_bytes, prompt_used, err = self._submit_retry_task(face_only_payload, model, face_only_prompt, reservation)
+            detail = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
+        fallback_model = _fallback_model_for(model, use_i2i=use_i2i) if self._is_soft_refusal(img_bytes, err) else ""
+        if fallback_model:
+            if not fallback_counted:
+                diagnostics.count("image_fallback")
+            print(f"[Kie ImageEngine] {model} refused ({detail}); falling back to {fallback_model}.")
+            fallback_input = _build_task_input(fallback_model, prompt, aspect, ref_urls if use_i2i else [])
+            fallback_payload = {"model": fallback_model, "input": fallback_input}
+            img_bytes, prompt_used, err = self._submit_retry_task(fallback_payload, fallback_model, prompt, reservation)
+        return img_bytes, prompt_used, err
+
     def generate_image(
         self,
         scene_description: str,
@@ -375,14 +646,7 @@ class ImageEngine:
         """
         from .runtime import MODE
         is_dry = (dry_run if dry_run is not None else config.dry_run) or MODE.get() == "offline"
-        self.last_task_id = ""
-        self.last_outcome = "not_sent"
-        self.last_model = ""
-        self.last_fail_code = ""
-        self.last_fail_msg = ""
-        self.last_location = None
-        self.last_visual_entry = None
-        self.last_face_in_photo = face_in_photo
+        self._reset_last_state(face_in_photo)
         if not scene_description.strip():
             return None, "", "No grounded scene supplied"
         if any(private_scene_blocked(str(x)) for x in (scene_description, place, expression, light) if x):
@@ -390,54 +654,39 @@ class ImageEngine:
             return None, "", "Blocked by fixed safety limit"
 
         if is_selfie is None:
-            desc_lower = scene_description.lower()
-            has_explicit_pov = any(p in desc_lower for p in (
-                "no people", "point-of-view", "pov", "looking down at", 
-                "out the window", "stray cat", "cat on", "close-up of cup", 
-                "close-up of book", "ceramic mug on", "steaming bowl", "pastry on"
-            ))
-            has_selfie_clues = any(s in desc_lower for s in (
-                "selfie", "wearing", worded("her hair"), worded("her face"), worded("herself"), "himself", "themself",
-                "portrait", "looking into camera", "in bed", "half-asleep", "holding phone"
-            ))
-            is_selfie = not (has_explicit_pov and not has_selfie_clues)
-
+            is_selfie = _infer_is_selfie(scene_description)
         if is_selfie and face_in_photo and is_body_closeup_without_face(scene_description):
             face_in_photo = False
             expression = None
         self.last_face_in_photo = face_in_photo
 
         aspect = normalize_aspect(aspect)
-        shot, hair = self._pick_look(scene_description, expression, persist_history=(not is_dry and record_history)) if (is_selfie and face_in_photo) else (None, None)
-        loc_path = location_reference_path(location) if location else None
         with_face = is_selfie and face_in_photo  # a portrait sent along brings her face into a close-up of her hands
         part_of_her = is_selfie and not face_in_photo  # so this one gets the body picture alone
+        shot, hair = self._pick_look(scene_description, expression, persist_history=(not is_dry and record_history)) if with_face else (None, None)
+        loc_path = location_reference_path(location) if location else None
         self.last_location = loc_path.parent.name if loc_path else None
-        prompt = build_image_prompt(scene_description, mood=mood, is_selfie=is_selfie, location_ref=bool(loc_path),
-                                    place=place, shot=shot, hair=hair, face_in_photo=face_in_photo, light=light)
+        prompt_req = ImagePromptRequest(
+            scene_description=scene_description,
+            mood=mood,
+            is_selfie=is_selfie,
+            location_ref=bool(loc_path),
+            place=place,
+            shot=shot,
+            hair=hair,
+            face_in_photo=face_in_photo,
+            light=light,
+        )
 
         if is_dry:
-            dry_model = config.kie_image_model if (is_selfie or loc_path) else config.kie_pov_model
-            print(f"[DRY-RUN Kie ImageEngine] Model: {dry_model}")
-            if is_selfie:
-                print(f"[DRY-RUN Kie ImageEngine] Master Ref: {FRONT_PATH.name}")
-            else:
-                print("[DRY-RUN Kie ImageEngine] POV Environmental Shot (No Person/Face)")
-            if loc_path:
-                print(f"[DRY-RUN Kie ImageEngine] Location Ref: {loc_path.name}")
-            print("[ImageEngine] Private generation prompt redacted.")
-            buf = io.BytesIO()
-            dummy_img = Image.new("RGB", (400, 533), color=(215, 210, 205))
-            dummy_img.save(buf, format="JPEG")
-            return buf.getvalue(), prompt, None
+            prompt = _build_prompt(prompt_req)
+            return self._make_dry_run_image(is_selfie, loc_path), prompt, None
 
         # Optional local ComfyUI as primary engine (when enabled and configured)
         comfy_tried = False
-        if not is_dry and config.comfyui_primary and config.comfyui_url and config.comfyui_workflow:
+        if config.comfyui_primary and self._comfyui_configured():
             comfy_tried = True
-            from .comfy_engine import generate_via_comfyui
-            reservation = getattr(self, "reservation_id", None)
-            comfy_bytes, comfy_prompt, comfy_id, comfy_label = generate_via_comfyui(
+            comfy_bytes, comfy_prompt = self._try_comfyui(
                 scene_description,
                 aspect=aspect,
                 is_selfie=is_selfie,
@@ -447,92 +696,16 @@ class ImageEngine:
                 light=light,
             )
             if comfy_bytes:
-                self.last_outcome = "completed"
-                self.last_task_id = comfy_id
-                self.last_model = comfy_label
-                if reservation:
-                    from .budget_manager import budget_manager
-                    mgr = getattr(self, "budget_mgr", None) or budget_manager
-                    mgr.reconcile(
-                        reservation,
-                        0.0,
-                        model=comfy_label,
-                        action_type="image_generation",
-                        details="local comfyui completion; no API cost",
-                        request_id=comfy_id,
-                    )
-                if MODE.get() == "live":
-                    try:
-                        from .context_engine import home_now
-                        entry = {
-                            "date": home_now().date().isoformat(),
-                            "shot": shot.key if shot else "",
-                            "hair": hair or "",
-                            "scene": scene_description[:160],
-                        }
-                        self.last_visual_entry = entry
-                        if record_history:
-                            _record_visual_history(entry)
-                    except Exception as exc:
-                        print(f"[ImageEngine] Visual history not recorded: {type(exc).__name__}")
+                self._record_generation_history(scene_description, shot, hair, record_history)
                 return comfy_bytes, comfy_prompt, None
 
         if not self.api_key:
-            return None, prompt, "KIE_API_KEY is not configured (.env)."
-
-        # 1. Identity references for selfies: a1 face, the shot's expression/angle reference, c5 body
-        # The whole-body picture makes a selfie from her own hand a far one, head to toe.
-        want_body_ref = with_face and how_taken(scene_description) != "in hand"
-        ref_urls: List[str] = self._identity_reference_urls(shot, want_body_ref) if with_face else []
-        face_only_ref_urls: List[str] = list(ref_urls[:-1]) if (want_body_ref and len(ref_urls) >= 2) else []
-        if part_of_her:
-            body = get_or_upload_reference(BODY_PATH, self.api_key)
-            ref_urls = [body] if body else []
-        if is_selfie and not ref_urls:
-            return None, prompt, "Required identity references unavailable; selfie blocked"
-        loc_url = get_or_upload_reference(loc_path, self.api_key) if loc_path else None
-        if loc_path and not loc_url:
-            # Location continuity is best-effort: regenerate the prompt without the place reference.
-            print("[ImageEngine] Location reference unavailable; continuing without it.")
-            loc_path = None
-            self.last_location = None
-            prompt = build_image_prompt(scene_description, mood=mood, is_selfie=is_selfie, place=place, shot=shot, hair=hair,
-                                        face_in_photo=face_in_photo, light=light)
-        if loc_url:
-            ref_urls.append(loc_url)
-            if face_only_ref_urls:
-                face_only_ref_urls.append(loc_url)
-        use_i2i = bool(ref_urls)
-        model = config.kie_image_model if use_i2i else config.kie_pov_model
-
-        # 2. Build task payload
-        task_input = _build_task_input(model, prompt, aspect, ref_urls if use_i2i else [])
-        if task_input.get("input_urls") or task_input.get("image_urls"):
-            print(f"[Kie ImageEngine] Model: {model} | References Fed: {len(ref_urls)} URLs (location ref: {'yes' if loc_url else 'no'})")
-        else:
-            print(f"[Kie ImageEngine] Model: {model} | Notice: Running {'text-to-image POV' if not is_selfie else 'text-to-image'}")
-
-        print("[ImageEngine] Generation prompt redacted.")
-
-        payload = {
-            "model": model,
-            "input": task_input,
-        }
-
-        self.last_model = model
-        img_bytes, prompt_used, err = self._submit_and_poll_task(payload, model, prompt)
-        if _is_gpt_image_model(model) and self._is_soft_refusal(img_bytes, err):
-            from . import diagnostics
-            refusal_note = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
-            diagnostics.count("image_refusal")
-            reservation = getattr(self, "reservation_id", None)
-            fallback_counted = False
-            if not comfy_tried and config.comfyui_url and config.comfyui_workflow:
-                from .comfy_engine import generate_via_comfyui
+            prompt = _build_prompt(prompt_req)
+            if not comfy_tried and self._comfyui_configured():
+                from . import diagnostics
                 diagnostics.count("image_fallback")
-                fallback_counted = True
-                print(f"[Kie ImageEngine] {model} refused ({refusal_note}); trying local ComfyUI before Seedream.")
-                comfy_bytes, comfy_prompt, comfy_id, comfy_label = generate_via_comfyui(
+                print("[Kie ImageEngine] KIE_API_KEY missing; trying local ComfyUI.")
+                comfy_bytes, comfy_prompt = self._try_comfyui(
                     scene_description,
                     aspect=aspect,
                     is_selfie=is_selfie,
@@ -542,63 +715,64 @@ class ImageEngine:
                     light=light,
                 )
                 if comfy_bytes:
-                    self.last_outcome = "completed"
-                    self.last_task_id = comfy_id
-                    self.last_model = comfy_label
-                    img_bytes, prompt_used, err = comfy_bytes, comfy_prompt, None
-                    if reservation:
-                        from .budget_manager import budget_manager
-                        mgr = getattr(self, "budget_mgr", None) or budget_manager
-                        mgr.reconcile(
-                            reservation,
-                            0.0,
-                            model=comfy_label,
-                            action_type="image_generation",
-                            details="local comfyui completion; no API cost",
-                            request_id=comfy_id,
-                        )
-            if not img_bytes and face_only_ref_urls:
-                print(f"[Kie ImageEngine] {model} refused ({refusal_note}); retrying {model} without body reference.")
-                face_only_prompt = build_image_prompt(
+                    self._record_generation_history(scene_description, shot, hair, record_history)
+                    return comfy_bytes, comfy_prompt, None
+            return None, prompt, "KIE_API_KEY is not configured (.env)."
+
+        ref_urls, face_only_ref_urls, loc_path, loc_url, prompt_req, prompt = self._prepare_kie_references(
+            prompt_req,
+            shot=shot,
+            with_face=with_face,
+            part_of_her=part_of_her,
+            loc_path=loc_path,
+        )
+        if is_selfie and not ref_urls:
+            if not comfy_tried and self._comfyui_configured():
+                from . import diagnostics
+                diagnostics.count("image_fallback")
+                print("[Kie ImageEngine] Required identity references unavailable; trying local ComfyUI.")
+                comfy_bytes, comfy_prompt = self._try_comfyui(
                     scene_description,
-                    mood=mood,
+                    aspect=aspect,
                     is_selfie=is_selfie,
-                    location_ref=bool(loc_path),
                     place=place,
-                    shot=shot,
-                    hair=hair,
+                    expression=expression,
                     face_in_photo=face_in_photo,
                     light=light,
-                    include_body_ref=False,
                 )
-                face_only_payload = {
-                    "model": model,
-                    "input": _build_task_input(model, face_only_prompt, aspect, face_only_ref_urls),
-                }
-                img_bytes, prompt_used, err = self._submit_retry_task(face_only_payload, model, face_only_prompt, reservation)
-                refusal_note = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
-            fallback_model = _fallback_model_for(model, use_i2i=use_i2i) if self._is_soft_refusal(img_bytes, err) else ""
-            if fallback_model:
-                if not fallback_counted:
-                    diagnostics.count("image_fallback")
-                print(f"[Kie ImageEngine] {model} refused ({refusal_note}); falling back to {fallback_model}.")
-                fallback_input = _build_task_input(fallback_model, prompt, aspect, ref_urls if use_i2i else [])
-                fallback_payload = {"model": fallback_model, "input": fallback_input}
-                img_bytes, prompt_used, err = self._submit_retry_task(fallback_payload, fallback_model, prompt, reservation)
-        if img_bytes and MODE.get() == "live":
-            try:
-                from .context_engine import home_now
-                entry = {
-                    "date": home_now().date().isoformat(),
-                    "shot": shot.key if shot else "",
-                    "hair": hair or "",
-                    "scene": scene_description[:160],
-                }
-                self.last_visual_entry = entry
-                if record_history:
-                    _record_visual_history(entry)
-            except Exception as exc:
-                print(f"[ImageEngine] Visual history not recorded: {type(exc).__name__}")
+                if comfy_bytes:
+                    self._record_generation_history(scene_description, shot, hair, record_history)
+                    return comfy_bytes, comfy_prompt, None
+            return None, prompt, "Required identity references unavailable; selfie blocked"
+
+        use_i2i = bool(ref_urls)
+        model = config.kie_image_model if use_i2i else config.kie_pov_model
+        task_input = _build_task_input(model, prompt, aspect, ref_urls if use_i2i else [])
+        if task_input.get("input_urls") or task_input.get("image_urls"):
+            print(f"[Kie ImageEngine] Model: {model} | References Fed: {len(ref_urls)} URLs (location ref: {'yes' if loc_url else 'no'})")
+        else:
+            print(f"[Kie ImageEngine] Model: {model} | Notice: Running {'text-to-image POV' if not is_selfie else 'text-to-image'}")
+        print("[ImageEngine] Generation prompt redacted.")
+
+        payload = {"model": model, "input": task_input}
+        self.last_model = model
+        img_bytes, prompt_used, err = self._submit_and_poll_task(payload, model, prompt)
+        img_bytes, prompt_used, err = self._handle_kie_failure(
+            img_bytes,
+            prompt_used,
+            err,
+            model=model,
+            prompt_req=prompt_req,
+            prompt=prompt,
+            aspect=aspect,
+            ref_urls=ref_urls,
+            face_only_ref_urls=face_only_ref_urls,
+            use_i2i=use_i2i,
+            comfy_tried=comfy_tried,
+            expression=expression,
+        )
+        if img_bytes:
+            self._record_generation_history(scene_description, shot, hair, record_history)
         return img_bytes, prompt_used, err
 
     def record_visual_entry(self, entry: Optional[dict]) -> None:
@@ -638,6 +812,7 @@ class ImageEngine:
         self.last_outcome = "uncertain"
         self.last_fail_code = ""
         self.last_fail_msg = ""
+        self._last_transport_error = False
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
@@ -668,8 +843,12 @@ class ImageEngine:
                 self.last_outcome = "rejected"
                 self.last_fail_code = str(parsed_code or e.code)
                 self.last_fail_msg = str(parsed_msg or raw_body[:300])
+            elif e.code >= 500:
+                self.last_fail_code = str(parsed_code or e.code)
+                self.last_fail_msg = str(parsed_msg or raw_body[:300])
             return None, prompt, f"Kie createTask failed: {e}"
         except Exception as e:
+            self._last_transport_error = True
             return None, prompt, f"Kie createTask failed: {e}"
 
         self.last_task_id = task_id
@@ -745,6 +924,7 @@ class ImageEngine:
             except Exception as e:
                 print(f"[Kie ImageEngine] Polling notice: {e}")
 
+        self._last_transport_error = True
         return None, prompt, f"Kie task {task_id} timed out after {timeout}s"
 
     def query_task_receipt(self, task_id: str) -> Tuple[str, str]:

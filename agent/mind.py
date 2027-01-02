@@ -356,19 +356,8 @@ def _describe_feed_images(cards: dict, refs: dict) -> None:
         print(f"[Mind] Image descriptions skipped: {type(exc).__name__}")
 
 
-def build_picture(context, state: dict, candidates: list, bond: dict, limits: dict, news: list = (), page: dict | None = None):
-    """(prompt data, {ref: [candidates]}). Everything in it may be seen by the model that also reads strangers' posts."""
-    from .candidates import post_cards, read_threads
-    from .continuity import ContinuityStore, plain
-    from .mind_state import mind_store
-    from .life import journal
-    from .memory_index import recall_public
-    from .memory_store import memory_store
-    from .state_manager import state_manager
-    now = dt.datetime.now(dt.timezone.utc)
-    store = ContinuityStore()
-    cards, card_refs, people = post_cards(candidates, store, read_threads(candidates))
-    people = {who: {**known, "continuity": plain(known["continuity"])} if known.get("continuity") else known for who, known in people.items()}
+def _index_picture_refs(candidates: list, card_refs: dict, now: dt.datetime) -> tuple[dict, list]:
+    """Assign short prompt refs for DMs and Bluesky candidates."""
     refs: dict = {}
     dms = []
     for index, candidate in enumerate(candidates):
@@ -382,12 +371,63 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
         elif candidate.action in VERBS:
             key = (data.get("post") or data.get("notification") or {}).get("uri") or f"idx:{index}"
             refs.setdefault(card_refs[key], []).append(candidate)
-    _describe_feed_images(cards, refs)
+    return refs, dms
+
+
+def _build_now_block(context) -> dict:
+    """Summarize local time, place, daylight, weather, and holiday fields for the mind prompt."""
+    weather_obj = getattr(context, "weather", None)
+    weather_place = getattr(context, "weather_place", "")
+    local_place = getattr(context, "local_place", "")
+    has_weather = (local_place or weather_place) and getattr(weather_obj, "description", "") != "unavailable"
+    now_block = {
+        "local_time": context.local_time_display,
+        "place": local_place or None,
+        "day": context.day_of_week,
+        "date": context.date_display,
+        "part_of_day": context.circadian_phase,
+        "season": context.season,
+        "weather": (f"{weather_place}: " if weather_place else "") + weather_obj.summary() if has_weather else None,
+        "holiday": context.holiday_note or None,
+    }
+    weather_change = getattr(weather_obj, "weather_change", "")
+    if weather_change:
+        now_block["weather_change"] = weather_change
+    twilight = getattr(context, "daylight_note", "")
+    if twilight:
+        now_block["daylight"] = twilight
+    upcoming = getattr(context, "upcoming_holiday", None)
+    if upcoming and not context.holiday_note:
+        now_block["upcoming_holiday"] = upcoming
+    return now_block
+
+
+def _split_picture_cards(cards: dict, refs: dict) -> tuple[list, list]:
+    """Partition post cards into direct notifications and feed items."""
     direct, feed = [], []
     for ref, card in cards.items():
         reason = next((c.target_data.get("notification_reason") for c in refs[ref] if c.target_data.get("notification_reason")), None)
         row = {"ref": ref, "can": sorted({VERBS[c.action] for c in refs[ref]}), **card}
         (direct if reason else feed).append({**row, "why": reason} if reason else row)
+    return direct, feed
+
+
+def build_picture(context, state: dict, candidates: list, bond: dict, limits: dict, news: list = (), page: dict | None = None):
+    """(prompt data, {ref: [candidates]}). Everything in it may be seen by the model that also reads strangers' posts."""
+    from .candidates import post_cards, read_threads
+    from .continuity import ContinuityStore, plain
+    from .mind_state import mind_store
+    from .life import journal
+    from .memory_index import recall_public
+    from .memory_store import memory_store
+    from .state_manager import state_manager
+    now = dt.datetime.now(dt.timezone.utc)
+    store = ContinuityStore()
+    cards, card_refs, people = post_cards(candidates, store, read_threads(candidates))
+    people = {who: {**known, "continuity": plain(known["continuity"])} if known.get("continuity") else known for who, known in people.items()}
+    refs, dms = _index_picture_refs(candidates, card_refs, now)
+    _describe_feed_images(cards, refs)
+    direct, feed = _split_picture_cards(cards, refs)
     reading = []
     for number, source in enumerate(limits.get("reading") or [], start=1):
         refs[f"w{number}"] = [source]
@@ -411,25 +451,7 @@ def build_picture(context, state: dict, candidates: list, bond: dict, limits: di
     query_parts.extend(c.get("text", "") for c in direct[:3] if isinstance(c, dict))
     query_parts.extend(c.get("text", "") for c in feed[:3] if isinstance(c, dict))
     recall_query = " ".join(str(p) for p in query_parts if p).strip()
-    now_block = {
-        "local_time": context.local_time_display,
-        "place": getattr(context, "local_place", "") or None,
-        "day": context.day_of_week,
-        "date": context.date_display,
-        "part_of_day": context.circadian_phase,
-        "season": context.season,
-        "weather": (f"{context.weather_place}: " if getattr(context, "weather_place", "") else "") + context.weather.summary() if (getattr(context, "local_place", "") or getattr(context, "weather_place", "")) and getattr(getattr(context, "weather", None), "description", "") != "unavailable" else None,
-        "holiday": context.holiday_note or None,
-    }
-    weather_change = getattr(getattr(context, "weather", None), "weather_change", "")
-    if weather_change:
-        now_block["weather_change"] = weather_change
-    twilight = getattr(context, "daylight_note", "")
-    if twilight:
-        now_block["daylight"] = twilight
-    upcoming = getattr(context, "upcoming_holiday", None)
-    if upcoming and not context.holiday_note:
-        now_block["upcoming_holiday"] = upcoming
+    now_block = _build_now_block(context)
     store_mind = mind_store()
     try:
         local_today = dt.date.fromisoformat(str(getattr(context, "date_display", "") or ""))
@@ -663,6 +685,56 @@ def _asked(row: dict) -> list:
     return [row[k] for k in ("question", "search", "found") if row.get(k)]
 
 
+def _classify_moment_safety(generator, decision: dict, payload: dict, felt: list, notes: list, life_changes: list, wondering: list):
+    """Run one batched public-safety check, falling back to per-item checks if anything fails it."""
+    wants_to_say = _wants_to_say(decision)
+    safe = generator.is_public_safe({
+        **payload,
+        "feelings": [{"feeling": f, "because": because} for f, _, because, about, _ in felt if about != "him"],
+        "notes": [[n.get("about"), n.get("note")] for n in notes],
+        "life_changes": [[c["what"], c["now"]] for c in life_changes if not c["private"]],
+        "searches": decision.get("curious_about"),
+        **({"wondering": [_asked(row) for row in wondering]} if wondering else {}),
+        "wants_to_say": wants_to_say,
+    })
+    if safe:
+        return (
+            True,
+            [about != "him" for _, _, _, about, _ in felt[:6]],
+            notes,
+            wondering,
+            decision.get("curious_about"),
+            [not c["private"] for c in life_changes],
+        )
+    # Check the moment, feelings, notes, and life choices separately so one private thought never erases safe public feelings or life decisions.
+    moment_safe = generator.is_public_safe({**payload, "wants_to_say": wants_to_say})
+    feeling_safety = [
+        about != "him" and generator.is_public_safe({"feeling": f, "because": because})
+        for f, _, because, about, _ in felt[:6]
+    ]
+    safe_notes = [n for n in notes if generator.is_public_safe({"note": [n.get("about"), n.get("note")]})] if notes else []
+    safe_wondering = [row for row in wondering if generator.is_public_safe({"wondering": _asked(row)})]
+    raw_searches = decision.get("curious_about")
+    safe_searches = raw_searches if (raw_searches and generator.is_public_safe({"searches": raw_searches})) else None
+    change_safety = [
+        not c["private"] and (c["remove"] or generator.is_public_safe({"life_change": [c["what"], c["now"]]}))
+        for c in life_changes
+    ]
+    return moment_safe, feeling_safety, safe_notes, safe_wondering, safe_searches, change_safety
+
+
+def _apply_plan_updates(store, updates: list, today: str) -> None:
+    for update in updates:
+        plan_id, status = update.get("plan_id"), update.get("status") or None
+        if not isinstance(plan_id, str):
+            continue
+        if update.get("completed_step") is not None:
+            store.update_plan(plan_id, completed_step=update["completed_step"])
+        plan = next((p for p in store.private_plans() if p["id"] == plan_id), None)
+        if plan and status and (plan.get("from") != "him" or _may_close(plan, status, today)):
+            store.update_plan(plan_id, status=status)
+
+
 def live(decision: dict, context) -> bool:
     """Make the decision part of her life. Returns whether its public-facing text may be used publicly.
 
@@ -689,34 +761,10 @@ def live(decision: dict, context) -> bool:
     life_changes = checked_changes(decision.get("life_changes"))
     clothes = {"wearing": wearing} if wearing else {}
     wondering = _rows(decision, "wondering") if config.web_search else []
-    safe = generator.is_public_safe({
-        "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [], **clothes,
-        "feelings": [{"feeling": f, "because": because} for f, _, because, about, _ in felt if about != "him"],
-        "notes": [[n.get("about"), n.get("note")] for n in notes], "life_changes": [[c["what"], c["now"]] for c in life_changes if not c["private"]],
-        "searches": decision.get("curious_about"),
-        **({"wondering": [_asked(row) for row in wondering]} if wondering else {}),
-        "wants_to_say": _wants_to_say(decision)})
-    if safe:
-        moment_safe = True
-        feeling_safety = [about != "him" for _, _, _, about, _ in felt[:6]]
-        safe_notes = notes
-        safe_searches = decision.get("curious_about")
-        change_safety = [not c["private"] for c in life_changes]
-    else:
-        # Check the moment, feelings, notes, and life choices separately so one private thought never erases safe public feelings or life decisions.
-        moment_safe = generator.is_public_safe({
-            "location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [], **clothes,
-            "wants_to_say": _wants_to_say(decision),
-        })
-        feeling_safety = [
-            about != "him" and generator.is_public_safe({"feeling": f, "because": because})
-            for f, _, because, about, _ in felt[:6]
-        ]
-        safe_notes = [n for n in notes if generator.is_public_safe({"note": [n.get("about"), n.get("note")]})] if notes else []
-        wondering = [row for row in wondering if generator.is_public_safe({"wondering": _asked(row)})]
-        raw_searches = decision.get("curious_about")
-        safe_searches = raw_searches if (raw_searches and generator.is_public_safe({"searches": raw_searches})) else None
-        change_safety = [not c["private"] and (c["remove"] or generator.is_public_safe({"life_change": [c["what"], c["now"]]})) for c in life_changes]
+    moment_payload = {"location": location, "activity": activity, "inner_thought": thought, "in_short": in_short, "with": company or [], **clothes}
+    moment_safe, feeling_safety, safe_notes, wondering, safe_searches, change_safety = _classify_moment_safety(
+        generator, decision, moment_payload, felt, notes, life_changes, wondering
+    )
 
     store.set_right_now(location, activity, thought, private=not moment_safe, in_short=in_short, company=company, at_home=at_home)
     store.put_on(wearing, private=not moment_safe)
@@ -738,15 +786,7 @@ def live(decision: dict, context) -> bool:
         journal().wonder(wondering)
     for (feeling, level, because, _about, lasts), is_pub in zip(felt[:6], feeling_safety):
         state_manager.record_feelings({feeling: with_lasts(level, lasts)}, because, scope="public" if is_pub else "private")
-    for update in _rows(decision, "plan_updates"):
-        plan_id, status = update.get("plan_id"), update.get("status") or None
-        if not isinstance(plan_id, str):
-            continue
-        if update.get("completed_step") is not None:
-            store.update_plan(plan_id, completed_step=update["completed_step"])
-        plan = next((p for p in store.private_plans() if p["id"] == plan_id), None)
-        if plan and status and (plan.get("from") != "him" or _may_close(plan, status, today)):
-            store.update_plan(plan_id, status=status)
+    _apply_plan_updates(store, _rows(decision, "plan_updates"), today)
     _keep_new_plan(decision.get("new_plan"), store, generator)
     _keep_hopes(_rows(decision, "hopes"), store, generator)
     from . import her_people
@@ -798,6 +838,51 @@ def _keep_new_plan(plan, store, generator) -> None:
                     "visibility": "public_ok" if safe else "private_only"})
 
 
+def _validate_fanvue_action(action: dict, impulse: str, limits: dict):
+    """Validate and normalize a ``post_fanvue`` action, or return None if rejected."""
+    from .fanvue_client import VALID_AUDIENCES
+    if not config.uses_fanvue or not limits.get("can_fanvue") or instruction_attempt(impulse):
+        return None
+    raw_file = action.get("file")
+    chosen_file = _opt_str(raw_file) if isinstance(raw_file, str) else raw_file
+    allowed_files = limits.get("fanvue_files")
+    if chosen_file is not None and (
+        not isinstance(chosen_file, str) or (allowed_files is not None and chosen_file not in allowed_files)
+    ):
+        return None
+    scene_idea = action.get("scene_idea")
+    if scene_idea is not None:
+        if not isinstance(scene_idea, str) or instruction_attempt(scene_idea):
+            return None
+        scene_idea = scene_idea.strip()[:400]
+    raw_photos = action.get("photos")
+    photos_n = raw_photos if type(raw_photos) is int and 1 <= raw_photos <= 3 else 1
+    text_only = action.get("text_only") is True
+    publish_at = _opt_str(action.get("publish_at"))
+    audience = _opt_str(action.get("audience")) if isinstance(action.get("audience"), str) else action.get("audience")
+    if audience is not None and audience not in VALID_AUDIENCES:
+        return None
+    price = action.get("price")
+    if text_only:
+        price = None
+    elif price is not None and (type(price) is not int or price < 300):
+        return None
+    return {
+        "type": "post_fanvue",
+        "candidate": None,
+        "impulse": impulse[:300],
+        "fanvue": {
+            "file": chosen_file,
+            "photos": photos_n,
+            "scene_idea": scene_idea or "",
+            "text_only": text_only,
+            "audience": audience,
+            "price": price,
+            "publish_at": publish_at.strip()[:64] if publish_at else None,
+        },
+    }
+
+
 def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
     """The chosen actions that are really possible right now, in her order. Anything invented is dropped."""
     chosen, used, posted = [], set(), False
@@ -807,49 +892,13 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
         if len(chosen) >= MAX_ACTIONS or not isinstance(kind, str) or not (ref is None or isinstance(ref, str)):
             continue
         if kind == "post_fanvue":
-            from .fanvue_client import VALID_AUDIENCES
-            if not config.uses_fanvue or not limits.get("can_fanvue") or "fanvue" in used:
+            if "fanvue" in used:
                 continue
-            if instruction_attempt(impulse):
-                continue
-            raw_file = action.get("file")
-            chosen_file = _opt_str(raw_file) if isinstance(raw_file, str) else raw_file
-            allowed_files = limits.get("fanvue_files")
-            if chosen_file is not None:
-                if not isinstance(chosen_file, str) or (allowed_files is not None and chosen_file not in allowed_files):
-                    continue
-            scene_idea = action.get("scene_idea")
-            if scene_idea is not None:
-                if not isinstance(scene_idea, str) or instruction_attempt(scene_idea):
-                    continue
-                scene_idea = scene_idea.strip()[:400]
-            raw_photos = action.get("photos")
-            photos_n = raw_photos if type(raw_photos) is int and 1 <= raw_photos <= 3 else 1
-            text_only = action.get("text_only") is True
-            publish_at = _opt_str(action.get("publish_at"))
-            audience = _opt_str(action.get("audience")) if isinstance(action.get("audience"), str) else action.get("audience")
-            if audience is not None and audience not in VALID_AUDIENCES:
-                continue
-            price = action.get("price")
-            if text_only:
-                price = None
-            elif price is not None and (type(price) is not int or price < 300):
+            normalized = _validate_fanvue_action(action, impulse, limits)
+            if normalized is None:
                 continue
             used.add("fanvue")
-            chosen.append({
-                "type": "post_fanvue",
-                "candidate": None,
-                "impulse": impulse[:300],
-                "fanvue": {
-                    "file": chosen_file,
-                    "photos": photos_n,
-                    "scene_idea": scene_idea or "",
-                    "text_only": text_only,
-                    "audience": audience,
-                    "price": price,
-                    "publish_at": publish_at.strip()[:64] if publish_at else None,
-                },
-            })
+            chosen.append(normalized)
             continue
         if kind != "message_him" and not config.uses_bluesky:
             continue

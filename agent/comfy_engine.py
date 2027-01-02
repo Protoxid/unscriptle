@@ -22,6 +22,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import places
 from .config import PROJECT_ROOT, config
+from .net_utils import is_connection_refused as _is_conn_refused
 from .persona import worded
 from .visual_identity import (
     _COMFY_PHONE_OPTICS,
@@ -895,11 +896,6 @@ def _pick_output_image(outputs: dict) -> Optional[dict]:
             if temp_pick is None:
                 temp_pick = info
     return temp_pick
-
-
-def _is_conn_refused(exc: BaseException) -> bool:
-    reason = getattr(exc, "reason", exc)
-    return isinstance(reason, ConnectionRefusedError)
 
 
 def is_comfyui_available(

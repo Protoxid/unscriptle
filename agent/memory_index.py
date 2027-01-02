@@ -26,7 +26,7 @@ from typing import Callable, Iterable, Optional
 from .storage import file_lock
 from .vault import MEMORY_INDEX as FILE_NAME
 
-VERSION = 2  # raise it whenever the tables or the rows change
+VERSION = 3  # raise it whenever the tables or the rows change
 CANDIDATES = 300
 PASSAGE = 400
 RRF_K = 60
@@ -249,7 +249,13 @@ class MemoryIndex:
             if version == 0:
                 db.executescript(f"""
                     BEGIN;
-                    CREATE TABLE files (source TEXT PRIMARY KEY, digest TEXT NOT NULL);
+                    CREATE TABLE files (
+                        source TEXT PRIMARY KEY,
+                        digest TEXT NOT NULL,
+                        mtime_ns INTEGER,
+                        size INTEGER,
+                        ino INTEGER
+                    );
                     CREATE TABLE docs (
                         id INTEGER PRIMARY KEY, source TEXT NOT NULL, kind TEXT NOT NULL,
                         scope TEXT NOT NULL CHECK (scope IN ('public', 'private')), owner TEXT NOT NULL,
@@ -270,10 +276,42 @@ class MemoryIndex:
         """Replace the rows of every file that changed since it was last indexed."""
         for source in sources:
             path = Path(source.path)
-            digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else ""
-            known = db.execute("SELECT digest FROM files WHERE source = ?", (source.name,)).fetchone()
-            if known and known[0] == digest:
-                continue
+            try:
+                st = path.stat()
+                mtime_ns: Optional[int] = st.st_mtime_ns
+                size: Optional[int] = st.st_size
+                ino: Optional[int] = st.st_ino
+            except OSError:
+                mtime_ns = None
+                size = None
+                ino = None
+
+            known = db.execute(
+                "SELECT digest, mtime_ns, size, ino FROM files WHERE source = ?",
+                (source.name,),
+            ).fetchone()
+
+            if mtime_ns is None:
+                if known and known[0] == "" and known[1] is None and known[2] is None:
+                    continue
+                digest = ""
+            else:
+                if (
+                    known
+                    and known[0] != ""
+                    and known[1] == mtime_ns
+                    and known[2] == size
+                    and known[3] == ino
+                ):
+                    continue
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                if known and known[0] == digest:
+                    db.execute(
+                        "UPDATE files SET mtime_ns = ?, size = ?, ino = ? WHERE source = ?",
+                        (mtime_ns, size, ino, source.name),
+                    )
+                    continue
+
             rows = list(source.rows()) if digest else []
             for r in rows:
                 if r["scope"] not in ("public", "private") or (r["scope"] == "public") != (r["owner"] == ""):
@@ -299,7 +337,10 @@ class MemoryIndex:
                         for (doc_id, _), vec in zip(inserted, embedded):
                             db.execute("INSERT OR REPLACE INTO vecs (doc_id, model, vec) VALUES (?, ?, ?)",
                                        (doc_id, config.semantic_memory_model, _pack_vec(vec)))
-                db.execute("INSERT OR REPLACE INTO files (source, digest) VALUES (?, ?)", (source.name, digest))
+                db.execute(
+                    "INSERT OR REPLACE INTO files (source, digest, mtime_ns, size, ino) VALUES (?, ?, ?, ?, ?)",
+                    (source.name, digest, mtime_ns, size, ino),
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")

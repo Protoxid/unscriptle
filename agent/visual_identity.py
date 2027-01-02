@@ -5,7 +5,7 @@ from .persona import NAME, worded
 
 import re
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Union
 
 
 @dataclass(frozen=True)
@@ -148,8 +148,23 @@ def format_looks_natural(looks_tail: str, scene_head: str = "") -> str:
     return ", ".join(clauses)
 
 
+@dataclass(frozen=True)
+class ImagePromptRequest:
+    """Parameters for building an image generation prompt."""
+    scene_description: str
+    mood: Optional[str] = None
+    is_selfie: bool = True
+    location_ref: bool = False
+    place: Optional[str] = None
+    shot: Optional[ShotVariant] = None
+    hair: Optional[str] = None
+    face_in_photo: bool = True
+    light: Optional[str] = None
+    include_body_ref: Optional[bool] = None
+
+
 def build_image_prompt(
-    scene_description: str,
+    scene_description: Union[str, ImagePromptRequest] = "",
     mood: Optional[str] = None,
     is_selfie: bool = True,
     location_ref: bool = False,
@@ -162,30 +177,47 @@ def build_image_prompt(
 ) -> str:
     """
     Synthesizes a short, natural phone-snapshot prompt for the Kie.ai image models.
+    Accepts either an ``ImagePromptRequest`` or backwards-compatible keyword arguments.
     When is_selfie=True: identity comes from the face/body reference images, while ``shot``
     passes through her chosen expression without imposing preset hairstyles or angles.
     When is_selfie=False: Direct first-person phone snapshot with no people.
     """
-    scene_head, _, looks_tail = (scene_description or "").partition(LOOKS)
+    req = (
+        scene_description
+        if isinstance(scene_description, ImagePromptRequest)
+        else ImagePromptRequest(
+            scene_description=scene_description,
+            mood=mood,
+            is_selfie=is_selfie,
+            location_ref=location_ref,
+            place=place,
+            shot=shot,
+            hair=hair,
+            face_in_photo=face_in_photo,
+            light=light,
+            include_body_ref=include_body_ref,
+        )
+    )
+    scene_head, _, looks_tail = (req.scene_description or "").partition(LOOKS)
     clean_head = strip_ai_buzzwords(scene_head)
-    taken_mode = how_taken(clean_head) if is_selfie and face_in_photo else "in hand"
-    shown_head = _without_phone(clean_head) if (is_selfie and face_in_photo and taken_mode == "in hand") else clean_head
+    taken_mode = how_taken(clean_head) if req.is_selfie and req.face_in_photo else "in hand"
+    shown_head = _without_phone(clean_head) if (req.is_selfie and req.face_in_photo and taken_mode == "in hand") else clean_head
     looks_natural = format_looks_natural(looks_tail, clean_head)
     clean_scene = f"{shown_head}, {looks_natural}" if (shown_head and looks_natural) else (shown_head or looks_natural)
-    mood_str = f", {mood}" if mood else ""
-    if is_selfie and not face_in_photo:
-        return _close_up_prompt(clean_scene, mood_str, location_ref, light=light) + " " + place_setting(place)
+    mood_str = f", {req.mood}" if req.mood else ""
+    if req.is_selfie and not req.face_in_photo:
+        return _close_up_prompt(clean_scene, mood_str, req.location_ref, light=req.light) + " " + place_setting(req.place)
     return _snapshot_prompt(
         clean_scene,
         mood_str,
-        is_selfie,
-        location_ref,
-        shot,
-        hair,
-        light=light,
+        req.is_selfie,
+        req.location_ref,
+        req.shot,
+        req.hair,
+        light=req.light,
         taken_mode=taken_mode,
-        include_body_ref=include_body_ref,
-    ).rstrip() + " " + place_setting(place)
+        include_body_ref=req.include_body_ref,
+    ).rstrip() + " " + place_setting(req.place)
 
 
 def _selfie_look(shot: Optional[ShotVariant], hair: Optional[str], location_ref: bool, *, body: bool = True) -> str:

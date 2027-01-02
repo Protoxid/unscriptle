@@ -10,15 +10,20 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ['3.11']
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements.txt
       - name: Run every test offline
+        run: python scripts/run_tests.py
+      - name: Verify clean working tree
         run: |
-          python scripts/run_tests.py
-          git diff --exit-code
-          test -z "$(git ls-files --others --exclude-standard)"
+          python -c "import subprocess, sys; subprocess.run(['git', 'diff', '--exit-code'], check=True); untracked = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard'], text=True).strip(); print(untracked) if untracked else None; sys.exit(bool(untracked))"

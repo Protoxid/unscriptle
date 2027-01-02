@@ -1,12 +1,10 @@
 """Model calls. At OpenRouter every attempt is reserved and billed on its own, with retries and a fallback model."""
 from __future__ import annotations
 
-import errno
 import json
 import math
 import os
 import re
-import socket
 import sys
 import time
 import urllib.error
@@ -19,6 +17,7 @@ from . import diagnostics, local_llm
 from .budget_manager import budget_manager
 from .config import config
 from .model_catalog import catalog
+from .net_utils import is_pre_connect_error as _never_left
 
 
 OPENROUTER_URL = f"{config.openrouter_base_url.rstrip('/')}/chat/completions"
@@ -50,16 +49,6 @@ REUSE_WITHIN = 3600.0  # seconds a kept prompt lives
 def _room(max_tokens: int, effort: Optional[str]) -> int:
     """Thinking counts against ``max_tokens``: short texts ran out of room at 1,600."""
     return max(max_tokens, OPERATOR_MODEL_MIN_TOKENS if effort and effort != "none" else 1600)
-
-
-def _never_left(exc: BaseException) -> bool:
-    """True only when no connection was established, so no billable request left this process."""
-    for candidate in (exc, getattr(exc, "reason", None)):
-        if isinstance(candidate, (socket.gaierror, ConnectionRefusedError)):
-            return True
-        if isinstance(candidate, OSError) and candidate.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH}:
-            return True
-    return False
 
 
 def _extract_cached_tokens(usage: Dict[str, Any]) -> int:

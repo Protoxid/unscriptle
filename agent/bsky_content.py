@@ -1,17 +1,15 @@
 """Text facets, languages, and images: what a Bluesky post contains and what is uploaded for one."""
 from __future__ import annotations
 
-import io
 import json
 import re
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
-from PIL import Image
-
 from .diagnostics import hidden
 from .config import config
+from .media_utils import compress_jpeg_to_limit
 
 
 _TAG_PATTERN = re.compile(r'(?:^|\s)(#([^\s#.,!?:;()\[\]{}"\'<>]+))')
@@ -292,30 +290,15 @@ class BskyContent:
     @staticmethod
     def _prepare_jpeg_for_bluesky(image_bytes: bytes, target_bytes: int = 950_000):
         """Recompress (and downscale if needed) to JPEG <= target_bytes. Returns (bytes, width, height) or (None, 0, 0)."""
-        try:
-            with Image.open(io.BytesIO(image_bytes)) as opened:
-                im = opened.convert("RGB")
-        except Exception as error:
-            hidden("pictures", error)
-            return None, 0, 0
-
-        def _encode(img, quality: int) -> bytes:
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=quality, optimize=True)
-            return buf.getvalue()
-
-        quality = 90
-        data = _encode(im, quality)
-        while len(data) > target_bytes and quality > 50:
-            quality -= 5
-            data = _encode(im, quality)
-        while len(data) > target_bytes and min(im.size) > 320:
-            new_size = (max(320, int(im.width * 0.85)), max(320, int(im.height * 0.85)))
-            im = im.resize(new_size, Image.Resampling.LANCZOS)
-            data = _encode(im, quality)
-        if len(data) > 1_000_000:
-            return None, 0, 0
-        return data, im.width, im.height
+        return compress_jpeg_to_limit(
+            image_bytes,
+            target_bytes,
+            hard_limit_bytes=1_000_000,
+            initial_quality=90,
+            min_quality=50,
+            min_side=320,
+            on_decode_error=lambda error: hidden("pictures", error),
+        )
 
     def upload_image_blob(self, image_bytes: bytes) -> Optional[Dict[str, Any]]:
         """Compresses image to <950KB JPEG and uploads blob via com.atproto.repo.uploadBlob."""

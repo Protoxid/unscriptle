@@ -16,9 +16,13 @@ Nothing here prints, stores or returns any of the compared text, only those cate
 from __future__ import annotations
 
 import json
+import os
+import pathlib
 import re
+import threading
 import unicodedata
 from dataclasses import dataclass, field
+from typing import Optional
 
 from .life import _COMMON
 from .memory_index import _SMALL_WORDS
@@ -142,19 +146,149 @@ def his_names(text: str) -> set:
     return _his_name(text) | {m.group(1) for m in _CALL_ME.finditer(text) if m.group(1)[:1].isupper() and m.group(1).lower() not in _STOP | _ORDINARY}
 
 
-def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
+@dataclass
+class _Prepared:
+    """Stat-cached Records paired with pre-tokenized matching structures."""
+    records: Records
+    public_text: str
+    public_low: str
+    public_words: set
+    names: set
+    korean_names: tuple
+    handle_pats: tuple
+    public_capitals: set
+    chat_id_pats: tuple
+    known_numbers: set
+    known_addresses: set
+    private_joined: str
+    public_joined: str
+    short_stems: tuple
+
+
+_CACHE_LOCK = threading.Lock()
+_COLLECT_CACHE: dict = {}
+_COLLECT_CACHE_MAX = 32
+
+
+def _clear_cache() -> None:
+    with _CACHE_LOCK:
+        _COLLECT_CACHE.clear()
+
+
+def _stat_sig(path) -> Optional[tuple]:
+    if not isinstance(path, (str, pathlib.Path)):
+        if not (isinstance(path, os.PathLike) and "Mock" not in type(path).__name__):
+            return None
+    p = pathlib.Path(path)
+    try:
+        resolved = str(p.resolve())
+        st = p.stat()
+        return (resolved, st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        try:
+            resolved = str(p.resolve())
+        except OSError:
+            resolved = str(path)
+        return (resolved, None, None, None)
+
+
+def _prepare_records(r: Records) -> _Prepared:
+    public_text, private_text = "\n".join(r.public), "\n".join(r.texts)
+    public_low = _plain(public_text).lower()
+    public_words = set(_words(public_text))
+    names = r.names - public_words
+    korean_names = tuple(n for n in names if n and "가" <= n[0] <= "힣")
+    handle_pats = tuple(
+        pat
+        for h in r.handles
+        for pat in (re.compile(rf"(?<![a-z0-9_]){re.escape(h)}(?![a-z0-9_])"),)
+        if not pat.search(public_low)
+    )
+    public_capitals = set(re.findall(r"[^\W\d_]+", _plain(public_text)))
+    chat_id_pats = tuple(
+        pat
+        for cid in r.chat_ids
+        for pat in (re.compile(rf"(?<!\d){re.escape(cid)}(?!\d)"),)
+        if not pat.search(public_text)
+    )
+    known_numbers = _numbers(private_text) - _numbers(public_text)
+    known_addresses = {m.lower() for m in _MAIL.findall(private_text)} - {m.lower() for m in _MAIL.findall(public_text)}
+    public_stems = _stems(public_words)
+    short_stems = tuple((_stems(_words(told)) - public_stems, least) for told, least in r.short)
+    return _Prepared(
+        records=r,
+        public_text=public_text,
+        public_low=public_low,
+        public_words=public_words,
+        names=names,
+        korean_names=korean_names,
+        handle_pats=handle_pats,
+        public_capitals=public_capitals,
+        chat_id_pats=chat_id_pats,
+        known_numbers=known_numbers,
+        known_addresses=known_addresses,
+        private_joined=_joined(r.texts),
+        public_joined=_joined(r.public),
+        short_stems=short_stems,
+    )
+
+
+def _collect_prepared(direct: bool, ordered: bool, counterpart: str = "") -> _Prepared:
+    from . import private_prompts as private_prompts_mod
     from .config import config
     from .continuity import ContinuityStore
-    from .mind_state import OPEN_STATUSES, mind_store
     from .life import journal
     from .memory_store import memory_store
+    from .mind_state import OPEN_STATUSES, mind_store
     from .operator_channel import OperatorChannel
     from .private_prompts import _load as private_prompts
     from .state_manager import state_manager
     from .vault import vault
+
+    cp = str(counterpart or "").strip().lower().lstrip("@")
+    her_life = journal()
+    mind_st = mind_store()
+    channel_st = OperatorChannel()
+    continuity_st = ContinuityStore()
+    journal_jsonl = vault.vault_dir / "private_journal.jsonl"
+    dms_jsonl = vault.vault_dir / "private_dms.jsonl"
+    prompts = private_prompts()
+    emotions = state_manager.get_state().emotions
+    emotions_sig = json.dumps(emotions, sort_keys=True, ensure_ascii=False, default=str)
+    prompts_sig = tuple(sorted((str(k), str(v)) for k, v in prompts.items()))
+    handle = str(config.operator_telegram_handle or "").lstrip("@").lower()
+    chat_id = str(config.telegram_chat_id or "").strip()
+
+    file_sigs = (
+        _stat_sig(getattr(her_life, "path", None)),
+        _stat_sig(getattr(her_life, "private_path", None)),
+        _stat_sig(getattr(memory_store, "recent_context_file", None)),
+        _stat_sig(getattr(mind_st, "path", None)),
+        _stat_sig(getattr(channel_st, "path", None)),
+        _stat_sig(getattr(continuity_st, "path", None)),
+        _stat_sig(journal_jsonl),
+        _stat_sig(dms_jsonl),
+        _stat_sig(getattr(state_manager, "state_file", None)),
+        _stat_sig(getattr(private_prompts_mod, "LOCAL_FILE", None)),
+    )
+    cacheable = all(sig is not None for sig in file_sigs)
+    stat_key = (
+        *file_sigs,
+        os.environ.get("PRIVATE_PROMPTS", ""),
+        prompts_sig,
+        emotions_sig,
+        handle,
+        chat_id,
+    )
+    mode_key = (bool(direct), bool(ordered), cp)
+    if cacheable:
+        with _CACHE_LOCK:
+            cached = _COLLECT_CACHE.get(mode_key)
+            if cached is not None and cached[0] == stat_key:
+                return cached[1]
+
     r = Records()
 
-    her_life = journal()
     recent = memory_store.get_recent_context()
     r.public += [*_strings(her_life.load()), *_strings(memory_store.get_identity()), *_strings([recent.get("posts"), recent.get("replies")])]
     hidden = her_life._load_private()
@@ -165,7 +299,7 @@ def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
             r.short.append((text, 3))
             r.texts.append(text)
 
-    mind = mind_store().load()
+    mind = mind_st.load()
     r.public += _strings([c.get("summary") for c in _dicts(mind["public_chapters"])])
     r.public += _strings([h.get("what") for h in _dicts(mind["happened"])])
     for person in [*_dicts(mind["people"]), *_dicts(mind["old_people"])]:
@@ -190,7 +324,7 @@ def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
         if plan.get("status") in OPEN_STATUSES:
             r.names |= _names(str(plan.get("place") or "")) | _names(str(plan.get("title") or ""))
 
-    channel = OperatorChannel().load()
+    channel = channel_st.load()
     turns = _dicts(channel["turns"])
     r.keep_names({str(n) for n in channel.get("his_names") or []})  # kept when their chat was forgotten
     for turn in turns:
@@ -207,8 +341,7 @@ def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
     r.texts += [str(o.get("what") or "") for o in _dicts(channel.get("open_between") or [])]
     r.texts += _strings([[t.get("thoughts"), t.get("want")] for t in _dicts(channel.get("thoughts") or [])])
 
-    cp = str(counterpart or "").strip().lower().lstrip("@")
-    for item in [i for name in ("memories", "commitments") for i in _dicts(ContinuityStore().load()[name])]:
+    for item in [i for name in ("memories", "commitments") for i in _dicts(continuity_st.load()[name])]:
         told, scope = " ".join(_strings([item.get("topic"), item.get("text")])), str(item.get("scope") or "")
         if scope == "public":
             r.public.append(told)
@@ -217,32 +350,40 @@ def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
             r.short.append((told, 4))
             r.names |= {m.group(1).lower() for m in _NAMED.finditer(told) if _is_name_word(m.group(1))} - _ORDINARY if scope == "operator" else set()
 
-    r.texts += _strings([e.get("entry") for e in _lines(vault.vault_dir / "private_journal.jsonl")])
-    for e in _lines(vault.vault_dir / "private_dms.jsonl"):
+    r.texts += _strings([e.get("entry") for e in _lines(journal_jsonl)])
+    for e in _lines(dms_jsonl):
         if direct:
             eh = str(e.get("handle") or "").strip().lower().lstrip("@")
             ec = str(e.get("convo_id") or "").strip().lower()
             if not cp or cp in (eh, ec):
                 continue
         r.texts += _strings([e.get("incoming"), e.get("outgoing")])
-    r.texts += _strings([f.get("cause") for f in _dicts(state_manager.get_state().emotions) if f.get("scope") == "private"])
+    r.texts += _strings([f.get("cause") for f in _dicts(emotions) if f.get("scope") == "private"])
 
-    prompts = private_prompts()
     r.texts += [v for k, v in prompts.items() if k != "public_personality"]
     r.public += _strings(prompts.get("public_personality"))
     r.names |= _names(prompts.get("who_he_is", ""))
-    handle = str(config.operator_telegram_handle or "").lstrip("@").lower()
     if _HANDLE_RE.fullmatch(handle):
         if "_" in handle:
             r.handles.add(handle)
         else:
             r.names.add(handle)
-    chat_id = str(config.telegram_chat_id or "").strip()
     if chat_id:
         r.texts.append(chat_id)
         if len(chat_id) >= 5 and chat_id.isdigit():
             r.chat_ids.add(chat_id)
-    return r
+
+    prep = _prepare_records(r)
+    if cacheable:
+        with _CACHE_LOCK:
+            if mode_key not in _COLLECT_CACHE and len(_COLLECT_CACHE) >= _COLLECT_CACHE_MAX:
+                _COLLECT_CACHE.pop(next(iter(_COLLECT_CACHE)))
+            _COLLECT_CACHE[mode_key] = (stat_key, prep)
+    return prep
+
+
+def _collect(direct: bool, ordered: bool, counterpart: str = "") -> Records:
+    return _collect_prepared(direct, ordered, counterpart=counterpart).records
 
 
 def _joined(texts) -> str:
@@ -267,39 +408,38 @@ def _shares_a_run(words: list, private: str, public: str) -> bool:
     return False
 
 
-def _compare(text: str, r: Records) -> str:
-    public_text, private_text = "\n".join(r.public), "\n".join(r.texts)
-    plain_low, public_low = _plain(text).lower(), _plain(public_text).lower()
-    words, public_words = _words(text), set(_words(public_text))
-    names = r.names - public_words
-    if names & set(words) or any(w.startswith(n) for w in words for n in names if "가" <= n[0] <= "힣"):
+def _compare_prepared(text: str, prep: _Prepared) -> str:
+    r = prep.records
+    plain_low = _plain(text).lower()
+    words = _words(text)
+    if prep.names & set(words) or any(w.startswith(n) for w in words for n in prep.korean_names):
         return "name"
-    for h in r.handles:
-        pat = rf"(?<![a-z0-9_]){re.escape(h)}(?![a-z0-9_])"
-        if re.search(pat, plain_low) and not re.search(pat, public_low):
+    for pat in prep.handle_pats:
+        if pat.search(plain_low):
             return "name"
-    capitals = lambda t: set(re.findall(r"[^\W\d_]+", _plain(t)))
-    if r.nicknames & capitals(text) - capitals(public_text):
+    capitals = set(re.findall(r"[^\W\d_]+", _plain(text)))
+    if r.nicknames & capitals - prep.public_capitals:
         return "name"
-    for cid in r.chat_ids:
-        pat = rf"(?<!\d){re.escape(cid)}(?!\d)"
-        if re.search(pat, text) and not re.search(pat, public_text):
+    for pat in prep.chat_id_pats:
+        if pat.search(text):
             return "number"
-    known = _numbers(private_text) - _numbers(public_text)
-    if any(a.endswith(b) or b.endswith(a) for a in _numbers(text) for b in known):
+    if any(a.endswith(b) or b.endswith(a) for a in _numbers(text) for b in prep.known_numbers):
         return "number"
-    addresses = lambda t: {m.lower() for m in _MAIL.findall(t)}
-    if addresses(text) & (addresses(private_text) - addresses(public_text)):
+    addresses = {m.lower() for m in _MAIL.findall(text)}
+    if addresses & prep.known_addresses:
         return "address"
-    if _shares_a_run(words, _joined(r.texts), _joined(r.public)):
+    if _shares_a_run(words, prep.private_joined, prep.public_joined):
         return "phrase"
-    here, public_stems = _stems(words), _stems(public_words)
-    for told, least in r.short:
-        only_here = _stems(_words(told)) - public_stems
+    here = _stems(words)
+    for only_here, least in prep.short_stems:
         together = len(only_here & here)
         if together >= least and together * 5 >= len(only_here) * 3:
             return "details"
     return ""
+
+
+def _compare(text: str, r: Records) -> str:
+    return _compare_prepared(text, _prepare_records(r))
 
 
 def find(text: str, *, direct: bool = False, ordered: bool = False, counterpart: str = "") -> str:
@@ -310,7 +450,7 @@ def find(text: str, *, direct: bool = False, ordered: bool = False, counterpart:
     if not str(text or "").strip():
         return ""
     try:
-        return _compare(str(text), _collect(direct, ordered, counterpart=counterpart))
+        return _compare_prepared(str(text), _collect_prepared(direct, ordered, counterpart=counterpart))
     except Exception as error:
         print(f"[Privacy] The private records could not be compared: {type(error).__name__}")
         return "unavailable"

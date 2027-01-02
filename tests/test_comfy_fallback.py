@@ -1403,5 +1403,295 @@ class TestComfyFallbackOrder(unittest.TestCase):
         self.assertIn("mug, chipped white ceramic", out)
 
 
+class TestComfyPrimaryFalseFallbackChain(unittest.TestCase):
+    def _write_workflow(self, tmp: str) -> str:
+        wf_path = pathlib.Path(tmp) / "char_wf.json"
+        wf_path.write_text(json.dumps(_sample_ui_workflow()), encoding="utf-8")
+        return str(wf_path)
+
+    def _comfy_success_replies(self, image_bytes: bytes = b"comfy-ok"):
+        return iter([
+            _mock_http({"prompt_id": "pid-fb"}),
+            _mock_http({
+                "pid-fb": {
+                    "status": {"status_str": "success"},
+                    "outputs": {"11": {"images": [{"filename": "fb.png", "subfolder": "", "type": "output"}]}},
+                }
+            }),
+            _mock_http(image_bytes, is_bytes=True),
+        ])
+
+    def test_gpt_success_skips_comfyui_when_not_primary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = self._write_workflow(tmp)
+            engine = ImageEngine(api_key="dummy")
+            engine.reservation_id = "res-gpt-ok"
+            kie_replies = iter([
+                _mock_http({"code": 200, "data": {"taskId": "gpt_ok"}}),
+                _mock_http({"code": 200, "data": {
+                    "state": "success",
+                    "resultJson": json.dumps({"resultUrls": ["https://example.com/gpt_ok.png"]}),
+                }}),
+                _mock_http(b"gpt-png", is_bytes=True),
+            ])
+            comfy_calls = []
+
+            def route_urlopen(req, timeout=30):
+                if req.full_url.startswith("http://127.0.0.1:8188"):
+                    comfy_calls.append(req)
+                    raise AssertionError("ComfyUI must not be called when GPT succeeds")
+                return next(kie_replies)
+
+            with patch.object(config, "comfyui_primary", False), \
+                 patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", wf_path), \
+                 patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                 patch("agent.image_engine.time.sleep"), \
+                 patch("agent.budget_manager.budget_manager.mark_submitted"), \
+                 patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
+                img, _, err = engine.generate_image("quiet street corner", is_selfie=False, dry_run=False)
+
+        self.assertEqual(img, b"gpt-png")
+        self.assertIsNone(err)
+        self.assertEqual(engine.last_outcome, "completed")
+        self.assertEqual(engine.last_task_id, "gpt_ok")
+        self.assertEqual(engine.last_model, config.kie_pov_model)
+        self.assertEqual(comfy_calls, [])
+        reconcile.assert_called_once()
+        self.assertEqual(reconcile.call_args.args[1], config.image_price_usd)
+
+    def test_kie_unavailable_triggers_comfyui_and_reconciles_zero(self):
+        cases = [
+            ("json_402", lambda: _mock_http({"code": 402, "msg": "Insufficient credits", "data": {}})),
+            ("http_402", lambda: urllib.error.HTTPError("https://api.kie.ai/api/v1/jobs/createTask", 402, "Payment Required", {}, io.BytesIO(b'{"code":402,"msg":"Insufficient credits"}'))),
+            ("http_401", lambda: urllib.error.HTTPError("https://api.kie.ai/api/v1/jobs/createTask", 401, "Unauthorized", {}, io.BytesIO(b'{"code":401,"msg":"Invalid API key"}'))),
+            ("http_429", lambda: urllib.error.HTTPError("https://api.kie.ai/api/v1/jobs/createTask", 429, "Too Many Requests", {}, io.BytesIO(b'{"code":429,"msg":"rate limit"}'))),
+            ("http_503", lambda: urllib.error.HTTPError("https://api.kie.ai/api/v1/jobs/createTask", 503, "Service Unavailable", {}, io.BytesIO(b'{"code":503,"msg":"Service unavailable"}'))),
+            ("url_error", lambda: urllib.error.URLError("connection timed out")),
+            ("timeout_error", lambda: TimeoutError("read timed out")),
+        ]
+        for name, make_kie_err in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                wf_path = self._write_workflow(tmp)
+                engine = ImageEngine(api_key="dummy")
+                engine.reservation_id = f"res-{name}"
+                comfy_replies = self._comfy_success_replies(f"comfy-{name}".encode("utf-8"))
+
+                def route_urlopen(req, timeout=30):
+                    if req.full_url.startswith("http://127.0.0.1:8188"):
+                        return next(comfy_replies)
+                    val = make_kie_err()
+                    if isinstance(val, BaseException):
+                        raise val
+                    return val
+
+                with patch.object(config, "comfyui_primary", False), \
+                     patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                     patch.object(config, "comfyui_workflow", wf_path), \
+                     patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                     patch("agent.comfy_engine.time.sleep"), \
+                     patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
+                    img, _, err = engine.generate_image("cup on a table", is_selfie=False, dry_run=False)
+
+                self.assertEqual(img, f"comfy-{name}".encode("utf-8"))
+                self.assertIsNone(err)
+                self.assertEqual(engine.last_outcome, "completed")
+                self.assertEqual(engine.last_task_id, "pid-fb")
+                self.assertEqual(engine.last_model, "comfyui:char_wf")
+                reconcile.assert_called_once()
+                self.assertEqual(reconcile.call_args.args[1], 0.0)
+                self.assertEqual(reconcile.call_args.kwargs["model"], "comfyui:char_wf")
+
+    def test_missing_kie_api_key_falls_back_to_comfyui_and_bills_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = self._write_workflow(tmp)
+            engine = ImageEngine(api_key="")
+            engine.api_key = ""
+            engine.reservation_id = "res-no-key"
+            comfy_replies = self._comfy_success_replies(b"comfy-no-key")
+
+            def route_urlopen(req, timeout=30):
+                self.assertTrue(req.full_url.startswith("http://127.0.0.1:8188"))
+                return next(comfy_replies)
+
+            with patch.object(config, "comfyui_primary", False), \
+                 patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", wf_path), \
+                 patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                 patch("agent.comfy_engine.time.sleep"), \
+                 patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
+                img, _, err = engine.generate_image("quiet street", is_selfie=False, dry_run=False)
+
+        self.assertEqual(img, b"comfy-no-key")
+        self.assertIsNone(err)
+        self.assertEqual(engine.last_outcome, "completed")
+        self.assertEqual(engine.last_task_id, "pid-fb")
+        self.assertEqual(engine.last_model, "comfyui:char_wf")
+        reconcile.assert_called_once()
+        self.assertEqual(reconcile.call_args.args[1], 0.0)
+
+    def test_kie_unavailable_when_comfyui_offline_does_not_fall_back_to_seedream(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = self._write_workflow(tmp)
+            engine = ImageEngine(api_key="dummy")
+            kie_calls = []
+
+            def route_urlopen(req, timeout=30):
+                if req.full_url.startswith("http://127.0.0.1:8188"):
+                    raise urllib.error.URLError("connection refused")
+                kie_calls.append(req)
+                return _mock_http({"code": 402, "msg": "Insufficient credits", "data": {}})
+
+            with patch.object(config, "comfyui_primary", False), \
+                 patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", wf_path), \
+                 patch("urllib.request.urlopen", side_effect=route_urlopen):
+                img, _, _ = engine.generate_image("cup on a table", is_selfie=False, dry_run=False)
+
+        self.assertIsNone(img)
+        self.assertEqual(engine.last_outcome, "rejected")
+        self.assertEqual(len(kie_calls), 1)
+
+    def test_identity_ref_upload_failure_falls_back_to_comfyui(self):
+        for face_in_photo in (True, False):
+            with self.subTest(face_in_photo=face_in_photo), tempfile.TemporaryDirectory() as tmp:
+                wf_path = self._write_workflow(tmp)
+                engine = ImageEngine(api_key="dummy")
+                engine.reservation_id = f"res-ref-{face_in_photo}"
+                comfy_replies = self._comfy_success_replies(b"comfy-ref-fb")
+
+                def route_urlopen(req, timeout=30):
+                    self.assertTrue(req.full_url.startswith("http://127.0.0.1:8188"))
+                    return next(comfy_replies)
+
+                with patch.object(config, "comfyui_primary", False), \
+                     patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                     patch.object(config, "comfyui_workflow", wf_path), \
+                     patch("agent.image_engine.get_or_upload_reference", return_value=None), \
+                     patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                     patch("agent.comfy_engine.time.sleep"), \
+                     patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
+                    img, _, err = engine.generate_image(
+                        "mirror selfie in hallway" if face_in_photo else "bare waist close-up",
+                        is_selfie=True,
+                        face_in_photo=face_in_photo,
+                        dry_run=False,
+                    )
+
+                self.assertEqual(img, b"comfy-ref-fb")
+                self.assertIsNone(err)
+                self.assertEqual(engine.last_outcome, "completed")
+                self.assertEqual(engine.last_task_id, "pid-fb")
+                self.assertEqual(engine.last_model, "comfyui:char_wf")
+                reconcile.assert_called_once()
+                self.assertEqual(reconcile.call_args.args[1], 0.0)
+
+    def test_soft_refusal_comfyui_offline_keeps_face_only_then_seedream_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = self._write_workflow(tmp)
+            engine = ImageEngine(api_key="dummy")
+            engine.reservation_id = "res-chain"
+            kie_replies = iter([
+                _mock_http({"code": 200, "data": {"taskId": "gpt_full"}}),
+                _mock_http({"code": 200, "data": {"state": "fail", "failCode": "400", "failMsg": "safety system rejected"}}),
+                _mock_http({"code": 200, "data": {"taskId": "gpt_face"}}),
+                _mock_http({"code": 200, "data": {"state": "fail", "failCode": "400", "failMsg": "safety system rejected"}}),
+                _mock_http({"code": 200, "data": {"taskId": "sd_final"}}),
+                _mock_http({"code": 200, "data": {
+                    "state": "success",
+                    "resultJson": json.dumps({"resultUrls": ["https://example.com/sd_final.png"]}),
+                }}),
+                _mock_http(b"sd-chain-ok", is_bytes=True),
+            ])
+            order = []
+
+            def route_urlopen(req, timeout=30):
+                if req.full_url.startswith("http://127.0.0.1:8188"):
+                    order.append("comfy")
+                    raise urllib.error.URLError("connection refused")
+                if req.full_url.endswith("/api/v1/jobs/createTask"):
+                    payload = json.loads(req.data)
+                    order.append((payload["model"], len(payload["input"].get("input_urls") or payload["input"].get("image_urls") or [])))
+                return next(kie_replies)
+
+            with patch.object(config, "comfyui_primary", False), \
+                 patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", wf_path), \
+                 patch("agent.image_engine.get_or_upload_reference", side_effect=["https://example.com/a1", "https://example.com/c5", "https://example.com/shot"]), \
+                 patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                 patch("agent.image_engine.time.sleep"), \
+                 patch("agent.budget_manager.budget_manager.mark_submitted"), \
+                 patch("agent.budget_manager.budget_manager.reconcile"):
+                img, _, err = engine.generate_image("morning mirror selfie", is_selfie=True, dry_run=False)
+
+        self.assertEqual(img, b"sd-chain-ok")
+        self.assertIsNone(err)
+        self.assertEqual(
+            order,
+            [
+                ("gpt-image-2-6/sunburst-image-to-image", 3),
+                "comfy",
+                ("gpt-image-2-6/sunburst-image-to-image", 2),
+                ("seedream/5-5-image-to-image", 3),
+            ],
+        )
+
+    def test_comfyui_primary_true_runs_comfy_first_and_skips_kie(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_path = self._write_workflow(tmp)
+            engine = ImageEngine(api_key="dummy")
+            engine.reservation_id = "res-primary"
+            comfy_replies = self._comfy_success_replies(b"primary-comfy")
+
+            def route_urlopen(req, timeout=30):
+                self.assertTrue(req.full_url.startswith("http://127.0.0.1:8188"))
+                return next(comfy_replies)
+
+            with patch.object(config, "comfyui_primary", True), \
+                 patch.object(config, "comfyui_url", "http://127.0.0.1:8188"), \
+                 patch.object(config, "comfyui_workflow", wf_path), \
+                 patch("urllib.request.urlopen", side_effect=route_urlopen), \
+                 patch("agent.comfy_engine.time.sleep"), \
+                 patch("agent.budget_manager.budget_manager.reconcile") as reconcile:
+                img, _, err = engine.generate_image("rainy window", is_selfie=False, dry_run=False)
+
+        self.assertEqual(img, b"primary-comfy")
+        self.assertIsNone(err)
+        self.assertEqual(engine.last_outcome, "completed")
+        self.assertEqual(engine.last_model, "comfyui:char_wf")
+        reconcile.assert_called_once()
+        self.assertEqual(reconcile.call_args.args[1], 0.0)
+
+    def test_image_prompt_request_dataclass_matches_keyword_args_and_is_frozen(self):
+        from dataclasses import FrozenInstanceError
+        from agent.visual_identity import ImagePromptRequest, build_image_prompt
+
+        req = ImagePromptRequest(
+            scene_description="sitting by the window",
+            mood="quiet",
+            is_selfie=True,
+            location_ref=True,
+            place="Seoul",
+            face_in_photo=True,
+            light="soft daylight",
+            include_body_ref=False,
+        )
+        self.assertEqual(
+            build_image_prompt(req),
+            build_image_prompt(
+                scene_description="sitting by the window",
+                mood="quiet",
+                is_selfie=True,
+                location_ref=True,
+                place="Seoul",
+                face_in_photo=True,
+                light="soft daylight",
+                include_body_ref=False,
+            ),
+        )
+        with self.assertRaises(FrozenInstanceError):
+            req.mood = "loud"  # type: ignore[misc]
+
+
 if __name__ == "__main__":
     unittest.main()

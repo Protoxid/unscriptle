@@ -495,5 +495,52 @@ class TestDiagnostics(GuardCase):
         self.assertEqual(diagnostics.totals(7), {"held_name": 1})
 
 
+class TestStatCache(GuardCase):
+    def test_unchanged_files_are_not_reread_or_retokenized(self):
+        self.journal.change_life("2026-12-16", "cat", "a grey cat named Miso", private=True)
+        self.assertEqual(privacy_guard.screen("quiet afternoon walk", dry_run=True), "")
+
+        with patch.object(self.journal, "_load_private", side_effect=AssertionError("re-read private life")), \
+             patch.object(self.mind, "load", side_effect=AssertionError("re-read mind")), \
+             patch.object(self.channel, "load", side_effect=AssertionError("re-read channel")), \
+             patch.object(self.continuity, "load", side_effect=AssertionError("re-read continuity")), \
+             patch("agent.privacy_guard._names", side_effect=AssertionError("re-tokenized names")):
+            self.assertEqual(privacy_guard.screen("another quiet walk", dry_run=True), "")
+            self.assertEqual(privacy_guard.find("miso jumped on the table"), "name")
+
+    def test_cache_invalidates_on_edit_addition_deletion_and_root_change(self):
+        self.assertEqual(privacy_guard.find("a quiet evening"), "")
+
+        # File edit
+        self.journal.change_life("2026-12-16", "cat", "a grey cat named Miso", private=True)
+        self.assertEqual(privacy_guard.find("miso is here"), "name")
+
+        # File addition
+        sentence = "kept the brass key under the blue flower pot outside"
+        journal_path = self.dir / "private_journal.jsonl"
+        journal_path.write_text(json.dumps({"entry": sentence}) + "\n", encoding="utf-8")
+        self.assertEqual(privacy_guard.find("i " + sentence), "phrase")
+
+        # File deletion
+        journal_path.unlink()
+        self.assertEqual(privacy_guard.find("i " + sentence), "")
+
+        # Persona / directory root change
+        with tempfile.TemporaryDirectory() as other_tmp:
+            other_dir = pathlib.Path(other_tmp)
+            other_journal = LifeJournal(other_dir / "life.json")
+            other_mind = MindStateStore(other_dir / "mind_state.json")
+            other_channel = OperatorChannel(other_dir / "operator_channel.json", persist=lambda: None)
+            other_continuity = ContinuityStore(other_dir / "continuity.json")
+            other_journal.change_life("2026-12-16", "dog", "a tiny dog named Biscuit", private=True)
+            with patch("agent.life.journal", lambda: other_journal), \
+                 patch("agent.mind_state.mind_store", lambda: other_mind), \
+                 patch("agent.operator_channel.OperatorChannel", lambda: other_channel), \
+                 patch("agent.continuity.ContinuityStore", lambda: other_continuity), \
+                 patch("agent.vault.vault.vault_dir", other_dir):
+                self.assertEqual(privacy_guard.find("miso is here"), "")
+                self.assertEqual(privacy_guard.find("biscuit is here"), "name")
+
+
 if __name__ == "__main__":
     unittest.main()

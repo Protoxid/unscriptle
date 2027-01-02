@@ -267,87 +267,29 @@ def _run_fanvue_post(action, context, executed_notes) -> bool:
     return executed
 
 
-def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) -> int:
-    """One wakeup of one continuous life (the mind). His messages were already answered before this."""
-    from . import mind
-    from .mind_state import mind_store
-    store = mind_store()
-    _mind_background(context, is_dry)
-    now = dt.datetime.now(dt.timezone.utc)
-    notifications, dms = _waiting_for_her(is_dry, auth_ok)
-    waiting = mind.direct_uris(gather_candidates(context, notifications, dms, [])[0])
-    if not talked_to_him and mind.should_stay_away(store.load(), context.circadian_phase, waiting, now):
-        print(worded("[Mind] Her phone stays away for now."))
-        if not is_dry:
-            _save_everything()
-        return 0
-
-    feed_items = _feed(notifications, is_dry, auth_ok)
-    can_image = bool(config.allow_images and budget_manager.can_generate_image()[0])
-    candidates, feed_counts = gather_candidates(context, notifications, dms, feed_items)
-    candidates, left_out = eligible_candidates(candidates, context)
+def _build_mind_limits(context, candidates: list, is_dry: bool) -> dict:
+    """Assemble capability limits, reading material, and optional Fanvue state for one mind decision."""
     from .reading import gather_reading
-    limits = {"can_post": config.uses_bluesky and _own_post_allowed(), "can_photo": can_image,
-              **({"posts_left_today": max(0, config.post_cap - context.posts_today)} if math.isfinite(config.post_cap) else {}),
-              **({"replies_left_today": max(0, config.reply_cap - context.replies_today)} if math.isfinite(config.reply_cap) else {}),
-              "reading": gather_reading([c.target_data for c in candidates if (c.target_data or {}).get("post")], include_web=not is_dry)}
+    can_image = bool(config.allow_images and budget_manager.can_generate_image()[0])
+    limits = {
+        "can_post": config.uses_bluesky and _own_post_allowed(),
+        "can_photo": can_image,
+        **({"posts_left_today": max(0, config.post_cap - context.posts_today)} if math.isfinite(config.post_cap) else {}),
+        **({"replies_left_today": max(0, config.reply_cap - context.replies_today)} if math.isfinite(config.reply_cap) else {}),
+        "reading": gather_reading([c.target_data for c in candidates if (c.target_data or {}).get("post")], include_web=not is_dry),
+    }
     if config.uses_fanvue:
         from . import fanvue_queue
         fv_snap = fanvue_queue.mind_snapshot(include_live=not is_dry)
         limits["can_fanvue"] = bool(fv_snap["can_post"]) and context.circadian_phase != "deep_night"
         limits["fanvue_files"] = [p["file"] for p in fv_snap["upcoming_photos"]]
         limits["fanvue_snapshot"] = fv_snap
-    news = [{"what": n.get("reason"), "by": _handle(n)} for n in notifications
-            if not n.get("isRead") and n.get("reason") not in ("reply", "mention", "quote")][:8]
-    if not is_dry:
-        from .her_people import meanwhile
-        meanwhile(context, store, generator)
-    bond = notifier.bond_facts(just_talked=talked_to_him)
-    picture, refs = mind.build_picture(context, store.load(), candidates, bond, limits, news, _her_page(is_dry, auth_ok))
-    if not is_dry:
-        memory_store.record_offered_candidates([candidate_uri(c) for c in candidates if c.action in FEED_ACTIONS])
-    from .mind_state import parse_time
-    stream = store.load()["recent_stream"]
-    last_wakeup = parse_time(stream[-1].get("at")) if stream and isinstance(stream[-1], dict) else None
-    decision = mind.decide(picture)
-    log_tick({"ts": now.isoformat(), "event": "discussion_selection", "dry_run": is_dry,
-              "observed": {"notifications": len(notifications), "feed": len(feed_items)},
-              "diagnostics": {"selection": "mind_decision" if decision else "model_unavailable", "feed": feed_counts, **left_out}})
+    return limits
 
-    def look_again_later():
-        print(worded("[Mind] No usable decision; nothing is done and she looks again in 30 minutes."))
-        if not is_dry:
-            store.set_phone(now + dt.timedelta(minutes=30), waiting)
 
-    if not decision:
-        look_again_later()
-        if not is_dry:
-            if _has_consecutive_model_unavailable(3):
-                notifier.operational_alert("model_unavailable", dry_run=is_dry)
-            _save_everything()
-        return 0
-
-    safe = False
-    try:
-        actions = mind.valid_actions(decision, refs, limits, bond)
-        delay, next_check = mind.timing(decision, context.circadian_phase)
-        if not is_dry:
-            from .life import journal
-            before = journal().changes()
-            safe = mind.live(decision, context)
-            changed = [c for c in journal().changes() if c not in before]
-            if changed:
-                notifier.tell_life_changes(changed)
-    except Exception as exc:  # a misshapen answer must not end the run; saving still fails loudly below
-        print(f"[Mind] The decision could not be used: {type(exc).__name__}")
-        look_again_later()
-        if not is_dry:
-            _save_everything()
-        return 0
-    # Types and times only: these logs are public.
-    print(f"[Mind] Decided: {', '.join(a['type'] for a in actions) or worded('nothing on her phone')}; next look in {next_check} min.")
-    if is_dry:
-        return 0
+def _filter_safe_actions(actions: list, decision: dict, safe: bool) -> list:
+    """Apply public and Fanvue privacy review filters to the chosen actions."""
+    from . import mind
     if not safe:
         # What she wanted to say may hint at something private: no own post, and replies are drafted without it.
         if any(a["type"] == "post" for a in actions):
@@ -360,15 +302,20 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
     if any(a["type"] == "post_fanvue" for a in actions) and fv_words and not generator.is_public_safe({"wants_to_say": fv_words}, allow_adult=True):
         print(worded("[Mind] Her Fanvue post was left out: the privacy review did not clear it."))
         actions = [a for a in actions if a["type"] != "post_fanvue"]
-    from .operator_channel import OperatorChannel
-    next_look, for_him = now + dt.timedelta(minutes=next_check), OperatorChannel().look_for_him_at()
-    # The time she had set herself to look because of him came since her last wakeup: he is a reason to pick it up now.
-    looked_for_him = bool(for_him and last_wakeup and last_wakeup < for_him <= now)
-    if for_him and now < for_him < next_look:  # her private side wanted to look sooner because of him; only the time comes over
-        next_look = for_him
-    store.set_phone(next_look, waiting)
-    _save_everything()
+    return actions
 
+
+def _execute_mind_actions(
+    actions: list,
+    context,
+    is_dry: bool,
+    auth_ok: bool,
+    bond: dict,
+    talked_to_him: bool,
+    store,
+    delay: float,
+):
+    """Wait naturally while listening for Telegram, then execute chosen actions."""
     import random
     if (actions or bond["can_message_him"]) and config.wakeup_max_delay_minutes > 0:
         if _wait_but_listen(delay * 60 + random.uniform(5, 45), context):
@@ -410,23 +357,27 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
             (done if _run_her_page(action, context, just_did) else failed).append(action["type"])
         elif action["type"] != "message_him":
             (done if _mind_do(action, context, is_dry, auth_ok, executed_notes=just_did) else failed).append(action["type"])
-    if bond["can_message_him"] and not talked_to_him and not shutdown.requested():
-        thought = next((a for a in actions if a["type"] == "message_him"), None)
-        if (thought or looked_for_him) and notifier.reach_out(
-                context, decision["right_now"], thought["impulse"] if thought else "", just_did=just_did):
-            done.append("message_him")
-    moment = decision["right_now"]
+    return done, failed, just_did, talked_to_him
+
+
+def _record_mind_stream(store, context, moment: dict, done: list, failed: list, just_did: list, safe: bool) -> None:
+    """Record the finished wakeup moment, reflect, log budget usage, and persist state."""
     did_details = [
         {k: v for k, v in item.items() if k in ("type", "text")}
         for item in just_did if isinstance(item, dict)
     ]
-    store.add_stream({"local_time": context.local_time_display, "location": moment["location"][:120], "activity": moment["activity"][:240],
-                      "thought": str(moment.get("inner_thought") or "")[:300], "did": done,
-                      **({"in_short": str(moment["in_short"])[:120]} if moment.get("in_short") else {}),
-                      **{k: v for k, v in store.load()["right_now"].items() if k in ("with", "at_home")},
-                      **({"did_details": did_details[:6]} if did_details else {}),
-                      **({"did_not_go_through": failed} if failed else {}),
-                      **({"private": True} if not safe else {})})
+    store.add_stream({
+        "local_time": context.local_time_display,
+        "location": moment["location"][:120],
+        "activity": moment["activity"][:240],
+        "thought": str(moment.get("inner_thought") or "")[:300],
+        "did": done,
+        **({"in_short": str(moment["in_short"])[:120]} if moment.get("in_short") else {}),
+        **{k: v for k, v in store.load()["right_now"].items() if k in ("with", "at_home")},
+        **({"did_details": did_details[:6]} if did_details else {}),
+        **({"did_not_go_through": failed} if failed else {}),
+        **({"private": True} if not safe else {}),
+    })
     from .continuity import reflect
     if not shutdown.requested():
         try:
@@ -436,6 +387,94 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
     summary = budget_manager.get_summary()
     print(f"[Budget] ${summary['daily_spend_usd']:.3f} / ${summary['daily_budget_usd']:.2f} today")
     _save_everything()
+
+
+def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) -> int:
+    """One wakeup of one continuous life (the mind). His messages were already answered before this."""
+    from . import mind
+    from .mind_state import mind_store, parse_time
+    from .operator_channel import OperatorChannel
+    store = mind_store()
+    _mind_background(context, is_dry)
+    now = dt.datetime.now(dt.timezone.utc)
+    notifications, dms = _waiting_for_her(is_dry, auth_ok)
+    waiting = mind.direct_uris(gather_candidates(context, notifications, dms, [])[0])
+    if not talked_to_him and mind.should_stay_away(store.load(), context.circadian_phase, waiting, now):
+        print(worded("[Mind] Her phone stays away for now."))
+        if not is_dry:
+            _save_everything()
+        return 0
+
+    feed_items = _feed(notifications, is_dry, auth_ok)
+    candidates, feed_counts = gather_candidates(context, notifications, dms, feed_items)
+    candidates, left_out = eligible_candidates(candidates, context)
+    limits = _build_mind_limits(context, candidates, is_dry)
+    news = [{"what": n.get("reason"), "by": _handle(n)} for n in notifications
+            if not n.get("isRead") and n.get("reason") not in ("reply", "mention", "quote")][:8]
+    if not is_dry:
+        from .her_people import meanwhile
+        meanwhile(context, store, generator)
+    bond = notifier.bond_facts(just_talked=talked_to_him)
+    picture, refs = mind.build_picture(context, store.load(), candidates, bond, limits, news, _her_page(is_dry, auth_ok))
+    if not is_dry:
+        memory_store.record_offered_candidates([candidate_uri(c) for c in candidates if c.action in FEED_ACTIONS])
+    stream = store.load()["recent_stream"]
+    last_wakeup = parse_time(stream[-1].get("at")) if stream and isinstance(stream[-1], dict) else None
+    decision = mind.decide(picture)
+    log_tick({"ts": now.isoformat(), "event": "discussion_selection", "dry_run": is_dry,
+              "observed": {"notifications": len(notifications), "feed": len(feed_items)},
+              "diagnostics": {"selection": "mind_decision" if decision else "model_unavailable", "feed": feed_counts, **left_out}})
+
+    def look_again_later():
+        print(worded("[Mind] No usable decision; nothing is done and she looks again in 30 minutes."))
+        if not is_dry:
+            store.set_phone(now + dt.timedelta(minutes=30), waiting)
+
+    if not decision:
+        look_again_later()
+        if not is_dry:
+            if _has_consecutive_model_unavailable(3):
+                notifier.operational_alert("model_unavailable", dry_run=is_dry)
+            _save_everything()
+        return 0
+
+    safe = False
+    try:
+        actions = mind.valid_actions(decision, refs, limits, bond)
+        delay, next_check = mind.timing(decision, context.circadian_phase)
+        if not is_dry:
+            from .life import journal
+            before = journal().changes()
+            safe = mind.live(decision, context)
+            changed = [c for c in journal().changes() if c not in before]
+            if changed:
+                notifier.tell_life_changes(changed)
+    except Exception as exc:  # a misshapen answer must not end the run; saving still fails loudly below
+        print(f"[Mind] The decision could not be used: {type(exc).__name__}")
+        look_again_later()
+        if not is_dry:
+            _save_everything()
+        return 0
+    # Types and times only: these logs are public.
+    print(f"[Mind] Decided: {', '.join(a['type'] for a in actions) or worded('nothing on her phone')}; next look in {next_check} min.")
+    if is_dry:
+        return 0
+    actions = _filter_safe_actions(actions, decision, safe)
+    next_look, for_him = now + dt.timedelta(minutes=next_check), OperatorChannel().look_for_him_at()
+    # The time she had set herself to look because of him came since her last wakeup: he is a reason to pick it up now.
+    looked_for_him = bool(for_him and last_wakeup and last_wakeup < for_him <= now)
+    if for_him and now < for_him < next_look:  # her private side wanted to look sooner because of him; only the time comes over
+        next_look = for_him
+    store.set_phone(next_look, waiting)
+    _save_everything()
+
+    done, failed, just_did, talked_to_him = _execute_mind_actions(actions, context, is_dry, auth_ok, bond, talked_to_him, store, delay)
+    if bond["can_message_him"] and not talked_to_him and not shutdown.requested():
+        thought = next((a for a in actions if a["type"] == "message_him"), None)
+        if (thought or looked_for_him) and notifier.reach_out(
+                context, decision["right_now"], thought["impulse"] if thought else "", just_did=just_did):
+            done.append("message_him")
+    _record_mind_stream(store, context, decision["right_now"], done, failed, just_did, safe)
     return 0
 
 

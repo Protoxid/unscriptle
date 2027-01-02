@@ -16,12 +16,12 @@ from typing import List, Optional
 from . import local_llm, places, safe_http, sealed
 from .persona import EXISTS, PERSONA, problems
 
-safe_http.install()
-
 PROJECT_ROOT = pathlib.Path(__file__).resolve().parent.parent
 DATA_DIR = pathlib.Path(os.environ.get("PERSONA_DATA_DIR", str(places.home() / "data")))
 MEMORY_DIR = DATA_DIR / "memory"
 LOGS_DIR = DATA_DIR / "logs"
+
+_ENV_INITIALIZED = False
 
 
 def _load_env_files() -> None:
@@ -45,7 +45,17 @@ def _load_env_files() -> None:
                 pass
 
 
-_load_env_files()
+def init_environment(*, force: bool = False) -> None:
+    """Install safe HTTP redirects and load .env files once (idempotent unless force=True)."""
+    global _ENV_INITIALIZED
+    if _ENV_INITIALIZED and not force:
+        return
+    safe_http.install()
+    _load_env_files()
+    _ENV_INITIALIZED = True
+
+
+init_environment()
 
 
 def _get_str(key: str, default: str) -> str:
@@ -114,13 +124,14 @@ class AgentConfig:
     monthly_ai_budget: float = field(default_factory=lambda: _get_float("MONTHLY_AI_BUDGET", 60.00))
 
     # --- Model Configuration ---
-    # Text runs at OpenRouter, or on the owner's own computer for a model called "local/NAME" (agent/local_llm.py).
-    # LOCAL_LLM_MODEL does every step that has no model of its own set.
+    # Local/self-hosted LLM defaults (no API key or per-token billing needed).
+    # LOCAL_LLM_MODEL overrides every step that has no explicit model set.
     local_llm_url: str = field(default_factory=lambda: local_llm.address(os.environ.get("LOCAL_LLM_URL")))
     local_llm_model: str = field(default_factory=lambda: local_llm.bare(_get_str("LOCAL_LLM_MODEL", "")))
     # Off: a model that can think first is asked not to. One message takes several steps, and thinking at home is slow.
     local_llm_thinking: bool = field(default_factory=lambda: _get_bool("LOCAL_LLM_THINKING", False))
     local_llm_timeout: int = field(default_factory=lambda: _get_int("LOCAL_LLM_TIMEOUT", 300))  # seconds for one answer; 0 waits as long as it takes
+    # Optional OpenRouter cloud defaults (used when OPENROUTER_API_KEY is set and no local/ model is chosen).
     # Anthropic Claude Haiku 5.5 for nuanced, intelligent persona writing at 20x lower cost than Sonnet 5.5
     primary_text_model: str = field(
         default_factory=lambda: _text_model("PRIMARY_TEXT_MODEL", "anthropic/claude-haiku-5.5")

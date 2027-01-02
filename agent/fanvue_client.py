@@ -23,6 +23,7 @@ from .config import config
 from .storage import file_lock
 
 VALID_AUDIENCES = frozenset({"subscribers", "followers-and-subscribers", "followers-only"})
+LIVE_CACHE_TTL = 300.0
 OAUTH_SCOPES = "openid offline_access offline read:self write:post write:media read:media read:post read:insights"
 _MEDIA_TYPE_BY_EXT = {
     ".png": "image",
@@ -127,6 +128,7 @@ class FanvueClient:
         api_base: Optional[str] = None,
         auth_url: Optional[str] = None,
         api_version: Optional[str] = None,
+        live_cache_ttl: float = LIVE_CACHE_TTL,
     ):
         self._client_id = client_id
         self._client_secret = client_secret
@@ -136,6 +138,8 @@ class FanvueClient:
         self._api_version = api_version
         self._access_token: str = ""
         self._expires_at: float = 0.0
+        self._live_cache_ttl: float = max(0.0, float(live_cache_ttl))
+        self._live_cache: Dict[str, object] = {"at": 0.0, "data": None, "post_limit": None}
         self.last_outcome: str = "not_sent"
         self.last_error: str = ""
 
@@ -500,6 +504,7 @@ class FanvueClient:
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             self.last_outcome = "completed"
+            self.invalidate_live_cache()
             return data if isinstance(data, dict) else {"raw": data}
         except urllib.error.HTTPError as exc:
             if 400 <= exc.code < 500:
@@ -657,6 +662,39 @@ class FanvueClient:
             overview["recent_notifications"] = items
 
         return overview
+
+    def invalidate_live_cache(self) -> None:
+        """Clear this client instance's cached live page overview."""
+        self._live_cache = {"at": 0.0, "data": None, "post_limit": None}
+
+    def cached_live_page_overview(
+        self,
+        *,
+        post_limit: int = 5,
+        ttl: Optional[float] = None,
+    ) -> Dict[str, object]:
+        """Return an instance-cached sanitized live page overview; never caches empty failures."""
+        max_age = self._live_cache_ttl if ttl is None else max(0.0, float(ttl))
+        limit = max(1, min(int(post_limit), 20))
+        now = time.monotonic()
+        cached_data = self._live_cache.get("data")
+        cached_at = float(self._live_cache.get("at") or 0.0)
+        if (
+            isinstance(cached_data, dict)
+            and cached_data
+            and self._live_cache.get("post_limit") == limit
+            and (now - cached_at) < max_age
+        ):
+            return dict(cached_data)
+        live_data = self.live_page_overview(post_limit=limit)
+        if isinstance(live_data, dict) and live_data:
+            self._live_cache = {
+                "at": time.monotonic(),
+                "data": dict(live_data),
+                "post_limit": limit,
+            }
+            return dict(live_data)
+        return live_data if isinstance(live_data, dict) else {}
 
 
 fanvue_client = FanvueClient()

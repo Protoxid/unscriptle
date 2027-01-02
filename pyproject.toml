@@ -1,0 +1,36 @@
+[project]
+name = "unscriptle"
+version = "0.6.0"
+description = "An autonomous, openly artificial character that runs locally with encrypted memory, Telegram chat, Bluesky, Fanvue, and image generation."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE.md" }
+dependencies = [
+    "Pillow==13.0.0",
+    "requests==2.34.2",
+    "cryptography==51.0.1",
+    "tzdata==2026.6",
+]
+
+[project.urls]
+Repository = "https://github.com/Protoxid/unscriptle"
+Changelog = "https://github.com/Protoxid/unscriptle/blob/main/CHANGELOG.md"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+exclude = [
+    ".git",
+    ".venv",
+    "__pycache__",
+    "characters",
+    "data",
+    "persona",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = [
+    "E501",  # long prompt and log strings are allowed across the repo
+    "E731",  # concise inline helpers exist in legacy modules
+]

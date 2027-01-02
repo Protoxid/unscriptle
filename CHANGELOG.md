@@ -4,6 +4,14 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.6.0 - 2027-01-02
+
+- Everyday image fallback chain (`COMFYUI_PRIMARY=false`): GPT Image 2.6 runs first, falls back to local ComfyUI on soft refusal or Kie unavailability (missing key, HTTP 401/402/429/5xx, network timeout, or ref upload failure), retries face-only GPT Image on soft refusal, and lastly falls back to Seedream 5.5; hard safety refusals never fall back, and ComfyUI completions reconcile budget reservations to `$0.00`
+- Locking and security hardening: serialized `MemoryStore` (`recent_context_file` and `users_file`) and `TelegramTransport._log_to_outbox()` with `file_lock`, removed the contradictory `BSKY_APP_PASSWORD` vault-key fallback, reaped Studio's `show_memory_key` subprocess handle on a daemon thread, moved `FANVUE_REDIRECT_URI` default to port `8766` (avoiding Studio's `8765`), and removed unused `read:fan` scope and unreferenced Fanvue read helpers
+- Caching and performance: moved Fanvue live-page TTL cache from a process-global dict onto `FanvueClient` instances, added stat-keyed caching to `privacy_guard._collect()` (skipping unchanged reads/tokenization with safe bypass for mocks), and added `(mtime_ns, size, ino)` stat checks before SHA-256 hashing in `MemoryIndex._follow()`
+- Shared helpers and cleaner structure: extracted `agent/net_utils.py`, `agent/media_utils.py`, and frozen `ImagePromptRequest`; decomposed `generate_image`, `determine_image_scene`, `process_operator_inbox`, `_run_mind_tick`, and helpers in `mind.py` and `operator_channel.py`; wrapped `.env` loading and `safe_http.install()` in idempotent `config.init_environment()` with clear local vs. OpenRouter defaults
+- Tooling, CI, and docs: added `pyproject.toml` (with `[tool.ruff]`), added `windows-latest` to `.github/workflows/ci.yml` with cross-platform clean-tree checks, documented the image fallback order in `docs/COMFYUI.md` and `docs/FANVUE.md`, and clarified PolyForm Noncommercial 1.0.0 vs. monetized Fanvue creator use
+
 ## 0.5.0 - 2027-01-02
 
 - Fanvue REST read endpoints and live profile awareness (`read:self`, `read:post`, `read:insights`, `read:fan`, `read:media`, `read:chat`): the character can inspect its own Fanvue profile, recent posts, and stats instead of guessing
