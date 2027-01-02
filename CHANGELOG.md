@@ -4,6 +4,14 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.5.0 - 2027-01-02
+
+- Fanvue REST read endpoints and live profile awareness (`read:self`, `read:post`, `read:insights`, `read:fan`, `read:media`, `read:chat`): the character can inspect its own Fanvue profile, recent posts, and stats instead of guessing
+- Smarter selfie and scene planning: keep `COMFYUI_BODY_ANCHOR` active on clothed selfies, filter stale saved looks, block double-phone artifacts in mirror selfies, and stop the scene planner from forcing chat or activity props into unrelated photos
+- Fixed a false-positive privacy block on internal Fanvue prompt scaffolding, and improved GPT Image 2.6 moderation handling and retries
+- Hot-path optimizations across mind, memory, photo, and queue loops, fixed a dry-run Fanvue leak, ensured sockets close cleanly, and removed dead code
+- Linked the companion `training-photoreal-character-lora` skill in `README.md` and `docs/COMFYUI.md`
+
 ## 0.4.0 - 2027-01-01
 
 - Fanvue posting through the official OAuth 2.0 API (`scripts/fanvue_auth.py` and [guide](docs/FANVUE.md)): rotating single-use refresh tokens stay sealed in `.env`, and uncertain deliveries pause rather than duplicate

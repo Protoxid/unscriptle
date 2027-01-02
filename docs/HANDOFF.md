@@ -1,6 +1,6 @@
 # Handoff
 
-State on 1 January 2027 (version 0.4.0). Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
+State on 2 January 2027 (version 0.5.0). Written for whoever takes Unscriptle over: what it is, what works, what has not been tried, and what to do first.
 
 ## In short
 
@@ -12,7 +12,7 @@ It has been tested live with a real account. The automatic tests use stand-ins a
 | --- | --- |
 | Code | [GitHub](https://github.com/Protoxid/unscriptle), branch `main` |
 | Language | Python: 3.11 in GitHub's check, 3.13 on Windows. Four libraries, versions pinned in `requirements.txt` |
-| Tests | 1,666 in 106 test files, all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
+| Tests | 1,684 in 106 test files, all passing offline via `python scripts/run_tests.py` (Windows and Linux). They run on GitHub for every change |
 | Runs on | Windows, Linux or macOS; day and night on a small Linux server |
 | Paid services | OpenRouter (thinking and writing; a local model can do it instead), Kie.ai (photos, optional) |
 | Free services | Telegram, and Bluesky if wanted |
