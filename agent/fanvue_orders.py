@@ -31,7 +31,12 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
         )
         return result
 
-    snap = fanvue_queue.mind_snapshot(limit=20, include_live=True)
+    snap = fanvue_queue.mind_snapshot(limit=20, include_live=not is_dry)
+    from .public_boundary import public_data
+    safe_snap = dict(snap)
+    for key in ("live_profile", "live_posts", "recent_notifications"):
+        if key in safe_snap:
+            safe_snap[key] = public_data(safe_snap[key])
     picture = {
         "right_now": {
             "local_time": getattr(context, "local_time_display", ""),
@@ -39,11 +44,11 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
             "phase": getattr(context, "circadian_phase", ""),
             "weather": getattr(context, "weather_summary", ""),
         },
-        "fanvue": snap,
+        "fanvue": safe_snap,
         "what_you_can_do_on_fanvue": (
             "Read your live Fanvue page (fanvue.live_profile: handle, bio, discoverability, "
             "follower/subscriber/like/post counts; fanvue.live_posts; fanvue.recent_notifications; and "
-            "fanvue.earnings_summary when authorized) by returning `report` with actions=[] without creating a post. "
+            "fanvue.earnings_summary in USD cents when authorized) by returning `report` with actions=[] without creating a post. "
             "Create feed posts (text-only or 1 to 3 photos) with audience tier "
             "(subscribers, followers-and-subscribers, followers-only), optional PPV price (>=300 cents), "
             "and optional scheduled publish_at ISO timestamp. When fanvue.comfyui_available is true, "

@@ -1306,6 +1306,9 @@ class TestComfyFallbackOrder(unittest.TestCase):
             "buried under a thick white duvet at night",
             "curled up under a white duvet at night",
             "wrapped in a blanket on the sofa",
+            "buried under the covers",
+            "wrapped in a cream-colored blanket",
+            "tucked under the sheets",
         ):
             with self.subTest(buried=scene):
                 out = build_comfy_prompt_text(

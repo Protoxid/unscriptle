@@ -92,6 +92,23 @@ class LooksTest(unittest.TestCase):
         self.assertIn("do NOT force previously mentioned objects", system)
         self.assertIn("background context only", system)
 
+    def test_stop_word_garment_and_room_furniture_look_filtering(self):
+        self.scene({"black top": "fitted black crop top", "tan coat": "long tan wool coat", "bedroom": "cream walls and pale wood floor"}, private=True)
+        raw = json.dumps({
+            "description": "Lying on the bed in morning light, coated glass by the window",
+            "is_selfie": True,
+            "location": None,
+            "place": "Seoul",
+            "wearing": "black thermal leggings",
+            "wearing_in_frame": "black thermal leggings",
+            "looks": {"black top": None, "tan coat": None, "bedroom": None},
+        })
+        with patch.object(generator, "_call_operator_llm", return_value=(raw, "m")):
+            out = generator.determine_image_scene("morning", build_environment_context(), image_kind="selfie", private_only=True)
+        self.assertNotIn("fitted black crop top", out)
+        self.assertNotIn("long tan wool coat", out)
+        self.assertIn("cream walls and pale wood floor", out)
+
 
 class ChatTest(unittest.TestCase):
     PHOTO = {"inbound": "a photo of your scarf?", "reply": "here", "when": "2 minutes ago",

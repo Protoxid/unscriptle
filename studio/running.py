@@ -91,6 +91,12 @@ class Running:
         self.launch(store, self.command(store), surroundings(store))
 
     def launch(self, store, command, env) -> None:
+        old = self._mine.get(store.data)
+        if old and old["process"].stdin and not old["process"].stdin.closed:
+            try:
+                old["process"].stdin.close()
+            except OSError:
+                pass
         with open(self._log(store), "wb") as log:
             # A console of its own (Windows) or a session of its own: Ctrl+C or closing Studio's window must not cut it off before it has saved.
             apart = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {"start_new_session": True}
@@ -107,7 +113,11 @@ class Running:
     @staticmethod
     def _ask(mine) -> None:
         mine["stop"] = True
-        mine["process"].stdin.close()
+        if mine["process"].stdin and not mine["process"].stdin.closed:
+            try:
+                mine["process"].stdin.close()
+            except OSError:
+                pass
 
     def names(self) -> list:
         return [mine["name"] for mine in self._mine.values() if mine["process"].poll() is None]

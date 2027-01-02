@@ -1614,6 +1614,57 @@ class TestFanvueReadEndpoints(unittest.TestCase):
             ):
                 self.assertEqual(mind.valid_actions({"actions": [bad]}, {}, limits, bond), [], bad)
 
+    def test_carry_out_fanvue_order_dry_run_skips_live_api(self):
+        from agent import fanvue_orders, mind
+        from agent.context_engine import build_environment_context
+
+        notifier = MagicMock()
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch("agent.fanvue_queue.mind_snapshot", return_value={"upcoming_photos": [], "can_post": True}) as snap, \
+             patch.object(mind, "choose_for_fanvue", return_value={"actions": [], "report": "ok"}):
+            fanvue_orders.carry_out_fanvue_order(notifier, "check my fanvue", build_environment_context(), dry_run=True)
+        self.assertEqual(snap.call_args.kwargs.get("include_live"), False)
+
+    def test_live_cache_does_not_cache_empty_failures(self):
+        from agent import fanvue_queue
+
+        fanvue_queue._invalidate_live_cache()
+        fake = MagicMock()
+        fake.live_page_overview.side_effect = [{}, {"live_profile": {"handle": "demo"}}]
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch("agent.fanvue_queue.fanvue_client", fake):
+            first = fanvue_queue.mind_snapshot(include_live=True)
+            second = fanvue_queue.mind_snapshot(include_live=True)
+            third = fanvue_queue.mind_snapshot(include_live=True)
+        self.assertNotIn("live_profile", first)
+        self.assertEqual(second["live_profile"]["handle"], "demo")
+        self.assertEqual(third["live_profile"]["handle"], "demo")
+        self.assertEqual(fake.live_page_overview.call_count, 2)
+        fanvue_queue._invalidate_live_cache()
+
+    def test_mind_valid_actions_strips_audience_and_file_whitespace(self):
+        from agent import mind
+
+        bond = {"can_message_him": False}
+        limits = {"can_post": False, "can_photo": False, "can_fanvue": True, "fanvue_files": ["01_morning_lace.png"]}
+        decision = {"actions": [{"type": "post_fanvue", "file": " 01_morning_lace.png ", "audience": " subscribers ", "impulse": "hi"}]}
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch.object(config, "bsky_handle", ""), \
+             patch.object(config, "bsky_app_password", ""):
+            chosen = mind.valid_actions(decision, {}, limits, bond)
+        self.assertEqual(len(chosen), 1)
+        self.assertEqual(chosen[0]["fanvue"]["file"], "01_morning_lace.png")
+        self.assertEqual(chosen[0]["fanvue"]["audience"], "subscribers")
+
 
 if __name__ == "__main__":
     unittest.main()

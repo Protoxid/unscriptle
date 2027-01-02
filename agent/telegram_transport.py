@@ -519,12 +519,17 @@ class TelegramTransport:
                     files={"photo": ("photo.jpg", upload_bytes, "image/jpeg")},
                     timeout=25,
                 )
-                result = resp.json() if resp.status_code == 200 else {}
-                if result.get("ok"):
-                    return {"id": result.get("result", {}).get("message_id")}
-                if _refusal(resp.status_code, {}):
-                    print(f"[Telegram] Photo not accepted (HTTP {resp.status_code}).")
-                    return NOT_SENT
+                try:
+                    result = resp.json() if resp.status_code == 200 else {}
+                    if result.get("ok"):
+                        return {"id": result.get("result", {}).get("message_id")}
+                    if _refusal(resp.status_code, {}):
+                        print(f"[Telegram] Photo not accepted (HTTP {resp.status_code}).")
+                        return NOT_SENT
+                finally:
+                    close = getattr(resp, "close", None)
+                    if callable(close):
+                        close()
             except Exception as exc:
                 if _never_left(exc):
                     print(f"[Telegram] Photo not sent, no connection ({_error_kind(exc)}).")
@@ -564,7 +569,7 @@ class TelegramTransport:
     def get_operator_messages(self, dry_run: Optional[bool] = None) -> list[Dict[str, Any]]:
         """
         Polls the Telegram Bot API for incoming messages sent by my human.
-        Only processes messages matching the operator's handle or chat ID.
+        Only processes messages matching the operator's chat ID.
         """
         from .runtime import may_publish
         is_dry = (dry_run if dry_run is not None else config.dry_run) or not may_publish()
@@ -585,7 +590,6 @@ class TelegramTransport:
         query = urllib.parse.urlencode(params)
         url = f"{config.telegram_api}/bot{token}/getUpdates?{query}"
 
-        operator_clean_handle = self.operator_handle.lower().lstrip("@")
         operator_chat_id = str(config.telegram_chat_id or self.chat_id or "").strip()
 
         messages: list[Dict[str, Any]] = []
@@ -704,14 +708,44 @@ class TelegramTransport:
         if not token or not file_id:
             return None
         try:
-            info = requests.get(f"{config.telegram_api}/bot{token}/getFile", params={"file_id": file_id}, timeout=15).json()
+            meta_resp = requests.get(
+                f"{config.telegram_api}/bot{token}/getFile",
+                params={"file_id": file_id},
+                timeout=15,
+                allow_redirects=False,
+            )
+            try:
+                if meta_resp.status_code != 200:
+                    return None
+                info = meta_resp.json()
+            finally:
+                close_meta = getattr(meta_resp, "close", None)
+                if callable(close_meta):
+                    close_meta()
             path = (info.get("result") or {}).get("file_path")
             if not info.get("ok") or not path:
                 return None
-            resp = requests.get(f"{config.telegram_api}/file/bot{token}/{path}", timeout=30)
-            if resp.status_code != 200 or len(resp.content) > _MAX_PHOTO_BYTES:
-                return None
-            return resp.content
+            resp = requests.get(
+                f"{config.telegram_api}/file/bot{token}/{path}",
+                timeout=30,
+                stream=True,
+                allow_redirects=False,
+            )
+            try:
+                if resp.status_code != 200:
+                    return None
+                buf = bytearray()
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    buf.extend(chunk)
+                    if len(buf) > _MAX_PHOTO_BYTES:
+                        return None
+                return bytes(buf)
+            finally:
+                close_resp = getattr(resp, "close", None)
+                if callable(close_resp):
+                    close_resp()
         except Exception:
             print("[Telegram] Photo download failed; details redacted.")
             return None

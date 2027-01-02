@@ -700,6 +700,8 @@ class MemoryStore:
                 print(f"[MemoryStore] Error reading tick history for daily summary: {e}")
 
         # 2. Cross-reference with recent_context.json
+        tz = home_timezone()
+        from .validator import validator
         ctx = self.get_recent_context()
         for p in ctx.get("posts", []):
             p_ts = p.get("created_at")
@@ -708,11 +710,10 @@ class MemoryStore:
                     parsed_p = parse_utc(p_ts)
                     if parsed_p is None:
                         continue
-                    p_dt = parsed_p.astimezone(home_timezone())
+                    p_dt = parsed_p.astimezone(tz)
                     if p_dt.date() == date_obj:
                         raw_p_text = p.get("text", "")
                         post_id = p.get("post_id", "")
-                        from .validator import validator
                         _, clean_p_text, _ = validator.validate_outgoing_text(raw_p_text, content_type="post", check_repetition=False)
                         p_text = clean_p_text or raw_p_text
                         if p_text and not any(x.get("text") == p_text or (post_id and x.get("uri") == post_id) for x in posts):
@@ -731,11 +732,10 @@ class MemoryStore:
                     parsed_r = parse_utc(r_ts)
                     if parsed_r is None:
                         continue
-                    r_dt = parsed_r.astimezone(home_timezone())
+                    r_dt = parsed_r.astimezone(tz)
                     if r_dt.date() == date_obj:
                         raw_r_text = r.get("reply_text", "")
                         r_uri = r.get("uri", "")
-                        from .validator import validator
                         _, clean_r_text, _ = validator.validate_outgoing_text(raw_r_text, content_type="reply", check_repetition=False)
                         r_text = clean_r_text or raw_r_text
                         if r_text and not any(x.get("reply_text") == r_text or (r_uri and x.get("target_uri") == r_uri) for x in replies):

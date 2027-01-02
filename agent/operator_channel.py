@@ -202,21 +202,85 @@ class OperatorChannel:
             write_json(self.path,data)
             self.persist()
 
-    def notice_him(self, sense, look_again_minutes=None) -> None:
-        """Her own sense of how he is, anew with each message, and when she wants to look at her phone again because of him."""
-        from datetime import datetime, timedelta, timezone
+    def record_appraisal(self, *, update_sense: bool = False, sense=None, look_again_minutes=None,
+                         his_dates=None, open_items=None, thoughts=None, want: str = "", reading_him: bool = False) -> str:
+        """Apply sense, dates, open items, and a thought inside one lock and one vault save."""
+        from datetime import date, datetime, timedelta, timezone
+        import secrets
         now = datetime.now(timezone.utc)
-        noticed = {}
-        if isinstance(sense, str) and sense.strip().lower() not in ("", "null", "none"):
-            noticed.update(sense=sense.strip()[:400], at=now.isoformat())
-        if type(look_again_minutes) in (int, float) and look_again_minutes == look_again_minutes:  # not NaN
-            noticed["look_at"] = (now + timedelta(minutes=min(max(look_again_minutes, 5), 1440))).isoformat()
+        thought_key = ""
         with file_lock(self.path):
             data = self.load()
-            if data.get("him_now", {}) != noticed:
-                data["him_now"] = noticed
+            dirty = False
+            if update_sense:
+                noticed = {}
+                if isinstance(sense, str) and sense.strip().lower() not in ("", "null", "none"):
+                    noticed.update(sense=sense.strip()[:400], at=now.isoformat())
+                if type(look_again_minutes) in (int, float) and look_again_minutes == look_again_minutes:
+                    noticed["look_at"] = (now + timedelta(minutes=min(max(look_again_minutes, 5), 1440))).isoformat()
+                if data.get("him_now", {}) != noticed:
+                    data["him_now"] = noticed
+                    dirty = True
+            date_rows = [r for r in his_dates if isinstance(r, dict)] if isinstance(his_dates, list) else []
+            if date_rows:
+                oldest = (his_today() - timedelta(days=DAYS_AFTER)).isoformat()
+                kept = {d["id"]: d for d in data.get("his_dates") or []}
+                for row in date_rows:
+                    known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
+                    if row.get("over") is True:
+                        if known:
+                            del kept[known["id"]]
+                        continue
+                    what = row["what"].strip()[:120] if isinstance(row.get("what"), str) else ""
+                    what = what or (known or {}).get("what", "")
+                    try:
+                        day = date.fromisoformat(str(row.get("day"))).isoformat()
+                    except ValueError:
+                        continue
+                    if not what:
+                        continue
+                    known = known or next((d for d in kept.values() if d["what"].lower() == what.lower()), None)
+                    key = known["id"] if known else secrets.token_hex(3)
+                    kept[key] = {"id": key, "what": what, "day": day, "at": now.isoformat()}
+                dates = sorted((d for d in kept.values() if d["day"] >= oldest), key=lambda d: d["day"])[:HIS_DATES_KEPT]
+                if dates != (data.get("his_dates") or []):
+                    data["his_dates"] = dates
+                    dirty = True
+            open_rows = [r for r in open_items if isinstance(r, dict)] if isinstance(open_items, list) else []
+            if open_rows:
+                kept = {o["id"]: o for o in data.get("open_between") or []}
+                for row in open_rows:
+                    known = kept.get(row.get("id")) if isinstance(row.get("id"), str) else None
+                    if row.get("over") is True:
+                        if known:
+                            del kept[known["id"]]
+                        continue
+                    what = row["what"].strip()[:200] if isinstance(row.get("what"), str) else ""
+                    if not what:
+                        continue
+                    known = known or next((o for o in kept.values() if o["what"].lower() == what.lower()), None)
+                    key = known["id"] if known else secrets.token_hex(3)
+                    kept.pop(key, None)
+                    kept[key] = {"id": key, "what": what, "at": now.isoformat()}
+                still = list(kept.values())[-OPEN_KEPT:]
+                if still != (data.get("open_between") or []):
+                    data["open_between"] = still
+                    dirty = True
+            steps = [t.strip()[:400] for t in thoughts or [] if isinstance(t, str) and t.strip()][:12]
+            if steps:
+                thought_key = secrets.token_hex(3)
+                row = {"id": thought_key, "at": now.isoformat(), "thoughts": steps, **({"want": want[:400]} if want else {}),
+                       **({"reading_him": True} if reading_him else {})}
+                data["thoughts"] = [*(data.get("thoughts") or []), row][-THOUGHTS_KEPT:]
+                dirty = True
+            if dirty:
                 write_json(self.path, data)
                 self.persist()
+        return thought_key
+
+    def notice_him(self, sense, look_again_minutes=None) -> None:
+        """Her own sense of how he is, anew with each message, and when she wants to look at her phone again because of him."""
+        self.record_appraisal(update_sense=True, sense=sense, look_again_minutes=look_again_minutes)
 
     def sense_of_him(self) -> dict:
         """{"sense", "when"}, or {} when there is nothing beyond his words."""

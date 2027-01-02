@@ -318,14 +318,14 @@ class PrivateWriting:
         told, sense, coming, left_open = [], {}, "", ""
         try:
             from .operator_channel import OperatorChannel
-            told = [r.get("reply", "") for r in OperatorChannel().history()]
-            sense = OperatorChannel().sense_of_him()
-            coming = "; ".join(f"{d['what']} ({d['when']}, {d['day']})" for d in OperatorChannel().his_dates())
-            left_open = "; ".join(f"{o['what']} ({o['when']})" for o in OperatorChannel().open_between())
+            op = OperatorChannel()
+            told = [r.get("reply", "") for r in op.history()]
+            sense = op.sense_of_him()
+            coming = "; ".join(f"{d['what']} ({d['when']}, {d['day']})" for d in op.his_dates())
+            left_open = "; ".join(f"{o['what']} ({o['when']})" for o in op.open_between())
         except Exception as exc:
             print(worded(f"[Private] Chat history for her prompt unavailable: ⟦{type(exc).__name__}⟧"))
         import datetime as dt
-        import os
         environment = (context.to_private_context() if isinstance(context, EnvironmentContext) else None) or prompt_context_without_mood(context)
         op_tz_name = config.operator_timezone
         if op_tz_name:
@@ -429,11 +429,12 @@ class PrivateWriting:
             "you if nothing changes it.")
             + him_clause + own_clause + moment_clause + wearing_clause + life_clause
         )
-        payload = {"message": operator_text, "recent_private_conversation": OperatorChannel().history()[-6:],
-                   "still_open": [{k: o[k] for k in ("id", "what")} for o in OperatorChannel().open_between()],
+        op = OperatorChannel()
+        payload = {"message": operator_text, "recent_private_conversation": op.history()[-6:],
+                   "still_open": [{k: o[k] for k in ("id", "what")} for o in op.open_between()],
                    "his_today": f"{his_today().isoformat()} ({his_today():%A})",
-                   "his_dates_you_know": [{k: d[k] for k in ("id", "what", "day")} for d in OperatorChannel().his_dates()],
-                   **_why_she_wrote(OperatorChannel()), **_earlier_thoughts(OperatorChannel())}
+                   "his_dates_you_know": [{k: d[k] for k in ("id", "what", "day")} for d in op.his_dates()],
+                   **_why_she_wrote(op), **_earlier_thoughts(op)}
         system = self._build_private_system_prompt(context) + instructions
         for _attempt in range(2):  # only an unusable answer is asked again
             raw, _ = self._call_operator_llm(system, json.dumps(payload, ensure_ascii=False), max_tokens=820, temperature=0.4,

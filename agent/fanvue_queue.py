@@ -174,12 +174,13 @@ def mind_snapshot(
         live_data = None
         if client is None:
             cached_at = float(_LIVE_CACHE.get("at") or 0.0)
-            if _LIVE_CACHE.get("data") is not None and (time.monotonic() - cached_at) < _LIVE_CACHE_TTL:
+            if _LIVE_CACHE.get("data") and (time.monotonic() - cached_at) < _LIVE_CACHE_TTL:
                 live_data = _LIVE_CACHE["data"]
             else:
                 live_data = fanvue_client.live_page_overview(post_limit=5)
-                _LIVE_CACHE["at"] = time.monotonic()
-                _LIVE_CACHE["data"] = live_data
+                if live_data:
+                    _LIVE_CACHE["at"] = time.monotonic()
+                    _LIVE_CACHE["data"] = live_data
         else:
             live_data = client.live_page_overview(post_limit=5)
         if isinstance(live_data, dict):
@@ -187,6 +188,11 @@ def mind_snapshot(
                 if live_data.get(key) is not None:
                     snap[key] = live_data[key]
     return snap
+
+
+def _invalidate_live_cache() -> None:
+    _LIVE_CACHE["at"] = 0.0
+    _LIVE_CACHE["data"] = None
 
 
 def _draft_caption(
@@ -289,9 +295,8 @@ def generate_coherent_fanvue_photos(
         if not scene_desc:
             return [], "scene_unavailable", earlier_scenes
 
-        screened_text = "\n".join(
-            [*split_scene_scaffolding(scene_desc), *(str(x) for x in (scene.get("place"), scene.get("expression"), scene.get("light")) if x)]
-        )
+        from .visual_identity import scene_text_for_privacy
+        screened_text = scene_text_for_privacy(scene_desc, scene)
         if privacy_guard.screen(screened_text, ordered=ordered, dry_run=dry_run):
             return [], "held_back", earlier_scenes
 
@@ -348,6 +353,80 @@ def _maybe_low_queue_alert(state: dict, left_after: int, current: dt.datetime, n
         state["low_queue_alerted_at"] = None
 
 
+def _finalize_fanvue_post(
+    *,
+    client,
+    caption: str,
+    media_uuids: List[str],
+    audience: str,
+    price_cents: Optional[int],
+    publish_at: Optional[str],
+    source: str,
+    photo_count: int,
+    file_name: Optional[str],
+    state: Dict[str, Any],
+    spath: pathlib.Path,
+    save_vault: bool,
+    current: datetime,
+    pending_extra: Optional[Dict[str, Any]] = None,
+    extra_result: Optional[Dict[str, Any]] = None,
+    mark_posted_file: bool = False,
+    low_queue_left: Optional[int] = None,
+    note=None,
+) -> Dict[str, Any]:
+    """Create a Fanvue post, persist durable state, clear the live cache, and return the result."""
+    created = client.create_post(
+        caption,
+        media_uuids,
+        audience=audience,
+        price_cents=price_cents,
+        publish_at=publish_at,
+    )
+    tag: Dict[str, Any] = {} if source == "text" else {"source": source}
+    if file_name:
+        tag["file"] = file_name
+    if not created:
+        if getattr(client, "last_outcome", "") == "uncertain":
+            pending: Dict[str, Any] = {"file": file_name, "source": source, "at": current.isoformat()}
+            if pending_extra:
+                pending.update(pending_extra)
+            state["pending_uncertain"] = pending
+            _save_state(spath, state, save_vault=save_vault)
+            return {"status": "post_uncertain", **tag}
+        return {"status": "post_failed", **tag}
+
+    post_uuid = str(created.get("uuid") or "")
+    if mark_posted_file and file_name:
+        state["posted_files"].append(file_name)
+    state["last_post_at"] = current.isoformat()
+    state["posts_history"] = (state["posts_history"] + [{
+        "file": file_name or "",
+        "source": source,
+        "photo_count": photo_count,
+        "post_uuid": post_uuid,
+        "audience": audience,
+        "price": price_cents,
+        "caption": caption[:160],
+        "at": current.isoformat(),
+    }])[-50:]
+    if low_queue_left is not None:
+        _maybe_low_queue_alert(state, low_queue_left, current, note)
+    _save_state(spath, state, save_vault=save_vault)
+    _invalidate_live_cache()
+    result: Dict[str, Any] = {
+        "status": "posted",
+        "source": source,
+        "photo_count": photo_count,
+        "post_uuid": post_uuid,
+        "caption": caption[:160],
+    }
+    if file_name:
+        result["file"] = file_name
+    if extra_result:
+        result.update(extra_result)
+    return result
+
+
 def publish_chosen_post(
     context,
     *,
@@ -402,28 +481,24 @@ def publish_chosen_post(
         if found:
             print("[Fanvue] Caption held back by privacy check.")
             return {"status": "held_back", "found": found}
-        created = client.create_post(caption, [], audience=chosen_audience, price_cents=None, publish_at=publish_at)
-        if not created:
-            if getattr(client, "last_outcome", "") == "uncertain":
-                state["pending_uncertain"] = {"file": None, "source": "text", "at": current.isoformat()}
-                _save_state(spath, state, save_vault=(state_path is None))
-                return {"status": "post_uncertain"}
-            return {"status": "post_failed"}
-        post_uuid = str(created.get("uuid") or "")
-        state["last_post_at"] = current.isoformat()
-        state["posts_history"] = (state["posts_history"] + [{
-            "file": "",
-            "source": "text",
-            "photo_count": 0,
-            "post_uuid": post_uuid,
-            "audience": chosen_audience,
-            "price": None,
-            "caption": caption[:160],
-            "at": current.isoformat(),
-        }])[-50:]
-        _save_state(spath, state, save_vault=(state_path is None))
-        print(f"[Fanvue] Posted text-only update (audience={chosen_audience}).")
-        return {"status": "posted", "source": "text", "photo_count": 0, "post_uuid": post_uuid, "caption": caption[:160]}
+        out = _finalize_fanvue_post(
+            client=client,
+            caption=caption,
+            media_uuids=[],
+            audience=chosen_audience,
+            price_cents=None,
+            publish_at=publish_at,
+            source="text",
+            photo_count=0,
+            file_name=None,
+            state=state,
+            spath=spath,
+            save_vault=(state_path is None),
+            current=current,
+        )
+        if out["status"] == "posted":
+            print(f"[Fanvue] Posted text-only update (audience={chosen_audience}).")
+        return out
 
     wanted = max(1, min(int(photos or 1), 3))
     remaining = queued_items(qdir, state["posted_files"])
@@ -465,41 +540,26 @@ def publish_chosen_post(
                 if not mid:
                     return {"status": "upload_failed", "source": "comfyui"}
                 media_uuids.append(mid)
-            created = client.create_post(
-                caption,
-                media_uuids,
+            out = _finalize_fanvue_post(
+                client=client,
+                caption=caption,
+                media_uuids=media_uuids,
                 audience=chosen_audience,
                 price_cents=chosen_price,
                 publish_at=publish_at,
+                source="comfyui",
+                photo_count=wanted,
+                file_name=None,
+                state=state,
+                spath=spath,
+                save_vault=(state_path is None),
+                current=current,
+                pending_extra={"photo_count": wanted},
+                extra_result={"remaining": len(remaining)},
             )
-            if not created:
-                if getattr(client, "last_outcome", "") == "uncertain":
-                    state["pending_uncertain"] = {"file": None, "source": "comfyui", "photo_count": wanted, "at": current.isoformat()}
-                    _save_state(spath, state, save_vault=(state_path is None))
-                    return {"status": "post_uncertain", "source": "comfyui"}
-                return {"status": "post_failed", "source": "comfyui"}
-            post_uuid = str(created.get("uuid") or "")
-            state["last_post_at"] = current.isoformat()
-            state["posts_history"] = (state["posts_history"] + [{
-                "file": "",
-                "source": "comfyui",
-                "photo_count": wanted,
-                "post_uuid": post_uuid,
-                "audience": chosen_audience,
-                "price": chosen_price,
-                "caption": caption[:160],
-                "at": current.isoformat(),
-            }])[-50:]
-            _save_state(spath, state, save_vault=(state_path is None))
-            print(f"[Fanvue] Posted {wanted} ComfyUI frame(s) (audience={chosen_audience}).")
-            return {
-                "status": "posted",
-                "source": "comfyui",
-                "photo_count": wanted,
-                "post_uuid": post_uuid,
-                "caption": caption[:160],
-                "remaining": len(remaining),
-            }
+            if out["status"] == "posted":
+                print(f"[Fanvue] Posted {wanted} ComfyUI frame(s) (audience={chosen_audience}).")
+            return out
         # Fall back to queue only for a single-photo ComfyUI connectivity failure
         if not (wanted == 1 and gen_status == "comfy_failed" and remaining):
             return {"status": gen_status or "generation_failed", "source": "comfyui"}
@@ -547,44 +607,30 @@ def publish_chosen_post(
     if not media_uuid:
         return {"status": "upload_failed", "file": img_path.name}
 
-    created = client.create_post(
-        caption,
-        [media_uuid],
+    left_after = len(remaining) - 1
+    out = _finalize_fanvue_post(
+        client=client,
+        caption=caption,
+        media_uuids=[media_uuid],
         audience=chosen_audience,
         price_cents=chosen_price,
         publish_at=publish_at,
+        source="queue",
+        photo_count=1,
+        file_name=img_path.name,
+        state=state,
+        spath=spath,
+        save_vault=(state_path is None),
+        current=current,
+        pending_extra={"media_uuid": media_uuid},
+        extra_result={"remaining": left_after},
+        mark_posted_file=True,
+        low_queue_left=left_after,
+        note=note,
     )
-    if not created:
-        if getattr(client, "last_outcome", "") == "uncertain":
-            state["pending_uncertain"] = {
-                "file": img_path.name,
-                "source": "queue",
-                "media_uuid": media_uuid,
-                "at": current.isoformat(),
-            }
-            _save_state(spath, state, save_vault=(state_path is None))
-            return {"status": "post_uncertain", "file": img_path.name}
-        return {"status": "post_failed", "file": img_path.name}
-
-    post_uuid = str(created.get("uuid") or "")
-    state["posted_files"].append(img_path.name)
-    state["last_post_at"] = current.isoformat()
-    state["posts_history"] = (state["posts_history"] + [{
-        "file": img_path.name,
-        "source": "queue",
-        "photo_count": 1,
-        "post_uuid": post_uuid,
-        "audience": chosen_audience,
-        "price": chosen_price,
-        "caption": caption[:160],
-        "at": current.isoformat(),
-    }])[-50:]
-
-    left_after = len(remaining) - 1
-    _maybe_low_queue_alert(state, left_after, current, note)
-    _save_state(spath, state, save_vault=(state_path is None))
-    print(f"[Fanvue] Posted {img_path.name} (audience={chosen_audience}, remaining={left_after}).")
-    return {"status": "posted", "source": "queue", "file": img_path.name, "photo_count": 1, "post_uuid": post_uuid, "caption": caption[:160], "remaining": left_after}
+    if out["status"] == "posted":
+        print(f"[Fanvue] Posted {img_path.name} (audience={chosen_audience}, remaining={left_after}).")
+    return out
 
 
 def run_fanvue_step(

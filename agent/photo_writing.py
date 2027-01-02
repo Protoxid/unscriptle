@@ -95,6 +95,14 @@ def _short(text: str, most: int, at: str = " ") -> str:
     return text.rstrip(" .,;")
 
 
+_ROOM_FURNITURE_CUES: dict[str, tuple[str, ...]] = {
+    "bedroom": ("bed", "mattress", "pillow", "headboard", "duvet", "wardrobe", "nightstand"),
+    "living room": ("sofa", "couch", "coffee table", "tv stand", "armchair"),
+    "kitchen": ("stove", "sink", "counter", "fridge", "oven", "microwave"),
+    "bathroom": ("vanity", "shower", "bathtub", "toilet", "sink mirror"),
+}
+
+
 def _rooms_in(text: str) -> set[str]:
     low = (text or "").lower()
     return {r for r in _ROOM_NAMES if re.search(rf"\b{re.escape(r)}\b", low)}
@@ -105,12 +113,19 @@ def _look_is_referenced(name: str, scene_and_wearing: str) -> bool:
     low_ctx = (scene_and_wearing or "").lower()
     if not low_name or not low_ctx:
         return False
-    if low_name in _ROOM_NAMES or len(low_name) <= 5:
+    if low_name in _ROOM_NAMES:
+        if re.search(rf"\b{re.escape(low_name)}\b", low_ctx):
+            return True
+        cues = _ROOM_FURNITURE_CUES.get(low_name, ())
+        return any(re.search(rf"\b{re.escape(c)}\b", low_ctx) for c in cues)
+    if len(low_name) <= 5:
         return bool(re.search(rf"\b{re.escape(low_name)}\b", low_ctx))
     tokens = [w for w in low_name.split() if len(w) >= 4 and w not in _LOOK_REF_STOP]
     if not tokens:
-        tokens = [w for w in low_name.split() if len(w) >= 3]
-    return any(re.search(rf"\b{re.escape(tok)}", low_ctx) for tok in tokens)
+        tokens = [w for w in low_name.split() if len(w) >= 3 and w not in _LOOK_REF_STOP]
+    if not tokens:
+        return False
+    return any(re.search(rf"\b{re.escape(tok)}s?\b", low_ctx) for tok in tokens)
 
 
 def _looks_text(looks, saved: dict, wearing=None, *, scene_text: str = "") -> str:
@@ -130,14 +145,18 @@ def _looks_text(looks, saved: dict, wearing=None, *, scene_text: str = "") -> st
         if not resolved:
             continue
         if not explicit:
-            if scene_text and not _look_is_referenced(clean_name, ctx):
-                continue
             key_rooms = _rooms_in(clean_name)
             if scene_rooms and key_rooms and not (key_rooms & scene_rooms):
                 continue
-            if (wearing is None or bare_scene) and (_GARMENT_WORD_RE.search(clean_name) or _GARMENT_WORD_RE.search(resolved)):
-                if not wearing_low or not _look_is_referenced(clean_name, wearing_low):
+            is_garment = bool(_GARMENT_WORD_RE.search(clean_name) or _GARMENT_WORD_RE.search(resolved))
+            if is_garment:
+                if wearing is None or bare_scene:
+                    if not wearing_low or not _look_is_referenced(clean_name, wearing_low):
+                        continue
+                elif not _look_is_referenced(clean_name, wearing_low):
                     continue
+            elif scene_text and not _look_is_referenced(clean_name, ctx):
+                continue
         lines.append(f"{clean_name}: {_short(resolved, LOOK_LENGTH, ',')}")
     return LOOKS + "; ".join(lines[:LOOKS_IN_A_PHOTO + bool(wearing)]) if lines else ""
 

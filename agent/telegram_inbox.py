@@ -320,14 +320,17 @@ class TelegramInbox:
             if feelings:
                 state_manager.record_feelings(feelings, cause, scope="private")
             noticed = getattr(generator, "last_sense_of_him", None)
-            if isinstance(noticed, dict):  # None when no usable answer came back: what she noticed before stays
-                from .operator_channel import OperatorChannel
-                OperatorChannel().notice_him(noticed.get("sense"), noticed.get("look_again_minutes"))
-                OperatorChannel().keep_his_dates(noticed.get("his_dates"))
-                OperatorChannel().keep_open(noticed.get("open_between_you"))
             own = getattr(generator, "last_own_answer", None) or {}
             from .operator_channel import OperatorChannel
-            OperatorChannel().keep_thought([own.get("i_think"), own.get("i_feel_like")], reading_him=True)
+            OperatorChannel().record_appraisal(
+                update_sense=isinstance(noticed, dict),
+                sense=noticed.get("sense") if isinstance(noticed, dict) else None,
+                look_again_minutes=noticed.get("look_again_minutes") if isinstance(noticed, dict) else None,
+                his_dates=noticed.get("his_dates") if isinstance(noticed, dict) else None,
+                open_items=noticed.get("open_between_you") if isinstance(noticed, dict) else None,
+                thoughts=[own.get("i_think"), own.get("i_feel_like")],
+                reading_him=True,
+            )
             moment = getattr(generator, "last_operator_moment", None)
             if isinstance(moment, dict) and moment.get("location") and moment.get("activity"):
                 from .mind_state import mind_store

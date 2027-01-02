@@ -105,10 +105,8 @@ def _generate_reviewed_photo(post_text, context, hint, index, total, is_dry, ima
     if not scene_desc:
         return None, "", "image_scene_unavailable"
     from .privacy_guard import screen
-    from .visual_identity import split_scene_scaffolding
-    screened_text = "\n".join(
-        [*split_scene_scaffolding(scene_desc), *(str(x) for x in (scene.get("place"), scene.get("expression"), scene.get("light")) if x)]
-    )
+    from .visual_identity import scene_text_for_privacy
+    screened_text = scene_text_for_privacy(scene_desc, scene)
     found = screen(screened_text, ordered=ordered, dry_run=is_dry)
     if found:
         if meta is not None:

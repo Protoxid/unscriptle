@@ -30,7 +30,6 @@ ORDER_TURNS = 6  # what an order to post something may draw on
 _STOP = _COMMON | _SMALL_WORDS
 _WORD = re.compile(r"[가-힣]+|[^\W_가-힣]+")  # "Miso가" is a name and its particle
 _SENTENCE = re.compile(r"[.!?;:\n]+")
-_NAME = None  # checked via _is_name_word() for full Unicode support
 _NAMED = re.compile(r"\b(?:[Nn]amed|[Cc]alled|[Nn]ame is|[Nn]ame's)\s+([^\W\d_]{3,})")
 _MY_NAME = re.compile(r"\bmy name(?:'s| is)\s+([^\W\d_]{3,})(\s*(?:$|[.,!?\n]))?", re.I)
 # "call me Flint": often an ordinary word too, so it counts only with the capital he gave it.

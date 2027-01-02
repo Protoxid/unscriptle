@@ -395,7 +395,7 @@ def _not_a_selfie(scene: str) -> str:
 LOOKS = ". What things in the picture look like: "
 CLOTHES_LOOK_PREFIX = "clothes, as far as the frame shows them: "
 _SCENE_SCAFFOLDING_RE = re.compile(
-    r"(?i)(?:\.\s*)?what things in the picture look like:\s*|clothes,\s*as far as the frame shows them:\s*"
+    rf"(?i)(?:\.\s*)?{re.escape(LOOKS.lstrip('. ').strip())}\s*|{re.escape(CLOTHES_LOOK_PREFIX.strip())}\s*"
 )
 
 
@@ -404,4 +404,12 @@ def split_scene_scaffolding(text: str) -> list[str]:
     if not isinstance(text, str) or not text.strip():
         return []
     return [part.strip() for part in _SCENE_SCAFFOLDING_RE.split(text) if part and part.strip()]
+
+
+def scene_text_for_privacy(scene_desc: str, scene: Optional[dict] = None) -> str:
+    """Assemble scene fields for privacy screening with internal code scaffolding stripped."""
+    meta = scene or {}
+    return "\n".join(
+        [*split_scene_scaffolding(scene_desc), *(str(x) for x in (meta.get("place"), meta.get("expression"), meta.get("light")) if x)]
+    )
 

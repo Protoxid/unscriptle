@@ -335,6 +335,22 @@ class ImageEngine:
         extra = get_or_upload_reference(PORTRAITS_DIR / shot.reference, self.api_key) if shot else None
         return [a1] + ([extra] if extra else []) + ([c5] if c5 else [])
 
+    def _is_soft_refusal(self, img_bytes, err: Optional[str]) -> bool:
+        return (
+            not img_bytes
+            and self.last_outcome == "rejected"
+            and _is_refusal(self.last_fail_code, self.last_fail_msg or err or "")
+        )
+
+    def _submit_retry_task(self, payload: dict, model: str, prompt: str, reservation: Optional[str]):
+        self.last_task_id = ""
+        if reservation:
+            from .budget_manager import budget_manager
+            mgr = getattr(self, "budget_mgr", None) or budget_manager
+            mgr.mark_submitted(reservation, "")
+        self.last_model = model
+        return self._submit_and_poll_task(payload, model, prompt)
+
     def generate_image(
         self,
         scene_description: str,
@@ -505,12 +521,7 @@ class ImageEngine:
 
         self.last_model = model
         img_bytes, prompt_used, err = self._submit_and_poll_task(payload, model, prompt)
-        if (
-            not img_bytes
-            and self.last_outcome == "rejected"
-            and _is_gpt_image_model(model)
-            and _is_refusal(self.last_fail_code, self.last_fail_msg or err or "")
-        ):
+        if _is_gpt_image_model(model) and self._is_soft_refusal(img_bytes, err):
             from . import diagnostics
             refusal_note = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
             diagnostics.count("image_refusal")
@@ -548,11 +559,6 @@ class ImageEngine:
                         )
             if not img_bytes and face_only_ref_urls:
                 print(f"[Kie ImageEngine] {model} refused ({refusal_note}); retrying {model} without body reference.")
-                self.last_task_id = ""
-                if reservation:
-                    from .budget_manager import budget_manager
-                    mgr = getattr(self, "budget_mgr", None) or budget_manager
-                    mgr.mark_submitted(reservation, "")
                 face_only_prompt = build_image_prompt(
                     scene_description,
                     mood=mood,
@@ -569,28 +575,16 @@ class ImageEngine:
                     "model": model,
                     "input": _build_task_input(model, face_only_prompt, aspect, face_only_ref_urls),
                 }
-                self.last_model = model
-                img_bytes, prompt_used, err = self._submit_and_poll_task(face_only_payload, model, face_only_prompt)
+                img_bytes, prompt_used, err = self._submit_retry_task(face_only_payload, model, face_only_prompt, reservation)
                 refusal_note = f"code={self.last_fail_code or '-'}, msg={(self.last_fail_msg or '')[:120]}"
-            still_soft_refusal = (
-                not img_bytes
-                and self.last_outcome == "rejected"
-                and _is_refusal(self.last_fail_code, self.last_fail_msg or err or "")
-            )
-            fallback_model = _fallback_model_for(model, use_i2i=use_i2i) if still_soft_refusal else ""
+            fallback_model = _fallback_model_for(model, use_i2i=use_i2i) if self._is_soft_refusal(img_bytes, err) else ""
             if fallback_model:
                 if not fallback_counted:
                     diagnostics.count("image_fallback")
                 print(f"[Kie ImageEngine] {model} refused ({refusal_note}); falling back to {fallback_model}.")
-                self.last_task_id = ""
-                if reservation:
-                    from .budget_manager import budget_manager
-                    mgr = getattr(self, "budget_mgr", None) or budget_manager
-                    mgr.mark_submitted(reservation, "")
                 fallback_input = _build_task_input(fallback_model, prompt, aspect, ref_urls if use_i2i else [])
                 fallback_payload = {"model": fallback_model, "input": fallback_input}
-                self.last_model = fallback_model
-                img_bytes, prompt_used, err = self._submit_and_poll_task(fallback_payload, fallback_model, prompt)
+                img_bytes, prompt_used, err = self._submit_retry_task(fallback_payload, fallback_model, prompt, reservation)
         if img_bytes and MODE.get() == "live":
             try:
                 from .context_engine import home_now
@@ -705,7 +699,8 @@ class ImageEngine:
                     if state in ("success", "succeeded", "completed", "1") or success_flag == 1:
                         self.last_outcome = "completed"
                         if reservation:
-                            budget_manager.reconcile(
+                            mgr = getattr(self, "budget_mgr", None) or budget_manager
+                            mgr.reconcile(
                                 reservation,
                                 config.image_price_usd,
                                 model=model,

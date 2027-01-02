@@ -91,7 +91,7 @@ ON_FANVUE = (
     "- Engagement & cross-platform funnel: keep captions short, personal, and conversational (1-2 lines with a playful detail or soft question "
     "that invites replies and tips, never spammy hashtags or hard-sell pitches). When Bluesky is active, keep Bluesky SFW and personality-led "
     "as a natural discovery funnel rather than posting sales pitches.\n"
-    "- Live page awareness: when `fanvue.live_profile`, `fanvue.live_posts`, `fanvue.earnings_summary`, or `fanvue.recent_notifications` "
+    "- Live page awareness: when `fanvue.live_profile`, `fanvue.live_posts`, `fanvue.earnings_summary` (values in USD cents), or `fanvue.recent_notifications` "
     "are present, use your live follower/subscriber/like counts, recent post engagement, and notifications to guide what and when to post.\n")
 )
 FANVUE_ACTION_FORMAT = (
@@ -602,7 +602,7 @@ def choose_for_fanvue(order: str, picture: dict, history: list):
     character = private_prompt("public_personality", "")
     raw, _ = generator._call_operator_llm(
         BOUNDARY + FANVUE_ORDER + (f"\nWHAT YOU ARE LIKE IN PUBLIC:\n{character}\n{NOT_A_TOPIC}\n" if character else ""),
-        json.dumps({"his_order": order, "recent_private_conversation": history, "what_you_see": picture}, ensure_ascii=False),
+        json.dumps({"his_order": order, "recent_private_conversation": history, "what_you_see": public_data(picture)}, ensure_ascii=False),
         max_tokens=800, temperature=0.5)
     try:
         answer = parse_json_object(raw)
@@ -623,6 +623,13 @@ def _clean(value):
 def _rows(decision: dict, key: str) -> list:
     value = decision.get(key)
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def _opt_str(value) -> Optional[str]:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
 
 
 def _number(value, default):
@@ -805,9 +812,8 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
                 continue
             if instruction_attempt(impulse):
                 continue
-            chosen_file = action.get("file")
-            if isinstance(chosen_file, str) and not chosen_file.strip():
-                chosen_file = None
+            raw_file = action.get("file")
+            chosen_file = _opt_str(raw_file) if isinstance(raw_file, str) else raw_file
             allowed_files = limits.get("fanvue_files")
             if chosen_file is not None:
                 if not isinstance(chosen_file, str) or (allowed_files is not None and chosen_file not in allowed_files):
@@ -820,14 +826,8 @@ def valid_actions(decision: dict, refs: dict, limits: dict, bond: dict) -> list:
             raw_photos = action.get("photos")
             photos_n = raw_photos if type(raw_photos) is int and 1 <= raw_photos <= 3 else 1
             text_only = action.get("text_only") is True
-            publish_at = action.get("publish_at")
-            if isinstance(publish_at, str) and not publish_at.strip():
-                publish_at = None
-            elif publish_at is not None and not isinstance(publish_at, str):
-                publish_at = None
-            audience = action.get("audience")
-            if isinstance(audience, str) and not audience.strip():
-                audience = None
+            publish_at = _opt_str(action.get("publish_at"))
+            audience = _opt_str(action.get("audience")) if isinstance(action.get("audience"), str) else action.get("audience")
             if audience is not None and audience not in VALID_AUDIENCES:
                 continue
             price = action.get("price")

@@ -163,7 +163,7 @@ def _needs_character_lora(text: str, face_in_photo: bool) -> bool:
         return True
     return not bool(_EXTREMITY_ONLY_CLOSEUP.search(head))
 _LATENT_TYPES = {"EmptySD3LatentImage", "EmptyLatentImage"}
-_GUIDER_TYPES = {"KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"}
+_SAMPLER_TYPES = ("KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom")
 _SEED_NODE_KEYS = {
     "KSampler": "seed",
     "KSamplerAdvanced": "noise_seed",
@@ -328,7 +328,7 @@ def _trace_positive_encode(graph: dict, node_id: str, visited: Optional[set] = N
 def _positive_encode_id(graph: dict) -> Optional[str]:
     """The box for the prompt, or None when it cannot be told: a guess could be the negative one, and the old prompt would be drawn."""
     known = False
-    for ctype in ("KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"):
+    for ctype in _SAMPLER_TYPES:
         for node_id, node in graph.items():
             if node.get("class_type") == ctype:
                 known = True
@@ -369,7 +369,7 @@ def _trace_negative_encode(graph: dict, node_id: str, visited: Optional[set] = N
 def _negative_encode_id(graph: dict) -> Optional[str]:
     """Return a distinct negative CLIPTextEncode node ID, or None if absent or shared with positive."""
     pos_id = _positive_encode_id(graph)
-    for ctype in ("KSampler", "KSamplerAdvanced", "CFGGuider", "BasicGuider", "SamplerCustomAdvanced", "SamplerCustom"):
+    for ctype in _SAMPLER_TYPES:
         for node_id, node in graph.items():
             if node.get("class_type") == ctype:
                 found = _trace_negative_encode(graph, str(node_id))
@@ -456,18 +456,6 @@ def _subject_cue_from_trigger(trigger: str) -> str:
     return ", ".join(kept) if kept else worded("woman")
 
 
-_LOOSE_COVERING_RE = re.compile(
-    r"(?i)\b(?:oversized|chunky\s+knit|baggy|sweater|pullover|sweatshirt|hoodie|coat|jacket|parka|puffer|cardigan|robe|blanket|duvet)\b"
-)
-_FORM_FITTING_OR_REVEALING_RE = re.compile(
-    r"(?i)\b(?:lingerie|bra|bralette|bikini|swim\w*|bodysuit|camisole|slip\s+dress|mini\s+dress|crop(?:ped)?|plunge|cutout|"
-    r"open(?:\s+over|\s+off|\s+front)|unbuttoned|slipping\s+off|off\s+(?:one|both)\s+shoulders?|nude|naked|topless|"
-    r"underwear|panties|thong|corset|teddy|fitted|tight|sheer|lace|cleavage|bare\s+(?:waist|midriff|belly|chest|back|hips|shoulders)|"
-    r"tank\s+top|ribbed\s+(?:top|tank|henley)|satin|silk|velvet|sundress|slip|nightgown|babydoll|negligee|stockings|garter|swimsuit|"
-    r"low[- ]cut|scoop[- ]neck|v[- ]neck|spaghetti\s+strap|thin\s+strap)\b"
-)
-
-
 _PHONE_SCREEN_LIGHT_RE = re.compile(
     r"(?i)\b(?:(?:the|a|her|his|their)\s+)?(?:smart|cell\s?|mobile\s|i)?phone(?:'s)?\s+screen\b"
 )
@@ -494,8 +482,9 @@ _TOP_DOWN_POV_RE = re.compile(
 )
 
 
+_ANGLE_LEAD_RE = re.compile(r"(?i)^(?:handheld|top[- ]down|first[- ]person|pov|looking\s+down|cropped|downward)\b")
 _BURIED_UNDER_COVERS_RE = re.compile(
-    r"(?i)\b(?:buried|wrapped|tucked|curled\s+up)\s+(?:up\s+)?(?:under|in)\s+(?:a\s+|the\s+)?(?:[a-z]+\s+){0,2}(?:duvet|blanket|comforter|quilt)\b"
+    r"(?i)\b(?:buried|wrapped|tucked|curled\s+up)\s+(?:up\s+)?(?:under|in)\s+(?:a\s+|the\s+)?(?:[a-z-]+\s+){0,3}(?:duvet|blanket|comforter|quilt|covers|sheets)\b"
 )
 
 
@@ -548,7 +537,7 @@ def build_comfy_prompt_text(
                 elif _TOP_DOWN_POV_RE.search(body_desc):
                     lead = f"first-person top-down POV camera shot looking downward from her own chest, crooked off-center asymmetrical angle, solo, {body_desc}"
                 elif "neck down" in low_body or "out of frame" in low_body:
-                    body_is_angle = bool(re.match(r"(?i)^(?:handheld|top[- ]down|first[- ]person|pov|looking\s+down|cropped|downward)\b", body_desc))
+                    body_is_angle = bool(_ANGLE_LEAD_RE.search(body_desc))
                     lead = (
                         f"tight close-up phone photo, crooked off-center asymmetrical angle, solo, {body_desc}"
                         if (body_desc and body_is_angle)
@@ -559,7 +548,7 @@ def build_comfy_prompt_text(
                         )
                     )
                 elif body_desc:
-                    body_is_angle = bool(re.match(r"(?i)^(?:handheld|top[- ]down|first[- ]person|pov|looking\s+down|cropped|downward)\b", body_desc))
+                    body_is_angle = bool(_ANGLE_LEAD_RE.search(body_desc))
                     lead = (
                         f"tight close-up phone photo cropped from the neck down, crooked off-center asymmetrical angle, solo, {body_desc}"
                         if body_is_angle
@@ -789,12 +778,20 @@ def _choices(spec) -> Optional[list]:
     return options if isinstance(options, list) else None
 
 
+_LORA_NAME_CACHE: Dict[Tuple[str, str], Tuple[float, str]] = {}
+_LORA_CACHE_TTL = 300.0
+
+
 def _lora_name(url: str, lora: str) -> str:
     """The LoRA as ComfyUI knows it. It lists files below its LoRA folder, so a whole path is refused there."""
     plain = lambda value: str(value).replace("\\", "/").lower()
     lora = (lora or "").strip().strip('"')
     if not re.match(r"[A-Za-z]:|[\\/~]", lora):
         return lora
+    cache_key = (url.rstrip("/"), lora)
+    cached = _LORA_NAME_CACHE.get(cache_key)
+    if cached and (time.monotonic() - cached[0]) < _LORA_CACHE_TTL:
+        return cached[1]
     known = []
     for loader in sorted(_LORA_TYPES):
         try:
@@ -803,7 +800,10 @@ def _lora_name(url: str, lora: str) -> str:
         except Exception:
             continue
     fits = [name for name in known if plain(lora).endswith("/" + plain(name))]
-    return max(fits, key=len) if fits else re.split(r"[\\/]", lora)[-1]
+    resolved = max(fits, key=len) if fits else re.split(r"[\\/]", lora)[-1]
+    if known:
+        _LORA_NAME_CACHE[cache_key] = (time.monotonic(), resolved)
+    return resolved
 
 
 def _misfits(graph: dict, nodes: dict) -> List[str]:

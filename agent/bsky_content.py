@@ -14,6 +14,13 @@ from .diagnostics import hidden
 from .config import config
 
 
+_TAG_PATTERN = re.compile(r'(?:^|\s)(#([^\s#.,!?:;()\[\]{}"\'<>]+))')
+_URL_PATTERN = re.compile(r'https?://[^\s]+')
+_MENTION_PATTERN = re.compile(
+    r'(?:^|(?<=[\s(]))(@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+))'
+)
+
+
 class BskyContent:
     """What a post contains, and how text and images are prepared for one."""
 
@@ -221,8 +228,7 @@ class BskyContent:
         """Parses hashtags and URLs, formatting them as AT Protocol facets with UTF-8 byte offsets."""
         facets = []
         # 1. Hashtags (ATProto maxGraphemes=64, maxLength=640 bytes)
-        tag_pattern = re.compile(r'(?:^|\s)(#([^\s#.,!?:;()\[\]{}"\'<>]+))')
-        for match in tag_pattern.finditer(text):
+        for match in _TAG_PATTERN.finditer(text):
             tag_val = match.group(2)
             if len(tag_val) > 64 or len(tag_val.encode("utf-8")) > 640:
                 continue
@@ -236,8 +242,7 @@ class BskyContent:
             })
 
         # 2. URLs / links
-        url_pattern = re.compile(r'https?://[^\s]+')
-        for match in url_pattern.finditer(text):
+        for match in _URL_PATTERN.finditer(text):
             url_val = BskyContent._trim_url(match.group(0))
             try:
                 parsed = urllib.parse.urlsplit(url_val)
@@ -261,10 +266,7 @@ class BskyContent:
         """Builds hashtag, link, and @mention facets (DID resolution skipped when offline or dry-run)."""
         facets = self.parse_facets(text)
         from .runtime import MODE
-        mention_pattern = re.compile(
-            r'(?:^|(?<=[\s(]))(@([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+))'
-        )
-        for match in mention_pattern.finditer(text):
+        for match in _MENTION_PATTERN.finditer(text):
             handle = match.group(2).lower()
             start_char = match.start(1)
             end_char = match.end(1)
