@@ -9,12 +9,13 @@ How it operates:
   - When ComfyUI is offline, it automatically falls back to single-photo posts from `persona/pictures/fanvue_queue/` (or text-only updates). Multi-photo sets fail closed when ComfyUI is offline so unrelated pool images are never stitched together.
   - Captions are screened with `allow_adult=True` so adult, flirty, lingerie, and boudoir creator themes are allowed while all real privacy rules remain enforced.
   - Fanvue shoots (`allow_adult=True`) use `POST_TEXT_MODEL` for subject-first scene planning, stay isolated from everyday `wearing` and `saved_looks`, prefer minimal neutral indoor backgrounds for multi-photo consistency, and run visual review (`VISION_MODEL`) on generated frames.
+  - Live page awareness reads `GET /users/me` and `GET /notifications` (and optionally `GET /posts` and `GET /insights/earnings/summary` when those scopes are granted) with a 5-minute cache so the Mind engine and Telegram read-only orders see real follower/subscriber/like counts and recent engagement.
 
 ## 1. Create a Fanvue OAuth 2.0 App
 
 1. Open the Fanvue Developer Portal and create a confidential OAuth 2.0 app.
 2. Add redirect URI `http://127.0.0.1:8765/callback` (or your custom `FANVUE_REDIRECT_URI`).
-3. Enable scopes: `openid`, `offline_access`, `offline`, `read:self`, `write:post`, `write:media`, `read:media`.
+3. Enable scopes: `openid`, `offline_access`, `offline`, `read:self`, `write:post`, `write:media`, `read:media`, `read:post`, `read:fan`, `read:insights`. (`read:self` already provides your live profile, follower/subscriber/like/post counts, and notifications; `read:post`, `read:fan`, and `read:insights` add live post engagement, fan lists, and earnings summary.)
 
 ## 2. Store Credentials & Authorize Once
 

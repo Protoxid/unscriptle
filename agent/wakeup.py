@@ -293,7 +293,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
               "reading": gather_reading([c.target_data for c in candidates if (c.target_data or {}).get("post")], include_web=not is_dry)}
     if config.uses_fanvue:
         from . import fanvue_queue
-        fv_snap = fanvue_queue.mind_snapshot()
+        fv_snap = fanvue_queue.mind_snapshot(include_live=True)
         limits["can_fanvue"] = bool(fv_snap["can_post"]) and context.circadian_phase != "deep_night"
         limits["fanvue_files"] = [p["file"] for p in fv_snap["upcoming_photos"]]
         limits["fanvue_snapshot"] = fv_snap

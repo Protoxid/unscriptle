@@ -13,6 +13,7 @@ import io
 import json
 import pathlib
 import re
+import time
 from typing import Dict, List, Optional, Tuple
 
 from PIL import Image
@@ -26,6 +27,8 @@ from .storage import read_json, write_json
 
 IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 DEFAULT_QUEUE_DIR = PICTURES / "fanvue_queue"
+_LIVE_CACHE: Dict[str, object] = {"at": 0.0, "data": None}
+_LIVE_CACHE_TTL = 300.0
 
 
 def _default_state_path() -> pathlib.Path:
@@ -110,6 +113,8 @@ def mind_snapshot(
     now: Optional[dt.datetime] = None,
     limit: int = 6,
     comfy_available: Optional[bool] = None,
+    include_live: bool = False,
+    client=None,
 ) -> Dict[str, object]:
     """Public-safe Fanvue state shown to the Mind decision engine."""
     current = now or dt.datetime.now(dt.timezone.utc)
@@ -153,7 +158,7 @@ def mind_snapshot(
             **({"caption": str(entry["caption"])[:120]} if entry.get("caption") else {}),
         })
 
-    return {
+    snap: Dict[str, object] = {
         "can_post": can_post,
         "comfyui_available": comfy_live,
         "pending_uncertain": pending_unc,
@@ -164,6 +169,23 @@ def mind_snapshot(
         "upcoming_photos": upcoming,
         "recent_posts": recent,
     }
+    if include_live and config.uses_fanvue:
+        live_data = None
+        if client is None:
+            cached_at = float(_LIVE_CACHE.get("at") or 0.0)
+            if _LIVE_CACHE.get("data") is not None and (time.monotonic() - cached_at) < _LIVE_CACHE_TTL:
+                live_data = _LIVE_CACHE["data"]
+            else:
+                live_data = fanvue_client.live_page_overview(post_limit=5)
+                _LIVE_CACHE["at"] = time.monotonic()
+                _LIVE_CACHE["data"] = live_data
+        else:
+            live_data = client.live_page_overview(post_limit=5)
+        if isinstance(live_data, dict):
+            for key in ("live_profile", "live_posts", "earnings_summary", "recent_notifications"):
+                if live_data.get(key) is not None:
+                    snap[key] = live_data[key]
+    return snap
 
 
 def _draft_caption(

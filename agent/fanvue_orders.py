@@ -31,7 +31,7 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
         )
         return result
 
-    snap = fanvue_queue.mind_snapshot(limit=20)
+    snap = fanvue_queue.mind_snapshot(limit=20, include_live=True)
     picture = {
         "right_now": {
             "local_time": getattr(context, "local_time_display", ""),
@@ -41,13 +41,16 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
         },
         "fanvue": snap,
         "what_you_can_do_on_fanvue": (
+            "Read your live Fanvue page (fanvue.live_profile: handle, bio, discoverability, "
+            "follower/subscriber/like/post counts; fanvue.live_posts; fanvue.recent_notifications; and "
+            "fanvue.earnings_summary when authorized) by returning `report` with actions=[] without creating a post. "
             "Create feed posts (text-only or 1 to 3 photos) with audience tier "
             "(subscribers, followers-and-subscribers, followers-only), optional PPV price (>=300 cents), "
             "and optional scheduled publish_at ISO timestamp. When fanvue.comfyui_available is true, "
             "generate fresh coherent 1 to 3 photo sets via ComfyUI using photos and scene_idea. "
             "When fanvue.comfyui_available is false, only single-photo posts from fanvue.upcoming_photos "
             "or text-only posts are possible; multi-photo sets require ComfyUI to keep frames coherent. "
-            "Reading/replying to Fanvue DMs, mass messages, profile edits, post deletions, and insights "
+            "Replying to Fanvue DMs, mass messages, profile edits, and post deletions "
             "are not available through this API."
         ),
     }
@@ -68,7 +71,19 @@ def carry_out_fanvue_order(notifier, words: str, context, dry_run) -> Dict[str, 
     }
     actions = [a for a in mind.valid_actions(answer, {}, limits, {}) if a["type"] == "post_fanvue"]
     missing = answer.get("not_done").strip()[:400] if isinstance(answer.get("not_done"), str) else ""
+    report = answer.get("report").strip()[:800] if isinstance(answer.get("report"), str) else ""
     if not actions:
+        if report:
+            summary = report + (f" Not done: {missing}" if missing else "")
+            result["success"] = True
+            result["report"] = report
+            notifier.report_to_operator(
+                context,
+                worded(f"Fanvue status from her live page: ⟦{summary}⟧."),
+                summary,
+                dry_run=dry_run,
+            )
+            return result
         result["needs_answer"] = True
         reason = missing or (
             "an earlier Fanvue upload had an uncertain outcome and needs to be checked first"

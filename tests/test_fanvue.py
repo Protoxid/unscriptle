@@ -8,6 +8,7 @@ import json
 import os
 import pathlib
 import tempfile
+import time
 import unittest
 import urllib.error
 from types import SimpleNamespace
@@ -1275,6 +1276,210 @@ class TestFanvueComfyAndOrders(unittest.TestCase):
         self.assertIn("private relationship", prompt)
         self.assertIn("telling her what to do", prompt)
         self.assertIn("private chat", prompt)
+
+
+class TestFanvueReadEndpoints(unittest.TestCase):
+    def test_oauth_scopes_include_read_scopes(self):
+        from agent.fanvue_client import OAUTH_SCOPES
+
+        scopes = set(OAUTH_SCOPES.split())
+        for expected in ("read:self", "read:media", "read:post", "read:fan", "read:insights"):
+            self.assertIn(expected, scopes)
+
+    def test_client_read_methods_hit_expected_paths_and_handle_403_gracefully(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(
+            client_id="c",
+            client_secret="s",
+            refresh_token="r",
+            api_base="https://api.fanvue.com",
+            api_version="2025-06-26",
+        )
+        client._access_token = "tok"
+        client._expires_at = time.time() + 3600
+        seen = []
+
+        def fake_open(req, timeout=20):
+            seen.append((req.method, req.full_url, req.get_header("Authorization"), req.get_header("X-fanvue-api-version")))
+            return _mock_resp({"ok": True, "url": req.full_url})
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=fake_open):
+            self.assertTrue(client.get_me()["ok"])
+            self.assertTrue(client.list_posts(size=5, cursor="c1", include_unpublished=True)["ok"])
+            self.assertTrue(client.get_post("p-1")["ok"])
+            self.assertTrue(client.list_post_comments("p-1", size=10, cursor="c2")["ok"])
+            self.assertTrue(client.list_followers(size=15, cursor="c3")["ok"])
+            self.assertTrue(client.list_subscribers(size=12, cursor="c4")["ok"])
+            self.assertTrue(client.get_earnings_summary(start_date="2027-01-01", end_date="2027-01-02")["ok"])
+            self.assertTrue(client.list_notifications(limit=8, cursor="c5")["ok"])
+
+        urls = [u for _, u, _, _ in seen]
+        self.assertEqual(urls[0], "https://api.fanvue.com/users/me")
+        self.assertIn("https://api.fanvue.com/posts?", urls[1])
+        self.assertIn("size=5", urls[1])
+        self.assertIn("cursor=c1", urls[1])
+        self.assertIn("includeUnpublished=true", urls[1])
+        self.assertEqual(urls[2], "https://api.fanvue.com/posts/p-1")
+        self.assertIn("https://api.fanvue.com/posts/p-1/comments?", urls[3])
+        self.assertIn("https://api.fanvue.com/followers?", urls[4])
+        self.assertIn("https://api.fanvue.com/subscribers?", urls[5])
+        self.assertIn("https://api.fanvue.com/insights/earnings/summary?", urls[6])
+        self.assertIn("startDate=2027-01-01", urls[6])
+        self.assertIn("endDate=2027-01-02", urls[6])
+        self.assertIn("https://api.fanvue.com/notifications?", urls[7])
+        self.assertIn("limit=8", urls[7])
+        for method, _, auth, ver in seen:
+            self.assertEqual(method, "GET")
+            self.assertEqual(auth, "Bearer tok")
+            self.assertEqual(ver, "2025-06-26")
+
+        err_403 = urllib.error.HTTPError("https://api.fanvue.com/posts", 403, "Forbidden", {}, io.BytesIO(b""))
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=err_403):
+            self.assertIsNone(client.list_posts())
+            self.assertEqual(client.last_error, "http_403")
+
+        with patch("agent.fanvue_client.urllib.request.urlopen", side_effect=urllib.error.URLError("down")):
+            self.assertIsNone(client.get_me())
+            self.assertEqual(client.last_error, "URLError")
+
+    def test_live_page_overview_sanitizes_profile_and_degrades_on_403(self):
+        from agent.fanvue_client import FanvueClient
+
+        client = FanvueClient(
+            client_id="c",
+            client_secret="s",
+            refresh_token="r",
+        )
+        client._access_token = "tok"
+        client._expires_at = time.time() + 3600
+        me_resp = {
+            "uuid": "u-1",
+            "email": "secret@example.com",
+            "kycStatus": "approved",
+            "handle": "demo.creator",
+            "displayName": "Demo",
+            "bio": "Hello world " * 50,
+            "isDiscoverable": True,
+            "likesCount": 42,
+            "fanCounts": {"followersCount": 12, "subscribersCount": 3},
+            "contentCounts": {
+                "postCount": 2,
+                "imageCount": 6,
+                "videoCount": 1,
+                "audioCount": 0,
+                "payToViewPostCount": 0,
+            },
+        }
+        posts_resp = {
+            "data": [{
+                "uuid": "p-1",
+                "text": "Late night post",
+                "audience": "subscribers",
+                "price": None,
+                "likesCount": 7,
+                "commentsCount": 2,
+                "isPinned": False,
+                "publishedAt": "2027-01-01T19:00:00Z",
+                "mediaUuids": ["m-1", "m-2"],
+            }]
+        }
+        earnings_resp = {
+            "totals": {
+                "allTime": {"gross": 5000, "net": 4000},
+                "thisMonth": {"gross": 1200, "net": 960},
+            }
+        }
+        notif_resp = {
+            "data": [{
+                "eventType": 1,
+                "createdAt": "2027-01-01T19:10:00Z",
+                "isRead": False,
+                "originator": {"handle": "fan1"},
+            }]
+        }
+
+        with patch.object(client, "get_me", return_value=me_resp), \
+             patch.object(client, "list_posts", return_value=posts_resp), \
+             patch.object(client, "get_earnings_summary", return_value=earnings_resp), \
+             patch.object(client, "list_notifications", return_value=notif_resp):
+            full = client.live_page_overview(post_limit=5)
+
+        prof = full["live_profile"]
+        self.assertEqual(prof["handle"], "demo.creator")
+        self.assertEqual(prof["followers_count"], 12)
+        self.assertEqual(prof["subscribers_count"], 3)
+        self.assertEqual(prof["likes_count"], 42)
+        self.assertLessEqual(len(prof["bio"]), 400)
+        self.assertNotIn("email", prof)
+        self.assertNotIn("kycStatus", prof)
+        self.assertEqual(full["live_posts"][0]["media_count"], 2)
+        self.assertEqual(full["earnings_summary"]["all_time"]["net"], 4000)
+        self.assertEqual(full["recent_notifications"][0]["from_handle"], "fan1")
+
+        # Graceful degradation when optional scopes return None (403)
+        with patch.object(client, "get_me", return_value=me_resp), \
+             patch.object(client, "list_posts", return_value=None), \
+             patch.object(client, "get_earnings_summary", return_value=None), \
+             patch.object(client, "list_notifications", return_value=None):
+            partial = client.live_page_overview()
+
+        self.assertIn("live_profile", partial)
+        self.assertNotIn("live_posts", partial)
+        self.assertNotIn("earnings_summary", partial)
+        self.assertNotIn("recent_notifications", partial)
+
+    def test_mind_snapshot_live_opt_in_and_cache(self):
+        from agent import fanvue_queue
+
+        fake_client = MagicMock()
+        fake_client.live_page_overview.return_value = {
+            "live_profile": {"handle": "demo", "followers_count": 5},
+            "live_posts": [{"uuid": "p-1"}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            qdir = pathlib.Path(tmp) / "q"
+            qdir.mkdir()
+            sp = pathlib.Path(tmp) / "state.json"
+            with patch.object(config, "fanvue_enabled", True), \
+                 patch.object(config, "fanvue_client_id", "c"), \
+                 patch.object(config, "fanvue_client_secret", "s"), \
+                 patch.object(config, "fanvue_refresh_token", "r"):
+                s_off = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, comfy_available=True, include_live=False, client=fake_client)
+                self.assertNotIn("live_profile", s_off)
+                fake_client.live_page_overview.assert_not_called()
+
+                s_on = fanvue_queue.mind_snapshot(queue_dir=qdir, state_path=sp, comfy_available=True, include_live=True, client=fake_client)
+                self.assertEqual(s_on["live_profile"]["followers_count"], 5)
+                self.assertEqual(s_on["live_posts"], [{"uuid": "p-1"}])
+                fake_client.live_page_overview.assert_called_once()
+
+    def test_fanvue_order_handles_read_only_report(self):
+        from agent import fanvue_orders, fanvue_queue, mind
+
+        notifier = MagicMock()
+        ctx = SimpleNamespace(local_time_display="14:00", day_of_week="Friday", circadian_phase="afternoon", weather_summary="clear")
+        fake_snap = {
+            "can_post": True,
+            "comfyui_available": True,
+            "pending_uncertain": False,
+            "upcoming_photos": [],
+            "live_profile": {"handle": "demo", "followers_count": 12, "subscribers_count": 3},
+        }
+        choice = {"actions": [], "report": "You have 12 followers and 3 subscribers.", "not_done": None}
+        with patch.object(config, "fanvue_enabled", True), \
+             patch.object(config, "fanvue_client_id", "c"), \
+             patch.object(config, "fanvue_client_secret", "s"), \
+             patch.object(config, "fanvue_refresh_token", "r"), \
+             patch.object(fanvue_queue, "mind_snapshot", return_value=fake_snap) as snap_mock, \
+             patch.object(mind, "choose_for_fanvue", return_value=choice):
+            res = fanvue_orders.carry_out_fanvue_order(notifier, "how many followers do i have on fanvue?", ctx, False)
+
+        self.assertTrue(snap_mock.call_args.kwargs.get("include_live"))
+        self.assertTrue(res["success"])
+        self.assertEqual(res["report"], "You have 12 followers and 3 subscribers.")
+        notifier.report_to_operator.assert_called_once()
+        self.assertIn("12 followers", notifier.report_to_operator.call_args.args[2])
 
 
 if __name__ == "__main__":

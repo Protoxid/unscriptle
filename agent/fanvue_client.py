@@ -23,7 +23,7 @@ from .config import config
 from .storage import file_lock
 
 VALID_AUDIENCES = frozenset({"subscribers", "followers-and-subscribers", "followers-only"})
-OAUTH_SCOPES = "openid offline_access offline read:self write:post write:media read:media"
+OAUTH_SCOPES = "openid offline_access offline read:self write:post write:media read:media read:post read:fan read:insights"
 _MEDIA_TYPE_BY_EXT = {
     ".png": "image",
     ".jpg": "image",
@@ -516,6 +516,172 @@ class FanvueClient:
             self.last_error = type(exc).__name__
             print(f"[Fanvue] Create post outcome uncertain: {type(exc).__name__}.")
             return None
+
+    def _api_get(self, path: str, params: Optional[Dict[str, object]] = None) -> Optional[dict]:
+        """Perform an authenticated GET request against Fanvue's REST API."""
+        token = self.ensure_access_token()
+        if not token:
+            return None
+        query = {k: str(v) for k, v in (params or {}).items() if v is not None}
+        url = f"{self.api_base}/{path.lstrip('/')}"
+        if query:
+            url = f"{url}?{urllib.parse.urlencode(query)}"
+        req = urllib.request.Request(url, headers=self._api_headers(token), method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            self.last_error = ""
+            return data if isinstance(data, dict) else {"data": data}
+        except urllib.error.HTTPError as exc:
+            self.last_error = f"http_{exc.code}"
+            if exc.code != 403:
+                print(f"[Fanvue] GET {path} failed: HTTP {exc.code}.")
+            return None
+        except Exception as exc:
+            self.last_error = type(exc).__name__
+            print(f"[Fanvue] GET {path} failed: {type(exc).__name__}.")
+            return None
+
+    def get_me(self) -> Optional[dict]:
+        """Fetch the authenticated creator profile (requires ``read:self``)."""
+        return self._api_get("/users/me")
+
+    def list_posts(
+        self,
+        *,
+        size: int = 10,
+        cursor: Optional[str] = None,
+        include_unpublished: bool = False,
+    ) -> Optional[dict]:
+        """List creator posts (requires ``read:post``)."""
+        return self._api_get("/posts", {
+            "size": max(1, min(int(size), 50)),
+            "cursor": cursor,
+            "includeUnpublished": "true" if include_unpublished else None,
+        })
+
+    def get_post(self, post_uuid: str) -> Optional[dict]:
+        """Fetch a single post by UUID (requires ``read:post``)."""
+        return self._api_get(f"/posts/{urllib.parse.quote(str(post_uuid).strip(), safe='')}")
+
+    def list_post_comments(
+        self,
+        post_uuid: str,
+        *,
+        size: int = 20,
+        cursor: Optional[str] = None,
+    ) -> Optional[dict]:
+        """List comments on a post (requires ``read:post``)."""
+        return self._api_get(f"/posts/{urllib.parse.quote(str(post_uuid).strip(), safe='')}/comments", {
+            "size": max(1, min(int(size), 50)),
+            "cursor": cursor,
+        })
+
+    def list_followers(self, *, size: int = 20, cursor: Optional[str] = None) -> Optional[dict]:
+        """List followers excluding active subscribers (requires ``read:fan``)."""
+        return self._api_get("/followers", {"size": max(1, min(int(size), 50)), "cursor": cursor})
+
+    def list_subscribers(self, *, size: int = 20, cursor: Optional[str] = None) -> Optional[dict]:
+        """List active subscribers (requires ``read:fan``)."""
+        return self._api_get("/subscribers", {"size": max(1, min(int(size), 50)), "cursor": cursor})
+
+    def get_earnings_summary(
+        self,
+        *,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ) -> Optional[dict]:
+        """Fetch earnings summary in USD cents (requires ``read:insights``)."""
+        return self._api_get("/insights/earnings/summary", {
+            "startDate": start_date,
+            "endDate": end_date,
+        })
+
+    def list_notifications(self, *, limit: int = 15, cursor: Optional[str] = None) -> Optional[dict]:
+        """Fetch recent account notifications (requires ``read:self``)."""
+        return self._api_get("/notifications", {"limit": max(1, min(int(limit), 50)), "cursor": cursor})
+
+    def live_page_overview(self, *, post_limit: int = 5) -> Dict[str, object]:
+        """Build a sanitized live snapshot of the creator's Fanvue page.
+
+        Omits private account fields (such as email and KYC status) and degrades
+        gracefully when optional read scopes (``read:post``, ``read:insights``)
+        are not yet granted.
+        """
+        me = self.get_me()
+        if not isinstance(me, dict):
+            return {}
+        fan_counts = me.get("fanCounts") if isinstance(me.get("fanCounts"), dict) else {}
+        content_counts = me.get("contentCounts") if isinstance(me.get("contentCounts"), dict) else {}
+        overview: Dict[str, object] = {
+            "live_profile": {
+                "handle": str(me.get("handle") or ""),
+                "display_name": str(me.get("displayName") or ""),
+                "bio": str(me.get("bio") or "")[:400],
+                "is_discoverable": bool(me.get("isDiscoverable")) if me.get("isDiscoverable") is not None else None,
+                "likes_count": me.get("likesCount"),
+                "followers_count": fan_counts.get("followersCount"),
+                "subscribers_count": fan_counts.get("subscribersCount"),
+                "content_counts": {
+                    "post_count": content_counts.get("postCount"),
+                    "image_count": content_counts.get("imageCount"),
+                    "video_count": content_counts.get("videoCount"),
+                    "audio_count": content_counts.get("audioCount"),
+                    "pay_to_view_post_count": content_counts.get("payToViewPostCount"),
+                },
+            }
+        }
+
+        posts = self.list_posts(size=max(1, min(int(post_limit), 20)))
+        if isinstance(posts, dict) and isinstance(posts.get("data"), list):
+            overview["live_posts"] = [
+                {
+                    "uuid": str(p.get("uuid") or ""),
+                    "text": str(p.get("text") or "")[:160],
+                    "audience": p.get("audience"),
+                    "price": p.get("price"),
+                    "likes_count": p.get("likesCount"),
+                    "comments_count": p.get("commentsCount"),
+                    "is_pinned": bool(p.get("isPinned")),
+                    "published_at": p.get("publishedAt"),
+                    "media_count": len(p.get("mediaUuids") or []),
+                }
+                for p in posts["data"]
+                if isinstance(p, dict)
+            ]
+
+        earnings = self.get_earnings_summary()
+        totals = earnings.get("totals") if isinstance(earnings, dict) else None
+        if isinstance(totals, dict):
+            compact_totals: Dict[str, object] = {}
+            for key_src, key_dst in (("allTime", "all_time"), ("thisMonth", "this_month")):
+                bucket = totals.get(key_src)
+                if isinstance(bucket, dict):
+                    compact_totals[key_dst] = {
+                        "gross": bucket.get("gross"),
+                        "net": bucket.get("net"),
+                    }
+            if compact_totals:
+                overview["earnings_summary"] = compact_totals
+
+        notifs = self.list_notifications(limit=8)
+        if isinstance(notifs, dict) and isinstance(notifs.get("data"), list):
+            items: List[Dict[str, object]] = []
+            for n in notifs["data"][:8]:
+                if not isinstance(n, dict):
+                    continue
+                row: Dict[str, object] = {
+                    "event_type": n.get("eventType"),
+                    "created_at": n.get("createdAt"),
+                    "is_read": bool(n.get("isRead")),
+                }
+                originator = n.get("originator")
+                if isinstance(originator, dict) and originator.get("handle"):
+                    row["from_handle"] = str(originator["handle"])
+                items.append(row)
+            overview["recent_notifications"] = items
+
+        return overview
 
 
 fanvue_client = FanvueClient()

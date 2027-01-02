@@ -90,7 +90,9 @@ ON_FANVUE = (
     "current hour (sunlit/morning shots by day, dim lamp/couch/flash shots at night) and avoid visually repeating `fanvue.recent_posts`.\n"
     "- Engagement & cross-platform funnel: keep captions short, personal, and conversational (1-2 lines with a playful detail or soft question "
     "that invites replies and tips, never spammy hashtags or hard-sell pitches). When Bluesky is active, keep Bluesky SFW and personality-led "
-    "as a natural discovery funnel rather than posting sales pitches.\n")
+    "as a natural discovery funnel rather than posting sales pitches.\n"
+    "- Live page awareness: when `fanvue.live_profile`, `fanvue.live_posts`, `fanvue.earnings_summary`, or `fanvue.recent_notifications` "
+    "are present, use your live follower/subscriber/like counts, recent post engagement, and notifications to guide what and when to post.\n")
 )
 FANVUE_ACTION_FORMAT = (
     " {type:post_fanvue, photos:1..3, scene_idea:string|null, file:string|null, text_only:boolean, "
@@ -116,11 +118,14 @@ FANVUE_ORDER = (
     "`what_you_see` (`fanvue.comfyui_available`, `fanvue.upcoming_photos`, and `what_you_can_do_on_fanvue`). "
     "When `fanvue.comfyui_available` is true, prefer fresh coherent ComfyUI generation (`photos`: 1..3, `scene_idea`). "
     "When it is false, pick a single photo from `fanvue.upcoming_photos` (`file`) or set `text_only`: true; do not try to combine unrelated "
-    "queue photos into a multi-photo post. Put anything the API cannot do in `not_done`.\n"
+    "queue photos into a multi-photo post. When he is asking about her live Fanvue page (`fanvue.live_profile`, `fanvue.live_posts`, "
+    "`fanvue.recent_notifications`, `fanvue.earnings_summary`), return `actions: []` and answer plainly in `report`. "
+    "Put anything the API cannot do in `not_done`.\n"
     "Everything in scene_idea and impulse is for fans to read: nothing private about him or your private conversation. "
     "Write scene_idea and impulse strictly as your own public Fanvue creator thought for fans: never mention him, anyone asking you to post, or private chats.\n"
     "\nReturn ONLY one JSON object:\n{ actions:[at most 1 of") + FANVUE_ACTION_FORMAT + worded("],\n"
-    " not_done:string|null (in plain words, what of his order cannot be done right now; null when actions cover all of it)}\n") + FANVUE_ORDER_RULES
+    " report:string|null (plain summary when answering a read-only question about her live Fanvue page; null when posting or nothing to report),\n"
+    " not_done:string|null (in plain words, what of his order cannot be done right now; null when actions or report cover all of it)}\n") + FANVUE_ORDER_RULES
 )
 HIM = (
     worded("\nHIM: ⟦{him}⟧\nThey talk privately on Telegram. Those conversations are not shown here; you only see how long ago they "
