@@ -22,12 +22,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements.txt
-      - name: Lint with ruff and type-check contracts with mypy
+      - name: Lint with ruff and type-check typed modules with mypy
         if: runner.os == 'Linux'
         run: |
           pip install ruff mypy
           ruff check .
-          mypy agent/contracts.py
+          mypy agent/contracts.py agent/app_context.py agent/net_utils.py agent/media_utils.py agent/prompts agent/habits.py agent/voice.py agent/diagnostics.py studio/presets.py
       - name: Run every test offline
         run: python scripts/run_tests.py
       - name: Packaging smoke test

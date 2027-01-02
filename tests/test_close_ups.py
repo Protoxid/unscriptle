@@ -466,6 +466,13 @@ class TestCloseUps(unittest.TestCase):
         rev = photo.build_review_system_prompt(allow_adult=False, headless_closeup=True)
         self.assertIn("headless", rev.lower())
 
+    def test_scene_core_intro_allows_soft_or_motion_blurred_backgrounds(self):
+        from agent.prompts.photo import SCENE_CORE_INTRO
+        intro = SCENE_CORE_INTRO.lower()
+        self.assertNotIn("sharp and in focus", intro)
+        self.assertIn("naturally soft/motion-blurred", intro)
+        self.assertIn("sharp by default", intro)
+
 
 if __name__ == "__main__":
     unittest.main()

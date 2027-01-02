@@ -3,8 +3,11 @@
 A model writes on in the manner of what it wrote before, so a phrase used twice soon comes back every time. She is told
 what has worn thin lately; whether and how she changes it is hers.
 """
+from __future__ import annotations
+
 import re
 import statistics
+from collections.abc import Iterable
 
 TIMES = 3  # in how many of the texts something has to come back
 WORDS = range(8, 2, -1)  # longest phrase first
@@ -34,18 +37,18 @@ _SUMMARY_CLOSING_RE = re.compile(
 )
 
 
-def _words(text) -> list:
+def _words(text: object) -> list[str]:
     return _WORD.findall(_NOTE.sub(" ", str(text or "")).replace("\u2019", "'").lower())
 
 
-def worn_phrases(texts, his=()) -> list:
+def worn_phrases(texts: Iterable[object], his: Iterable[object] = ()) -> list[str]:
     """Phrases and emoji that came back in several of ``texts``. What he says too belongs to both of them and is left out,
     and so is a three-word phrase built on two words of his."""
     rows = [_words(t) for t in texts]
     shared = " " + " | ".join(" ".join(_words(t)) for t in his) + " "
-    found = []
+    found: list[tuple[int, str]] = []
     for size in WORDS:
-        counts = {}
+        counts: dict[str, int] = {}
         for row in rows:
             for phrase in {" ".join(row[i:i + size]) for i in range(len(row) - size + 1)}:
                 counts[phrase] = counts.get(phrase, 0) + 1
@@ -54,7 +57,7 @@ def worn_phrases(texts, his=()) -> list:
             parts = [phrase] if size > 3 else [" ".join(words[:2]), " ".join(words[1:])]
             if times >= TIMES and not any(f" {part} " in shared for part in parts) and not any(f" {phrase} " in f" {longer} " for _, longer in found):
                 found.append((times, phrase))
-    emoji = {}
+    emoji: dict[str, int] = {}
     for text in texts:
         for sign in set(_EMOJI.findall(_NOTE.sub(" ", str(text or "")))):
             emoji[sign] = emoji.get(sign, 0) + 1
@@ -62,12 +65,12 @@ def worn_phrases(texts, his=()) -> list:
     return [phrase for _, phrase in sorted(found, key=lambda f: -f[0])[:SHOWN]]
 
 
-def how_long(text) -> int:
+def how_long(text: object) -> int:
     """Its words, without what the code noted about a photo."""
     return len(_words(text))
 
 
-def lengths(hers, his, last=5):
+def lengths(hers: Iterable[object], his: Iterable[object], last: int = 5) -> tuple[int, int] | None:
     """(her usual words, his) when her latest texts are much longer than his, else None."""
     counts = [[len(_words(t)) for t in texts if _words(t)][-last:] for texts in (hers, his)]
     if not all(counts):
@@ -78,7 +81,7 @@ def lengths(hers, his, last=5):
     return (mine, theirs) if mine > LONG_TEXT and mine >= MUCH_LONGER * theirs else None
 
 
-def _clean_recent(texts, last: int) -> list[str]:
+def _clean_recent(texts: Iterable[object], last: int) -> list[str]:
     cleaned = [_NOTE.sub(" ", str(t or "")).strip() for t in texts]
     return [t for t in cleaned if t][-last:]
 
@@ -87,7 +90,7 @@ def _is_multi_bubble(text: str) -> bool:
     return len([p.strip() for p in _BUBBLE_SPLIT.split(text) if p.strip()]) >= 2
 
 
-def monolithic_bubble_streak(hers, his=(), last: int = 5) -> str:
+def monolithic_bubble_streak(hers: Iterable[object], his: Iterable[object] = (), last: int = 5) -> str:
     """Factual observation when her recent texts are all single blocks while his come in bursts or short lines."""
     mine = _clean_recent(hers, last)
     if len(mine) < 4 or any(_is_multi_bubble(t) for t in mine):
@@ -122,7 +125,7 @@ def _ends_with_formal_punct(text: str) -> bool:
     return bool(text) and text[-1] in ".?!" and not text.endswith("..")
 
 
-def formality_asymmetry(hers, his, last: int = 6) -> str:
+def formality_asymmetry(hers: Iterable[object], his: Iterable[object], last: int = 6) -> str:
     """Factual observation when her recent Latin texts are formally capitalized/punctuated while his are loose/lowercase."""
     mine_latin = [t for t in _clean_recent(hers, last) if _has_latin_letters(t)]
     theirs_latin = [t for t in _clean_recent(his, last) if _has_latin_letters(t)]
@@ -141,7 +144,7 @@ def formality_asymmetry(hers, his, last: int = 6) -> str:
     return ""
 
 
-def rlhf_crutches(texts, *, last: int = 6) -> list[str]:
+def rlhf_crutches(texts: Iterable[object], *, last: int = 6) -> list[str]:
     """Factual observations for repeated assistant-style crutches (dashes, 'not X, just Y', neat summaries)."""
     recent = _clean_recent(texts, last)
     if len(recent) < TIMES:
@@ -156,16 +159,16 @@ def rlhf_crutches(texts, *, last: int = 6) -> list[str]:
     return found
 
 
-def only_hers_close_with_a_period(hers, his, last=6) -> bool:
+def only_hers_close_with_a_period(hers: Iterable[object], his: Iterable[object], last: int = 6) -> bool:
     """Whether her latest texts all close with a period while his mostly do not. Dots that trail off are something else."""
-    def closes(text):
+    def closes(text: str) -> bool:
         return text.endswith(".") and not text.endswith("..")
 
     mine, theirs = ([t for t in (_NOTE.sub(" ", str(t or "")).strip() for t in texts) if t][-last:] for texts in (hers, his))
     return len(mine) >= 4 and bool(theirs) and all(map(closes, mine)) and 2 * sum(map(closes, theirs)) < len(theirs)
 
 
-def weather_already_told(texts) -> bool:
+def weather_already_told(texts: Iterable[object]) -> bool:
     """Whether one of ``texts`` already gave a temperature."""
     return any(_TEMPERATURE.search(str(t or "")) for t in texts)
 
@@ -182,7 +185,7 @@ _AGREEMENT_RE = re.compile(
 _TRAILING_NON_QUESTION = re.compile(r"(?:[\s\"'”’)\]\ufe0f\u200d]+|" + _EMOJI.pattern + r"+)+$")
 
 
-def cadence_habits(texts, *, last: int = 6) -> list[str]:
+def cadence_habits(texts: Iterable[object], *, last: int = 6) -> list[str]:
     """Plain observations about structural ruts in recent texts (no bans, no rules)."""
     cleaned = [_NOTE.sub(" ", str(t or "")).strip() for t in texts]
     recent = [t for t in cleaned if t][-last:]

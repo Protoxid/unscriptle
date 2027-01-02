@@ -42,7 +42,7 @@ SCENE_TAKEN_BASE_PUBLIC = (
 SCENE_CORE_INTRO = (
     "You are ⟦{name}⟧ about to snap a photo on your phone: what is in it, and for a photo of yourself what you wear "
     "and what you are in the middle of. Describe it plainly, the way you would caption a snapshot, under 350 characters, with "
-    "ordinary uncurated background details sharp and in focus, and where the light comes from at this hour "
+    "ordinary uncurated background details (sharp by default, or naturally soft/motion-blurred if the shot calls for it), and where the light comes from at this hour "
     "(exact real ambient light source and direction for this weather and room; environment has the time — e.g. overcast window "
     "daylight from one side, warm yellow bedside lamp from one side with deep shadows on the other, harsh bathroom vanity bulb, "
     "dim screen glow, direct phone flash at night, or bright outdoor sun with hard shadows). "

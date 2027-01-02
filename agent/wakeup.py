@@ -7,7 +7,7 @@ import math
 import os
 import pathlib
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import shutdown
 from .bsky_client import bsky_client
@@ -29,6 +29,9 @@ from .notifier import notifier
 from .persona import worded
 from .social_actions import _EARLY_EXIT, _execute_action, _handle
 from .tick_log import _has_consecutive_model_unavailable, log_tick
+
+if TYPE_CHECKING:
+    from .app_context import AppContext
 
 
 def _replayed(is_dry, auth_ok) -> dict[str, Any]:
@@ -115,10 +118,13 @@ def _wait_but_listen(seconds, context, sleep=time.sleep, clock=time.monotonic) -
     return False
 
 
-def _save_everything():
+def _save_everything(*, app_context: AppContext | None = None):
     from .delivery import checkpoint
-    from .vault import vault
-    vault.save_vault()
+    if app_context is not None:
+        active_vault = app_context.vault
+    else:
+        from .vault import vault as active_vault
+    active_vault.save_vault()
     checkpoint()
 
 
@@ -144,10 +150,12 @@ def _shown(cap) -> str:
     return str(cap) if math.isfinite(cap) else "no limit"
 
 
-def _own_post_allowed() -> bool:
+def _own_post_allowed(*, app_context: AppContext | None = None) -> bool:
     """The ceiling and the ten-minute guard against a double post, read fresh."""
-    return bool(config.allow_posts and memory_store.get_activity_counts_today()[0] < config.post_cap
-                and memory_store.get_hours_since_last_post() * 60 >= 10)
+    active_config = app_context.config if app_context is not None else config
+    active_memory = app_context.memory_store if app_context is not None else memory_store
+    return bool(active_config.allow_posts and active_memory.get_activity_counts_today()[0] < active_config.post_cap
+                and active_memory.get_hours_since_last_post() * 60 >= 10)
 
 
 def _mind_action_allowed(action: dict[str, Any]) -> bool:
@@ -271,18 +279,21 @@ def _run_fanvue_post(action, context, executed_notes) -> bool:
     return executed
 
 
-def _build_mind_limits(context, candidates: list, is_dry: bool) -> dict:
+def _build_mind_limits(context, candidates: list, is_dry: bool, *, app_context: AppContext | None = None) -> dict:
     """Assemble capability limits, reading material, and optional Fanvue state for one mind decision."""
     from .reading import gather_reading
-    can_image = bool(config.allow_images and budget_manager.can_generate_image()[0])
+    active_config = app_context.config if app_context is not None else config
+    active_budget = app_context.budget_manager if app_context is not None else budget_manager
+    can_image = bool(active_config.allow_images and active_budget.can_generate_image()[0])
+    can_own_post = _own_post_allowed(app_context=app_context) if app_context is not None else _own_post_allowed()
     limits = {
-        "can_post": config.uses_bluesky and _own_post_allowed(),
+        "can_post": active_config.uses_bluesky and can_own_post,
         "can_photo": can_image,
-        **({"posts_left_today": max(0, config.post_cap - context.posts_today)} if math.isfinite(config.post_cap) else {}),
-        **({"replies_left_today": max(0, config.reply_cap - context.replies_today)} if math.isfinite(config.reply_cap) else {}),
+        **({"posts_left_today": max(0, active_config.post_cap - context.posts_today)} if math.isfinite(active_config.post_cap) else {}),
+        **({"replies_left_today": max(0, active_config.reply_cap - context.replies_today)} if math.isfinite(active_config.reply_cap) else {}),
         "reading": gather_reading([c.target_data for c in candidates if (c.target_data or {}).get("post")], include_web=not is_dry),
     }
-    if config.uses_fanvue:
+    if active_config.uses_fanvue:
         from . import fanvue_queue
         fv_snap = fanvue_queue.mind_snapshot(include_live=not is_dry)
         limits["can_fanvue"] = bool(fv_snap["can_post"]) and context.circadian_phase != "deep_night"
@@ -291,9 +302,10 @@ def _build_mind_limits(context, candidates: list, is_dry: bool) -> dict:
     return limits
 
 
-def _filter_safe_actions(actions: list, decision: dict, safe: bool) -> list:
+def _filter_safe_actions(actions: list, decision: dict, safe: bool, *, app_context: AppContext | None = None) -> list:
     """Apply public and Fanvue privacy review filters to the chosen actions."""
     from . import mind
+    active_generator = app_context.generator if app_context is not None else generator
     if not safe:
         # What she wanted to say may hint at something private: no own post, and replies are drafted without it.
         if any(a["type"] == "post" for a in actions):
@@ -303,7 +315,7 @@ def _filter_safe_actions(actions: list, decision: dict, safe: bool) -> list:
             if action["candidate"] is not None:
                 action["candidate"].target_data.pop("idea", None)
     fv_words = mind._wants_to_say_fanvue(decision)
-    if any(a["type"] == "post_fanvue" for a in actions) and fv_words and not generator.is_public_safe({"wants_to_say": fv_words}, allow_adult=True):
+    if any(a["type"] == "post_fanvue" for a in actions) and fv_words and not active_generator.is_public_safe({"wants_to_say": fv_words}, allow_adult=True):
         print(worded("[Mind] Her Fanvue post was left out: the privacy review did not clear it."))
         actions = [a for a in actions if a["type"] != "post_fanvue"]
     return actions
@@ -370,8 +382,9 @@ def _execute_mind_actions(
     return done, failed, just_did, talked_to_him
 
 
-def _record_mind_stream(store, context, moment: dict, done: list, failed: list, just_did: list, safe: bool) -> None:
+def _record_mind_stream(store, context, moment: dict, done: list, failed: list, just_did: list, safe: bool, *, app_context: AppContext | None = None) -> None:
     """Record the finished wakeup moment, reflect, log budget usage, and persist state."""
+    active_budget = app_context.budget_manager if app_context is not None else budget_manager
     did_details = [
         {k: v for k, v in item.items() if k in ("type", "text")}
         for item in just_did if isinstance(item, dict)
@@ -394,16 +407,25 @@ def _record_mind_stream(store, context, moment: dict, done: list, failed: list, 
             reflect(context)
         except Exception as exc:
             print(f"[Mind] Reflection skipped: {type(exc).__name__}")
-    summary = budget_manager.get_summary()
+    summary = active_budget.get_summary()
     print(f"[Budget] ${summary['daily_spend_usd']:.3f} / ${summary['daily_budget_usd']:.2f} today")
-    _save_everything()
+    _save_everything(app_context=app_context) if app_context is not None else _save_everything()
 
 
-def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) -> int:
+def _run_mind_tick(
+    context,
+    is_dry: bool,
+    auth_ok: bool,
+    talked_to_him: bool,
+    *,
+    app_context: AppContext | None = None,
+) -> int:
     """One wakeup of one continuous life (the mind). His messages were already answered before this."""
     from . import mind
     from .mind_state import mind_store, parse_time
     from .operator_channel import OperatorChannel
+    active_memory = app_context.memory_store if app_context is not None else memory_store
+    active_generator = app_context.generator if app_context is not None else generator
     store = mind_store()
     _mind_background(context, is_dry)
     now = dt.datetime.now(dt.UTC)
@@ -412,22 +434,22 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
     if not talked_to_him and mind.should_stay_away(store.load(), context.circadian_phase, waiting, now):
         print(worded("[Mind] Her phone stays away for now."))
         if not is_dry:
-            _save_everything()
+            _save_everything(app_context=app_context) if app_context is not None else _save_everything()
         return 0
 
     feed_items = _feed(notifications, is_dry, auth_ok)
     candidates, feed_counts = gather_candidates(context, notifications, dms, feed_items)
     candidates, left_out = eligible_candidates(candidates, context)
-    limits = _build_mind_limits(context, candidates, is_dry)
+    limits = _build_mind_limits(context, candidates, is_dry, app_context=app_context) if app_context is not None else _build_mind_limits(context, candidates, is_dry)
     news = [{"what": n.get("reason"), "by": _handle(n)} for n in notifications
             if not n.get("isRead") and n.get("reason") not in ("reply", "mention", "quote")][:8]
     if not is_dry:
         from .her_people import meanwhile
-        meanwhile(context, store, generator)
+        meanwhile(context, store, active_generator)
     bond = notifier.bond_facts(just_talked=talked_to_him)
     picture, refs = mind.build_picture(context, store.load(), candidates, bond, limits, news, _her_page(is_dry, auth_ok))
     if not is_dry:
-        memory_store.record_offered_candidates([candidate_uri(c) for c in candidates if c.action in FEED_ACTIONS])
+        active_memory.record_offered_candidates([candidate_uri(c) for c in candidates if c.action in FEED_ACTIONS])
     stream = store.load()["recent_stream"]
     last_wakeup = parse_time(stream[-1].get("at")) if stream and isinstance(stream[-1], dict) else None
     decision = mind.decide(picture)
@@ -445,7 +467,7 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         if not is_dry:
             if _has_consecutive_model_unavailable(3):
                 notifier.operational_alert("model_unavailable", dry_run=is_dry)
-            _save_everything()
+            _save_everything(app_context=app_context) if app_context is not None else _save_everything()
         return 0
 
     safe = False
@@ -463,20 +485,20 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         print(f"[Mind] The decision could not be used: {type(exc).__name__}")
         look_again_later()
         if not is_dry:
-            _save_everything()
+            _save_everything(app_context=app_context) if app_context is not None else _save_everything()
         return 0
     # Types and times only: these logs are public.
     print(f"[Mind] Decided: {', '.join(a['type'] for a in actions) or worded('nothing on her phone')}; next look in {next_check} min.")
     if is_dry:
         return 0
-    actions = _filter_safe_actions(actions, decision, safe)
+    actions = _filter_safe_actions(actions, decision, safe, app_context=app_context) if app_context is not None else _filter_safe_actions(actions, decision, safe)
     next_look, for_him = now + dt.timedelta(minutes=next_check), OperatorChannel().look_for_him_at()
     # The time she had set herself to look because of him came since her last wakeup: he is a reason to pick it up now.
     looked_for_him = bool(for_him and last_wakeup and last_wakeup < for_him <= now)
     if for_him and now < for_him < next_look:  # her private side wanted to look sooner because of him; only the time comes over
         next_look = for_him
     store.set_phone(next_look, waiting)
-    _save_everything()
+    _save_everything(app_context=app_context) if app_context is not None else _save_everything()
 
     done, failed, just_did, talked_to_him = _execute_mind_actions(actions, context, is_dry, auth_ok, bond, talked_to_him, store, delay)
     if bond["can_message_him"] and not talked_to_him and not shutdown.requested():
@@ -484,7 +506,10 @@ def _run_mind_tick(context, is_dry: bool, auth_ok: bool, talked_to_him: bool) ->
         if (thought or looked_for_him) and notifier.reach_out(
                 context, decision["right_now"], thought["impulse"] if thought else "", just_did=just_did):
             done.append("message_him")
-    _record_mind_stream(store, context, decision["right_now"], done, failed, just_did, safe)
+    if app_context is not None:
+        _record_mind_stream(store, context, decision["right_now"], done, failed, just_did, safe, app_context=app_context)
+    else:
+        _record_mind_stream(store, context, decision["right_now"], done, failed, just_did, safe)
     return 0
 
 

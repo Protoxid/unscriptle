@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import io
 from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from PIL.Image import Image as PILImage
 
 
 def compress_jpeg_to_limit(
@@ -33,7 +37,7 @@ def compress_jpeg_to_limit(
             on_decode_error(error)
         return None, 0, 0
 
-    def _encode(img, quality: int) -> bytes:
+    def _encode(img: PILImage, quality: int) -> bytes:
         buf = io.BytesIO()
         img.save(buf, format="JPEG", quality=quality, optimize=True)
         return buf.getvalue()

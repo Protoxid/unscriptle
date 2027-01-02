@@ -9,6 +9,7 @@ import json
 import math
 import pathlib
 import re
+from typing import Any
 
 from .storage import file_lock, read_json, write_json
 
@@ -84,17 +85,18 @@ _ROLE_RULES = (
 )
 
 
-def _path():
+def _path() -> pathlib.Path:
     from .vault import vault
-    return vault.vault_dir / "diagnostics.json"
+    return pathlib.Path(vault.vault_dir) / "diagnostics.json"
 
 
 def _today() -> dt.date:
     from .context_engine import home_now
-    return home_now().date()
+    result: dt.date = home_now().date()
+    return result
 
 
-def _days(path) -> dict:
+def _days(path: pathlib.Path) -> dict[str, dict[str, Any]]:
     try:
         days = read_json(path, {}).get("days")
     except (ValueError, AttributeError):
@@ -124,9 +126,10 @@ def hidden(area: str, error: BaseException) -> None:
         count(f"hidden_{area}")
 
 
-def totals(days: int) -> dict:
+def totals(days: int) -> dict[str, int]:
     """{name: how often} over the last ``days`` days, today included."""
-    since, out = (_today() - dt.timedelta(days=days - 1)).isoformat(), {}
+    since = (_today() - dt.timedelta(days=days - 1)).isoformat()
+    out: dict[str, int] = {}
     for day, row in _days(_path()).items():
         for name, times in row.items():
             if day >= since and name in NAMES and isinstance(times, int):
@@ -156,11 +159,12 @@ def record_latency(area: str, ms: float) -> None:
         print(f"[Diagnostics] Latency not recorded: {type(error).__name__}")
 
 
-def latency_stats(area: str, days: int) -> dict | None:
+def latency_stats(area: str, days: int) -> dict[str, int] | None:
     """Return ``{count, p50_ms, p95_ms}`` for ``area`` over the last ``days`` days, or None when empty."""
     if area not in LATENCY_AREAS:
         return None
-    since, samples = (_today() - dt.timedelta(days=days - 1)).isoformat(), []
+    since = (_today() - dt.timedelta(days=days - 1)).isoformat()
+    samples: list[int] = []
     for day, row in _days(_path()).items():
         if day < since:
             continue
@@ -176,7 +180,7 @@ def latency_stats(area: str, days: int) -> dict | None:
     return {"count": n, "p50_ms": p50, "p95_ms": p95}
 
 
-def _percentiles(samples: list[int]) -> dict | None:
+def _percentiles(samples: list[int]) -> dict[str, int] | None:
     if not samples:
         return None
     ordered = sorted(samples)
@@ -188,31 +192,31 @@ def _percentiles(samples: list[int]) -> dict | None:
     }
 
 
-def _nonneg_int(value) -> int:
+def _nonneg_int(value: object) -> int:
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0 else 0
 
 
-def _nonneg_float(value) -> float:
+def _nonneg_float(value: object) -> float:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0 else 0.0
 
 
-def _latency_ms(value) -> int | None:
+def _latency_ms(value: object) -> int | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0:
         return int(round(value))
     return None
 
 
-def _safe_ts(value) -> str:
+def _safe_ts(value: object) -> str:
     return value if isinstance(value, str) and _ISO_TS_RE.fullmatch(value) else ""
 
 
-def _safe_action(value) -> str:
+def _safe_action(value: object) -> str:
     if not isinstance(value, str) or not value:
         return ""
     return value if value in _KNOWN_ACTIONS or _PAGE_ACTION_RE.fullmatch(value) else "other"
 
 
-def _safe_enum(value, allowed: frozenset[str], default: str = "") -> str:
+def _safe_enum(value: object, allowed: frozenset[str], default: str = "") -> str:
     if not isinstance(value, str) or not value:
         return default
     return value if value in allowed else "other"
@@ -230,7 +234,9 @@ def _safe_role(purpose: object, action_type: object) -> str:
     return "other"
 
 
-def _read_diagnostics_file(path: pathlib.Path, days: int) -> tuple[str, dict, dict, dict]:
+def _read_diagnostics_file(
+    path: pathlib.Path, days: int
+) -> tuple[str, dict[str, int], dict[str, int], dict[str, dict[str, int] | None]]:
     if not path.exists():
         return "missing", {}, {}, {area: None for area in sorted(LATENCY_AREAS)}
     try:
@@ -269,7 +275,7 @@ def _read_diagnostics_file(path: pathlib.Path, days: int) -> tuple[str, dict, di
     return "ok", hold_backs, fallbacks, latency
 
 
-def _read_budget_ledger(path: pathlib.Path) -> tuple[str, dict]:
+def _read_budget_ledger(path: pathlib.Path) -> tuple[str, dict[str, Any]]:
     empty = {
         "daily_spend_usd": 0.0,
         "monthly_spend_usd": 0.0,
@@ -290,7 +296,7 @@ def _read_budget_ledger(path: pathlib.Path) -> tuple[str, dict]:
     except (OSError, ValueError):
         return "corrupt", empty
 
-    roles: dict[str, dict] = {}
+    roles: dict[str, dict[str, Any]] = {}
     history = raw.get("history")
     if isinstance(history, list):
         for entry in history:
@@ -333,7 +339,7 @@ def _read_budget_ledger(path: pathlib.Path) -> tuple[str, dict]:
     }
 
 
-def _read_tick_history(path: pathlib.Path, limit: int) -> tuple[str, dict, dict | None, int]:
+def _read_tick_history(path: pathlib.Path, limit: int) -> tuple[str, dict[str, Any], dict[str, int] | None, int]:
     if not path.exists():
         return "missing", {"recent": [], "count": 0, "skipped_lines": 0}, None, 0
     try:
@@ -341,7 +347,7 @@ def _read_tick_history(path: pathlib.Path, limit: int) -> tuple[str, dict, dict 
     except OSError:
         return "corrupt", {"recent": [], "count": 0, "skipped_lines": 0}, None, 0
 
-    parsed: list[dict] = []
+    parsed: list[dict[str, Any]] = []
     skipped = 0
     tick_latencies: list[int] = []
     model_unavailable_ticks = 0
@@ -353,8 +359,10 @@ def _read_tick_history(path: pathlib.Path, limit: int) -> tuple[str, dict, dict 
         except ValueError:
             skipped += 1
             continue
-        diag = row.get("diagnostics") if isinstance(row.get("diagnostics"), dict) else {}
-        details = row.get("details") if isinstance(row.get("details"), dict) else {}
+        diag_raw = row.get("diagnostics")
+        diag: dict[str, Any] = diag_raw if isinstance(diag_raw, dict) else {}
+        details_raw = row.get("details")
+        details: dict[str, Any] = details_raw if isinstance(details_raw, dict) else {}
         selection = _safe_enum(diag.get("selection"), _KNOWN_SELECTIONS)
         if selection == "model_unavailable":
             model_unavailable_ticks += 1
@@ -401,7 +409,7 @@ def summarize(
     days: int = 7,
     tick_limit: int = 20,
     vault_dir: pathlib.Path | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """Read-only diagnostics summary for Studio. Contains counts, timings, role codes, and USD totals only."""
     from .config import DATA_DIR
 

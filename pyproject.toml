@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "unscriptle"
-version = "0.7.0"
+version = "0.7.1"
 description = "An autonomous, openly artificial character that runs locally with encrypted memory, Telegram chat, Bluesky, Fanvue, and image generation."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -56,3 +56,63 @@ disallow_incomplete_defs = true
 no_implicit_optional = true
 check_untyped_defs = true
 strict_equality = true
+
+[[tool.mypy.overrides]]
+module = ["PIL", "PIL.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = [
+    "agent.bsky_client",
+    "agent.bsky_content",
+    "agent.bsky_social",
+    "agent.bsky_transport",
+    "agent.budget_manager",
+    "agent.candidates",
+    "agent.comfy_engine",
+    "agent.config",
+    "agent.context_engine",
+    "agent.continuity",
+    "agent.delivery",
+    "agent.emotions",
+    "agent.facade",
+    "agent.fanvue_client",
+    "agent.generator",
+    "agent.health",
+    "agent.image_engine",
+    "agent.languages",
+    "agent.life",
+    "agent.llm_transport",
+    "agent.memory_index",
+    "agent.memory_store",
+    "agent.mind",
+    "agent.mind_state",
+    "agent.model_catalog",
+    "agent.notifier",
+    "agent.operator_channel",
+    "agent.own_page",
+    "agent.persona",
+    "agent.photo_writing",
+    "agent.places",
+    "agent.privacy_guard",
+    "agent.private_writing",
+    "agent.public_boundary",
+    "agent.public_writing",
+    "agent.runtime",
+    "agent.safe_http",
+    "agent.sealed",
+    "agent.shutdown",
+    "agent.state_manager",
+    "agent.storage",
+    "agent.telegram_inbox",
+    "agent.telegram_orders",
+    "agent.telegram_outreach",
+    "agent.telegram_transport",
+    "agent.validator",
+    "agent.vault",
+    "agent.visual_identity",
+    "studio.accounts",
+    "studio.store",
+]
+follow_imports = "silent"
+ignore_missing_imports = true

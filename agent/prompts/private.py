@@ -156,7 +156,7 @@ def private_system_prompt_text(
     environment: str,
     life_block: str,
     feelings: str,
-    sense: dict | None,
+    sense: dict[str, object] | None,
     coming: str,
     left_open: str,
 ) -> str:

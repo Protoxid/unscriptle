@@ -6,13 +6,14 @@ presses Save. OpenRouter catalog validation is optional, read-only, sends no API
 from __future__ import annotations
 
 import urllib.error
+from typing import Any
 
 from . import accounts
 
 OPENROUTER_DEFAULT_BASE = "https://openrouter.ai/api/v1"
 
 # Every setting key a preset may populate (all non-secret fields from studio/settings.json).
-PRESET_FIELDS = (
+PRESET_FIELDS: tuple[str, ...] = (
     "LOCAL_LLM_URL",
     "LOCAL_LLM_MODEL",
     "LOCAL_LLM_THINKING",
@@ -28,7 +29,7 @@ PRESET_FIELDS = (
     "CHAT_EFFORT",
 )
 
-_PRESETS: tuple[dict, ...] = (
+_PRESETS: tuple[dict[str, Any], ...] = (
     {
         "id": "budget",
         "label": "Budget",
@@ -113,12 +114,12 @@ _PRESETS: tuple[dict, ...] = (
 )
 
 
-def all_presets() -> list[dict]:
+def all_presets() -> list[dict[str, Any]]:
     """Return fresh copies of the curated model presets."""
     return [{**preset, "settings": dict(preset["settings"])} for preset in _PRESETS]
 
 
-def _fetch_catalog_ids(base_url: str) -> tuple[set[str] | None, dict]:
+def _fetch_catalog_ids(base_url: str) -> tuple[set[str] | None, dict[str, Any]]:
     """Fetch public OpenRouter model IDs without sending any API key. Never raises."""
     url = f"{base_url.rstrip('/')}/models"
     try:
@@ -135,7 +136,7 @@ def _fetch_catalog_ids(base_url: str) -> tuple[set[str] | None, dict]:
     return ids, {"ok": True, "status": "ok", "count": len(ids)}
 
 
-def load(validate: bool = False, openrouter_base_url: str = "") -> dict:
+def load(validate: bool = False, openrouter_base_url: str = "") -> dict[str, Any]:
     """Return presets payload, optionally validated against OpenRouter's public model list."""
     items = all_presets()
     if not validate:

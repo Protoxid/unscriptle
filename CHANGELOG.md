@@ -4,6 +4,12 @@ What changed in each version, newest first. Studio shows this list when there is
 
 Before 1.0.0 the middle number goes up when something new is added, the last one when only something was repaired.
 
+## 0.7.1 - 2027-01-02
+
+- Expanded `mypy` type checking in CI across `agent/contracts.py`, `agent/app_context.py`, `agent/net_utils.py`, `agent/media_utils.py`, `agent/prompts`, `agent/habits.py`, `agent/voice.py`, `agent/diagnostics.py`, and `studio/presets.py`
+- Relaxed `SCENE_CORE_INTRO` in `agent/prompts/photo.py` so ordinary uncurated backgrounds stay sharp by default while permitting naturally soft or motion-blurred backgrounds when a shot calls for it
+- Added backwards-compatible frozen `AppContext` runtime collaborator container (`agent/app_context.py`) with lazy `AppContext.default()` loading and optional `app_context` injection in `agent/daemon.py`, `agent/runner_cli.py`, and `agent/wakeup.py` while keeping all existing module-level singletons and default signatures unchanged
+
 ## 0.7.0 - 2027-01-02
 
 - Authentic smartphone photo realism: private snaps now allow candid throwaway frames (silly faces, partial crops, 0.5x wide lens distortion, dim grain, motion blur), ComfyUI optics and negative prompts adapt to requested blur, vision QC accepts intentional candid imperfections while rejecting real AI defects, photo habit mirroring stays purely observational, and large photo prompts moved to `agent/prompts/photo.py`

@@ -16,6 +16,7 @@ import os
 import signal
 import threading
 import time
+from typing import TYPE_CHECKING
 
 from . import runtime, shutdown
 from .bsky_client import bsky_client
@@ -30,6 +31,9 @@ from .places import DO_NOT_RESTART, ENDS_WITH_STUDIO, MOVED
 from .runner import run_tick
 from .storage import LockBusy, file_lock
 from .vault import vault
+
+if TYPE_CHECKING:
+    from .app_context import AppContext
 
 MINUTE = 60
 LOOK_EVERY = 30 * MINUTE     # as often as the external scheduler does it
@@ -47,8 +51,18 @@ def _growing(failures, first, most):
 
 
 class Daemon:
-    def __init__(self, root, *, backup_minutes=0, clock=time.monotonic, now=lambda: dt.datetime.now(dt.UTC), sleep=time.sleep):
+    def __init__(
+        self,
+        root,
+        *,
+        backup_minutes=0,
+        clock=time.monotonic,
+        now=lambda: dt.datetime.now(dt.UTC),
+        sleep=time.sleep,
+        app_context: AppContext | None = None,
+    ):
         self.root, self.clock, self.now, self.sleep = root, clock, now, sleep
+        self.app_context = app_context
         self.backup = backup_minutes > 0
         self.sync_every = backup_minutes * MINUTE if self.backup else STATE_CHECK_EVERY
         self.last_sync, self.sync_failures, self.last_prune = clock(), 0, clock()
@@ -96,8 +110,9 @@ class Daemon:
         return None
 
     def save(self) -> None:
-        if not vault._load_failed:  # otherwise the next run has to load it first
-            self.guarded(vault.save_vault)
+        active_vault = self.app_context.vault if self.app_context is not None else vault
+        if not active_vault._load_failed:  # otherwise the next run has to load it first
+            self.guarded(active_vault.save_vault)
 
     def tick(self, **kwargs) -> bool:
         # A run loads the vault again: everything written since has to be in it. The rest starts as in a new process.
@@ -106,7 +121,8 @@ class Daemon:
         bsky_client.held_back = ""
         bsky_client._did_cache.clear()
         bsky_client._saved_feed_uris = None
-        generator.last_scene = {}
+        active_generator = self.app_context.generator if self.app_context is not None else generator
+        active_generator.last_scene = {}
         from .state_manager import state_manager
         state_manager._state = None
         return self.guarded(lambda: run_tick(dry_run=False, **kwargs)) == 0
@@ -136,10 +152,11 @@ class Daemon:
         return True
 
     def heard(self, result) -> None:
+        active_memory = self.app_context.memory_store if self.app_context is not None else memory_store
         if result == "message":
-            before = memory_store.get_telegram_last_update_id()
+            before = active_memory.get_telegram_last_update_id()
             self.guarded(lambda: notifier.get_operator_messages(dry_run=False))
-            if memory_store.get_telegram_last_update_id() == before:
+            if active_memory.get_telegram_last_update_id() == before:
                 result = "failed"
         if result == "conflict":
             self.conflicts += 1
@@ -162,8 +179,9 @@ class Daemon:
         if self.look_failures:
             return _growing(self.look_failures, SOONEST_LOOK, LOOK_EVERY) - since
         hers = parse_time(((self.guarded(lambda: mind_store().load()) or {}).get("phone") or {}).get("next_check_at"))
+        active_config = self.app_context.config if self.app_context is not None else config
         # After a chat she may decide anew, but not more often than with the half-hourly runs.
-        if hers is None or self.chatted or not config.enable_wakeups:
+        if hers is None or self.chatted or not active_config.enable_wakeups:
             return LOOK_EVERY - since
         return min(LOOK_EVERY - since, max((hers - self.now()).total_seconds(), SOONEST_LOOK - since))
 
@@ -213,7 +231,8 @@ class Daemon:
         until = [self.until_look(), self.until_sync(), LONG_POLL]
         if self.tried:
             until.append(self.answer_again - now)
-        listening = bool(config.telegram_bot_token)
+        active_config = self.app_context.config if self.app_context is not None else config
+        listening = bool(active_config.telegram_bot_token)
         if listening and now < self.telegram_again:
             listening = False
             until.append(self.telegram_again - now)
@@ -266,19 +285,21 @@ def _backup_minutes() -> int:
     return max(10, minutes) if minutes > 0 else 0
 
 
-def _problem():
+def _problem(*, app_context: AppContext | None = None):
     """Why it may not start: (exit code, reason), or None."""
     from .runtime import MODE
-    if MODE.get() != "live" or config.dry_run:
+    active_config = app_context.config if app_context is not None else config
+    active_vault = app_context.vault if app_context is not None else vault
+    if MODE.get() != "live" or active_config.dry_run:
         return DO_NOT_RESTART, "the always-on mode is live only; use --dry-run or --preview without --daemon to try things"
     if (DATA_DIR / MOVED).exists():
         return DO_NOT_RESTART, worded(f"she lives on another computer now, and two copies would both answer; if she came back for good, delete the file ⟦{DATA_DIR / MOVED}⟧")
     if not (os.environ.get("DATA_ENCRYPTION_KEY") or os.environ.get("VAULT_KEY") or "").strip():
         return DO_NOT_RESTART, "DATA_ENCRYPTION_KEY is missing"
-    operational, reason = config.is_operational()
+    operational, reason = active_config.is_operational()
     if not operational:
         return DO_NOT_RESTART, reason
-    if not vault.enc_file.exists():
+    if not active_vault.enc_file.exists():
         return DO_NOT_RESTART, worded("data/vault.enc is missing; restore it from the backup, she never starts empty by itself (a new persona: python scripts/maintain.py new-life)")
     try:
         base = DATA_DIR / ".state_base"
@@ -290,24 +311,29 @@ def _problem():
         return DO_NOT_RESTART, worded("the state branch is not the one this copy started from; something else has been running her")
     if moved is None:
         return 1, "the state branch could not be checked"
-    if not vault.load_vault():
+    if not active_vault.load_vault():
         return DO_NOT_RESTART, "data/vault.enc could not be decrypted"
     return None
 
 
-def main() -> int:
+def main(*, app_context: AppContext | None = None) -> int:
+    active_config = app_context.config if app_context is not None else config
+    active_vault = app_context.vault if app_context is not None else vault
     try:
         with file_lock(DATA_DIR / "runtime", wait=False):
-            problem = _problem()
+            problem = _problem(app_context=app_context) if app_context is not None else _problem()
             if problem:
                 print(f"[Daemon] Not started: {problem[1]}.")
                 return problem[0]
             backup = _backup_minutes()
             print(f"[Daemon] Started. Backup to the state branch: {f'every {backup} minutes' if backup else 'off'}.")
-            if not config.uses_bluesky:
+            if not active_config.uses_bluesky:
                 print("[Daemon] No Bluesky account: Telegram only.")
-            with stop_signals(), stop_with_studio(), contextlib.closing(vault):  # no readable copy of the memory stays behind
-                return Daemon(PROJECT_ROOT, backup_minutes=backup).run()
+            with stop_signals(), stop_with_studio(), contextlib.closing(active_vault):  # no readable copy of the memory stays behind
+                kwargs = {"backup_minutes": backup}
+                if app_context is not None:
+                    kwargs["app_context"] = app_context
+                return Daemon(PROJECT_ROOT, **kwargs).run()
     except LockBusy:
         print("[Daemon] Not started: another process is using this data folder.")
         return 1

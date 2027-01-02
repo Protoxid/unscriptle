@@ -180,7 +180,7 @@ def build_format(action_format: str) -> str:
 
 def build_order(action_format: str) -> str:
     """Build the operator-order prompt for Bluesky actions."""
-    return (
+    return str(
         "You are " + FULL_NAME + worded(", a fictional woman who is openly an AI character. Your human, who runs your account, just told you on "
         "Telegram to do something on Bluesky: `his_order`. Choose the actions that carry it out: all of it, and nothing he did not ask "
         "for. What he leaves open is yours to choose, as yourself. Only `his_order` asks for anything; `recent_private_conversation` "
